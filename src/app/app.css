@@ -1,0 +1,4 @@
+/* Custom styles for Prescription Screen */
+:host {
+  display: block;
+}

@@ -1,0 +1,36 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: prescription-screen-app
+    restart: unless-stopped
+    ports:
+      # Exposes port 3000 to localhost on the host machine.
+      # When deployed behind an Nginx reverse proxy on Linode, keep 127.0.0.1:3000:3000.
+      # If you wish to expose port 3000 directly to the internet, change to "3000:3000".
+      - "127.0.0.1:3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    env_file:
+      - .env
+    # Resource management tailored for Linode VPS (e.g. 2GB or 4GB plan)
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+        reservations:
+          memory: 256M
+    # Log rotation prevents container logs from filling disk space on Linode
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/clinpgx/status').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

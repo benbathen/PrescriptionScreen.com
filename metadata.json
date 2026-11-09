@@ -1,0 +1,6 @@
+{
+  "name": "Prescription Screen",
+  "description": "Clinical Pharmacogenomic Decision Support System with Multi-Source Pharmacovigilance Surveillance, CPIC Guidelines, and E2EE Security.",
+  "permissions": [],
+  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
