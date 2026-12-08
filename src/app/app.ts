@@ -1316,11 +1316,25 @@ export class App implements OnInit {
   }
 
   /**
-   * Initiates redirect to Stripe Checkout ($20.00 USD)
+   * Initiates Stripe Checkout ($20.00 USD)
    */
   proceedToStripeCheckout() {
     const ptName = this.patient()?.name || 'Patient';
     this.payment.proceedToCheckout(ptName);
+  }
+
+  /**
+   * Verifies a pending Stripe Checkout session opened in a new browser tab
+   */
+  async verifyPendingStripePayment() {
+    const paid = await this.payment.verifyPendingSession(false);
+    if (paid) {
+      this.activeMainTab.set('results');
+      this.wizardStep.set(4);
+      setTimeout(() => {
+        this.downloadDiscussionPacketPdf();
+      }, 400);
+    }
   }
 
   openStripePurchaseModal() {

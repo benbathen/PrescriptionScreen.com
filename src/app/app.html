@@ -6651,7 +6651,7 @@
   <!-- MODAL: STRIPE CHECKOUT & REPORT PURCHASE (prod_VVcRi24IZtl1QW · $20.00) -->
   <!-- ========================================================================= -->
   @if (payment.showPurchaseModal()) {
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
+    <div class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
       <div class="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-6 max-h-[95vh] overflow-y-auto">
         <!-- Modal Header -->
         <div class="flex items-start justify-between gap-4">
@@ -6667,7 +6667,7 @@
                 </span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 font-mono">
-                Product: prescriptionscreen.com &bull; ID: prod_VVcRi24IZtl1QW
+                Product: prescriptionscreen.com &bull; ID: {{ payment.stripeConfig()?.productId || payment.PRODUCT_ID }}
               </p>
             </div>
           </div>
@@ -6729,6 +6729,14 @@
           </div>
         </div>
 
+        <!-- Embedded-Preview New-Tab Checkout Notice -->
+        @if (payment.checkoutNotice()) {
+          <div class="p-3.5 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-950 flex items-start space-x-2.5">
+            <mat-icon class="text-sky-700 text-base shrink-0 mt-0.5">open_in_new</mat-icon>
+            <span class="font-medium leading-relaxed">{{ payment.checkoutNotice() }}</span>
+          </div>
+        }
+
         <!-- Stripe Error Banner (if any) -->
         @if (payment.paymentErrorMessage()) {
           <div class="p-3.5 bg-rose-50 border border-rose-300 rounded-xl text-xs text-rose-950 flex items-center space-x-2">
@@ -6739,20 +6747,55 @@
 
         <!-- Primary Checkout CTA & Payment Methods -->
         <div class="space-y-3 pt-2 border-t border-slate-200">
-          <button
-            type="button"
-            (click)="proceedToStripeCheckout()"
-            [disabled]="payment.isRedirectingToCheckout()"
-            class="w-full py-3.5 px-6 rounded-2xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-bold text-base shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer">
-            @if (payment.isRedirectingToCheckout()) {
-              <mat-icon class="text-lg animate-spin">autorenew</mat-icon>
-              <span>Connecting to Stripe Checkout...</span>
-            } @else {
+          @if (payment.checkoutUrl()) {
+            <a
+              [href]="payment.checkoutUrl()"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="w-full py-3.5 px-6 rounded-2xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-base shadow-md transition-all flex items-center justify-center space-x-2">
               <mat-icon class="text-lg text-amber-300">lock</mat-icon>
-              <span>Pay $20.00 via Stripe Checkout</span>
-              <mat-icon class="text-lg">arrow_forward</mat-icon>
-            }
-          </button>
+              <span>Continue to Stripe Checkout ($20.00)</span>
+              <mat-icon class="text-lg">open_in_new</mat-icon>
+            </a>
+
+            <button
+              type="button"
+              (click)="verifyPendingStripePayment()"
+              [disabled]="payment.isVerifyingSession()"
+              class="w-full py-2.5 px-5 rounded-xl bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 border border-emerald-300 font-semibold text-sm transition-colors flex items-center justify-center space-x-2 cursor-pointer">
+              @if (payment.isVerifyingSession()) {
+                <mat-icon class="text-base animate-spin">autorenew</mat-icon>
+                <span>Verifying payment with Stripe...</span>
+              } @else {
+                <mat-icon class="text-base text-emerald-700">verified</mat-icon>
+                <span>I've Completed Payment &mdash; Verify &amp; Unlock</span>
+              }
+            </button>
+
+            <div class="text-center">
+              <button
+                type="button"
+                (click)="payment.resetPendingCheckout()"
+                class="text-[11px] text-slate-500 hover:text-slate-800 underline underline-offset-2 cursor-pointer">
+                Generate a fresh checkout link
+              </button>
+            </div>
+          } @else {
+            <button
+              type="button"
+              (click)="proceedToStripeCheckout()"
+              [disabled]="payment.isRedirectingToCheckout()"
+              class="w-full py-3.5 px-6 rounded-2xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-bold text-base shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer">
+              @if (payment.isRedirectingToCheckout()) {
+                <mat-icon class="text-lg animate-spin">autorenew</mat-icon>
+                <span>Connecting to Stripe Checkout...</span>
+              } @else {
+                <mat-icon class="text-lg text-amber-300">lock</mat-icon>
+                <span>Pay $20.00 via Stripe Checkout</span>
+                <mat-icon class="text-lg">arrow_forward</mat-icon>
+              }
+            </button>
+          }
 
           <!-- Secondary Actions: Preview & Demo Testing -->
           <div class="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-xs">
@@ -6778,7 +6821,7 @@
           <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500">
             <div class="flex items-center space-x-1">
               <mat-icon class="text-xs text-emerald-600">shield</mat-icon>
-              <span>256-bit Encrypted Checkout</span>
+              <span>Encrypted Checkout</span>
             </div>
             <div class="flex items-center space-x-1">
               <mat-icon class="text-xs text-teal-700">credit_card</mat-icon>
@@ -6786,7 +6829,7 @@
             </div>
             <div class="flex items-center space-x-1">
               <mat-icon class="text-xs text-slate-400">lock</mat-icon>
-              <span>PCI-DSS Level 1 Security</span>
+              <span>Stripe Hosted Payment</span>
             </div>
           </div>
         </div>
