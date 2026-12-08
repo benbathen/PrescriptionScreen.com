@@ -1,4 +1,4 @@
-import { Injectable, inject, signal, computed, PLATFORM_ID } from '@angular/core';
+import { Injectable, inject, signal, computed, effect, PLATFORM_ID } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import {
   PatientProfile,
@@ -965,6 +965,9 @@ export class PharmacogenomicsAdvisor {
   private readonly platformId = inject(PLATFORM_ID);
   readonly prr = inject(PrrCalculatorService);
 
+  private static readonly CLINICAL_SNAPSHOT_KEY = 'ps_clinical_session_snapshot_v1';
+  private static readonly CLINICAL_SNAPSHOT_TTL_MS = 60 * 60 * 1000; // 60 minutes
+
   // Active Patient State (Production default is completely empty)
   readonly patientProfile = signal<PatientProfile | null>(null);
   readonly detectedVariants = signal<GenomicVariant[]>([]);
@@ -1018,6 +1021,155 @@ export class PharmacogenomicsAdvisor {
 
   // User-adjusted enzyme metabolism overrides (CYP2C19, CYP2D6, CYP2C9, SLCO1B1, DPYD, TPMT)
   readonly customEnzymeMetabolism = signal<Record<string, { phenotype: string; genotype?: string }>>({});
+
+  constructor() {
+    if (isPlatformBrowser(this.platformId)) {
+      this.restoreClinicalSessionSnapshot();
+
+      // Automatically keep a de-identified clinical snapshot in localStorage so uploaded
+      // medications, red-flag assessments, and CYP lab findings survive Stripe Checkout
+      // redirects and new-tab return flows without storing direct PHI (DOB/MRN/address/SSN).
+      effect(() => {
+        const meds = this.currentMedications();
+        const labs = this.laboratoryFindings();
+        const vars = this.detectedVariants();
+        const priors = this.priorTreatments();
+        const customEnzymes = this.customEnzymeMetabolism();
+        const docs = this.loadedDocuments();
+        // Track history & allergies changes as well
+        this.medicalHistory();
+        this.allergies();
+
+        const hasData =
+          meds.length > 0 ||
+          labs.length > 0 ||
+          vars.length > 0 ||
+          priors.length > 0 ||
+          Object.keys(customEnzymes).length > 0 ||
+          docs.length > 0;
+
+        if (!hasData) {
+          this.clearClinicalSessionSnapshot();
+          return;
+        }
+
+        this.persistClinicalSessionSnapshotNow();
+      });
+    }
+  }
+
+  /**
+   * Persists a de-identified clinical evaluation snapshot (no DOB, MRN, SSN, phone, email, or address)
+   * with a 60-minute TTL so Stripe Checkout redirects and new-tab returns keep all red-flagged
+   * medications and pharmacogenomic variants intact for PDF report export.
+   */
+  persistClinicalSessionSnapshotNow(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    try {
+      const meds = this.currentMedications();
+      const labs = this.laboratoryFindings();
+      const vars = this.detectedVariants();
+      const priors = this.priorTreatments();
+      const customEnzymes = this.customEnzymeMetabolism();
+      const docs = this.loadedDocuments();
+
+      if (
+        meds.length === 0 &&
+        labs.length === 0 &&
+        vars.length === 0 &&
+        priors.length === 0 &&
+        Object.keys(customEnzymes).length === 0 &&
+        docs.length === 0
+      ) {
+        this.clearClinicalSessionSnapshot();
+        return;
+      }
+
+      const deidentifiedDocs: LoadedDocumentRecord[] = docs.map((d) => ({
+        ...d,
+        patientName: 'Verified Patient Record',
+      }));
+
+      const snapshot = {
+        version: 1,
+        savedAt: Date.now(),
+        currentMedications: meds,
+        laboratoryFindings: labs,
+        detectedVariants: vars,
+        priorTreatments: priors,
+        customEnzymeMetabolism: customEnzymes,
+        loadedDocuments: deidentifiedDocs,
+        medicalHistory: this.medicalHistory(),
+        allergies: this.allergies(),
+      };
+
+      localStorage.setItem(PharmacogenomicsAdvisor.CLINICAL_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    } catch (err) {
+      console.warn('[PharmacogenomicsAdvisor] Unable to persist clinical snapshot:', err);
+    }
+  }
+
+  /**
+   * Restores a non-expired de-identified clinical snapshot from localStorage if present.
+   */
+  restoreClinicalSessionSnapshot(): boolean {
+    if (!isPlatformBrowser(this.platformId)) return false;
+    try {
+      const raw = localStorage.getItem(PharmacogenomicsAdvisor.CLINICAL_SNAPSHOT_KEY);
+      if (!raw) return false;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.savedAt !== 'number') {
+        this.clearClinicalSessionSnapshot();
+        return false;
+      }
+
+      if (Date.now() - parsed.savedAt > PharmacogenomicsAdvisor.CLINICAL_SNAPSHOT_TTL_MS) {
+        this.clearClinicalSessionSnapshot();
+        return false;
+      }
+
+      const meds = Array.isArray(parsed.currentMedications) ? parsed.currentMedications : [];
+      const labs = Array.isArray(parsed.laboratoryFindings) ? parsed.laboratoryFindings : [];
+      const vars = Array.isArray(parsed.detectedVariants) ? parsed.detectedVariants : [];
+      const priors = Array.isArray(parsed.priorTreatments) ? parsed.priorTreatments : [];
+      const docs = Array.isArray(parsed.loadedDocuments) ? parsed.loadedDocuments : [];
+      const customEnzymes =
+        parsed.customEnzymeMetabolism && typeof parsed.customEnzymeMetabolism === 'object'
+          ? parsed.customEnzymeMetabolism
+          : {};
+
+      if (meds.length === 0 && labs.length === 0 && vars.length === 0 && priors.length === 0) {
+        return false;
+      }
+
+      this.currentMedications.set(meds);
+      this.laboratoryFindings.set(labs);
+      this.detectedVariants.set(vars);
+      this.priorTreatments.set(priors);
+      this.loadedDocuments.set(docs);
+      this.customEnzymeMetabolism.set(customEnzymes);
+      if (typeof parsed.medicalHistory === 'string') {
+        this.medicalHistory.set(parsed.medicalHistory);
+      }
+      if (typeof parsed.allergies === 'string') {
+        this.allergies.set(parsed.allergies);
+      }
+      return true;
+    } catch (err) {
+      console.warn('[PharmacogenomicsAdvisor] Unable to restore clinical snapshot:', err);
+      return false;
+    }
+  }
+
+  clearClinicalSessionSnapshot(): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    try {
+      localStorage.removeItem(PharmacogenomicsAdvisor.CLINICAL_SNAPSHOT_KEY);
+    } catch {
+      // ignore storage restrictions
+    }
+  }
 
   // Active Patient Level of Metabolism for primary pharmacogenes
   readonly patientEnzymeMetabolism = computed<Record<string, { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }>>(() => {
@@ -1239,6 +1391,7 @@ export class PharmacogenomicsAdvisor {
       pharmGkbAnnotationsCount: 0,
       lastQueriedTimestamp: '',
     }));
+    this.clearClinicalSessionSnapshot();
   }
 
   /**
@@ -3401,13 +3554,33 @@ export class PharmacogenomicsAdvisor {
       const label = labels[generic] || labels[m.name.toLowerCase()] || null;
       const fdaReport = fdaReports[generic] || fdaReports[m.name.toLowerCase()] || null;
 
+      const medNameLower = m.name.toLowerCase();
       const relevantLabs = labFindings.filter((lf) => {
-        const gene = lf.gene.toUpperCase();
-        if (generic.includes('clopidogrel') && gene.includes('CYP2C19')) return true;
+        const gene = lf.gene.toUpperCase().replace(/\s+/g, '');
+        if (
+          (generic.includes('escitalopram') || medNameLower.includes('lexapro')) &&
+          (gene.includes('CYP2C19') || gene.includes('CYP2D6') || gene.includes('CYP3A4') || gene.includes('SLC6A4'))
+        ) return true;
+        if (
+          (generic.includes('citalopram') || medNameLower.includes('celexa') || generic.includes('sertraline') || medNameLower.includes('zoloft') || generic.includes('clopidogrel') || generic.includes('omeprazole') || generic.includes('diazepam')) &&
+          gene.includes('CYP2C19')
+        ) return true;
+        if (
+          (generic.includes('bupropion') || medNameLower.includes('wellbutrin') || medNameLower.includes('zyban') || generic.includes('efavirenz') || generic.includes('methadone')) &&
+          (gene.includes('CYP2B6') || gene.includes('CYP2D6'))
+        ) return true;
+        if (
+          (generic.includes('fluoxetine') || medNameLower.includes('prozac') || generic.includes('paroxetine') || medNameLower.includes('paxil') || generic.includes('venlafaxine') || generic.includes('duloxetine') || generic.includes('codeine') || generic.includes('tramadol') || generic.includes('atomoxetine') || generic.includes('nortriptyline') || generic.includes('haloperidol')) &&
+          gene.includes('CYP2D6')
+        ) return true;
+        if (
+          (generic.includes('amlodipine') || medNameLower.includes('norvasc') || generic.includes('alprazolam') || generic.includes('quetiapine') || generic.includes('tacrolimus')) &&
+          (gene.includes('CYP3A4') || gene.includes('CYP3A5'))
+        ) return true;
         if (generic.includes('warfarin') && (gene.includes('CYP2C9') || gene.includes('VKORC1'))) return true;
-        if (generic.includes('simvastatin') && gene.includes('SLCO1B1')) return true;
-        if ((generic.includes('codeine') || generic.includes('tramadol') || generic.includes('paroxetine')) && gene.includes('CYP2D6')) return true;
+        if ((generic.includes('simvastatin') || generic.includes('atorvastatin') || generic.includes('rosuvastatin') || generic.includes('pravastatin')) && gene.includes('SLCO1B1')) return true;
         if ((generic.includes('capecitabine') || generic.includes('fluorouracil')) && gene.includes('DPYD')) return true;
+        if ((generic.includes('azathioprine') || generic.includes('mercaptopurine')) && (gene.includes('TPMT') || gene.includes('NUDT15'))) return true;
         return false;
       });
 
@@ -3442,11 +3615,28 @@ export class PharmacogenomicsAdvisor {
           evidenceLevel: 'CPIC Level A',
         });
       }
-      if (generic.includes('paroxetine') || generic.includes('fluoxetine')) {
+      if (
+        generic.includes('escitalopram') ||
+        medNameLower.includes('lexapro') ||
+        generic.includes('citalopram') ||
+        medNameLower.includes('celexa') ||
+        generic.includes('sertraline') ||
+        medNameLower.includes('zoloft') ||
+        generic.includes('paroxetine') ||
+        generic.includes('fluoxetine') ||
+        medNameLower.includes('prozac')
+      ) {
         cpicLinks.push({
-          gene: 'CYP2D6 / CYP2C19',
+          gene: 'CYP2C19 / CYP2D6',
           guidelineUrl: 'https://cpicpgx.org/guidelines/guideline-for-selective-serotonin-reuptake-inhibitors-and-cyp2d6-and-cyp2c19/',
           evidenceLevel: 'CPIC Level A',
+        });
+      }
+      if (generic.includes('bupropion') || medNameLower.includes('wellbutrin')) {
+        cpicLinks.push({
+          gene: 'CYP2B6 / CYP2D6',
+          guidelineUrl: 'https://www.pharmgkb.org/chemical/PA448687',
+          evidenceLevel: 'PharmGKB / FDA Labeling (CYP2D6 Inhibitor)',
         });
       }
 

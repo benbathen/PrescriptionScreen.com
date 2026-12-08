@@ -50,12 +50,37 @@ export class PaymentService {
 
   private returnFocusHandler: (() => void) | null = null;
   private returnVisibilityHandler: (() => void) | null = null;
+  private storageSyncHandler: ((e: StorageEvent) => void) | null = null;
 
   constructor() {
     if (isPlatformBrowser(this.platformId)) {
       this.isEmbeddedIframe.set(this.detectEmbeddedIframe());
       this.checkLocalUnlockStatus();
-      this.destroyRef.onDestroy(() => this.stopPendingReturnWatcher());
+      this.startCrossTabUnlockListener();
+      this.destroyRef.onDestroy(() => {
+        this.stopPendingReturnWatcher();
+        this.stopCrossTabUnlockListener();
+      });
+    }
+  }
+
+  private startCrossTabUnlockListener(): void {
+    this.storageSyncHandler = (event: StorageEvent) => {
+      if (event.key === 'ps_medication_report_unlocked' && event.newValue === 'true') {
+        const storedSession = localStorage.getItem('ps_stripe_session_id') || this.pendingSessionId() || 'verified_session';
+        this.applyUnlockedSession(storedSession);
+      } else if (event.key === 'ps_medication_report_unlocked' && event.newValue === null) {
+        this.isReportUnlocked.set(false);
+        this.activeSessionId.set(null);
+      }
+    };
+    window.addEventListener('storage', this.storageSyncHandler);
+  }
+
+  private stopCrossTabUnlockListener(): void {
+    if (this.storageSyncHandler) {
+      window.removeEventListener('storage', this.storageSyncHandler);
+      this.storageSyncHandler = null;
     }
   }
 

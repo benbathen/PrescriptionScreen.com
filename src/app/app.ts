@@ -1268,11 +1268,10 @@ export class App implements OnInit {
     if (isPlatformBrowser(this.platformId)) {
       this.initLiveFaersData();
       this.initClinPgxData();
-      this.initStripePaymentFlow();
       if (this.medications().length > 0) {
-        this.pgx.queryLiveDatabasesForPatientProfile();
-        this.pgx.runClinicalAnalysis();
+        this.syncPatientToAllServices();
       }
+      this.initStripePaymentFlow();
     }
   }
 
@@ -1282,12 +1281,24 @@ export class App implements OnInit {
   async initStripePaymentFlow() {
     const result = await this.payment.initPaymentState();
     if (result.autoDownload) {
-      // Returned from successful Stripe Checkout: navigate to Results & auto-download report
+      // Ensure restored clinical state is synced across interaction & pharmacovigilance services
+      if (this.currentMedications().length > 0) {
+        this.syncPatientToAllServices();
+      }
+      // Returned from successful Stripe Checkout: navigate to Results
       this.activeMainTab.set('results');
       this.wizardStep.set(4);
-      setTimeout(() => {
-        this.downloadDiscussionPacketPdf();
-      }, 700);
+
+      const hasClinicalData =
+        this.currentMedications().length > 0 ||
+        this.pgx.laboratoryFindings().length > 0 ||
+        this.variants().length > 0;
+
+      if (hasClinicalData) {
+        setTimeout(() => {
+          this.downloadDiscussionPacketPdf();
+        }, 700);
+      }
     }
   }
 
@@ -1319,6 +1330,8 @@ export class App implements OnInit {
    * Initiates Stripe Checkout ($20.00 USD)
    */
   proceedToStripeCheckout() {
+    // Persist de-identified clinical evaluation snapshot before redirecting/opening Stripe tab
+    this.pgx.persistClinicalSessionSnapshotNow();
     const ptName = this.patient()?.name || 'Patient';
     this.payment.proceedToCheckout(ptName);
   }
@@ -2441,6 +2454,8 @@ export class App implements OnInit {
       const meds = this.currentMedications();
       const dna = this.patientDnaFindings();
       const inters = this.patientInteractionFindings();
+      const prrFindings = this.patientPrrOnlyFindings();
+      const enzymeMetabolism = this.patientEnzymeMetabolism();
       const questions = this.patientDiscussionQuestionsList();
       const medHistory = this.pgx.medicalHistory();
       const patient = this.patient();
@@ -2450,6 +2465,8 @@ export class App implements OnInit {
         medications: meds,
         dnaFindings: dna,
         interactions: inters,
+        prrFindings,
+        enzymeMetabolism,
         questions,
         medicalHistory: medHistory,
         patient,
