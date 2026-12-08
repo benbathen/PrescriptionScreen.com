@@ -14,7 +14,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 
 # Install full dependencies (including devDependencies required for compilation)
-RUN npm ci
+RUN npm install --legacy-peer-deps
 
 # Copy application source files and build configurations
 COPY angular.json tsconfig.json tsconfig.app.json .postcssrc.json ./
@@ -25,7 +25,7 @@ COPY public ./public
 ENV NODE_OPTIONS="--max-old-space-size=4096"
 
 # Build production client browser bundles and Node Express SSR server bundle
-RUN npm run build:prod
+RUN npm run build
 
 # ------------------------------------------------------------------------------
 # Stage 2: Production Runner
@@ -44,7 +44,7 @@ ENV NODE_ENV=production \
 
 # Install ONLY production runtime dependencies (omits build-only devDependencies)
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && \
+RUN npm install --legacy-peer-deps --omit=dev --ignore-scripts && \
     npm cache clean --force
 
 # Copy pre-compiled SSR artifacts from builder stage with proper ownership
@@ -61,4 +61,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/clinpgx/status').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 # Start the compiled Angular SSR Node.js server
-CMD ["node", "dist/app/server/server.mjs"]
+CMD ["node", "dist/pharmacogenomic-safety-engine/server/server.mjs"]
