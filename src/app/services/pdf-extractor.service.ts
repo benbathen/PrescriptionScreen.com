@@ -203,6 +203,7 @@ export class PdfExtractorService {
         data: new Uint8Array(arrayBuffer),
         cMapUrl: '/assets/cmaps/',
         cMapPacked: true,
+        standardFontDataUrl: '/assets/standard_fonts/',
         stopAtErrors: false,
       });
 
@@ -382,15 +383,20 @@ export class PdfExtractorService {
     let ocrApplied = false;
     let ocrEngine: string | undefined = undefined;
 
-    // AUTOMATIC OCR: If any scanned/unreadable pages were detected, selectable text is low,
-    // or document is a pharmacogenomics report (OneOme, GeneSight, CYP450, DNA analysis) needing tabular transcription:
+    // AUTOMATIC OCR: Trigger only when the PDF appears genuinely scanned/image-only
+    // (most pages unreadable, or virtually no selectable text extracted), so digital PDFs
+    // with clean PDF.js text layers (e.g., OneOme reports, EHR exports) are never needlessly overwritten.
+    const totalExtractedChars = pages.reduce((sum, p) => sum + (p.characterCount ?? p.text?.length ?? 0), 0);
+    const readablePagesCount = pages.filter((p) => !p.isScannedOrBlank && !p.isSuspiciousLowText).length;
+    const readablePageRatio = pages.length > 0 ? readablePagesCount / pages.length : 0;
     const isPgxOrLabDocument = /(dna|cyp|oneome|genesight|pharmacogenom|genom|pgx|rightmed|eikelenboom|labcorp|quest|lab|panel|metabol)/i.test(file.name);
-    const hasDefinitiveGenetics = /(?:cyp2d6|cyp2c19|cyp2c9|slco1b1|dpyd|tpmt)\s*[:\s|,-]*(?:\*[0-9]+|poor|intermediate|normal|ultrarapid|rapid)/i.test(combinedText);
+    const hasDefinitiveGenetics = /(?:cyp2d6|cyp2c19|cyp2c9|cyp2b6|cyp3a4|cyp3a5|slco1b1|dpyd|tpmt)\s*[:\s|,-]*(?:\*[0-9]+|poor|intermediate|normal|ultrarapid|rapid)/i.test(combinedText);
 
+    const isMostlyImageOnly = pages.length > 0 && readablePageRatio < 0.5;
     const needsOcr =
-      unreadablePageNumbers.length > 0 ||
-      (totalPages > 0 && combinedText.length < 150) ||
-      (isPgxOrLabDocument && !hasDefinitiveGenetics);
+      isMostlyImageOnly ||
+      (totalPages > 0 && totalExtractedChars < 200) ||
+      (isPgxOrLabDocument && totalExtractedChars < 600 && !hasDefinitiveGenetics);
 
     if (needsOcr && !cancellationToken?.isCancelled) {
       try {
@@ -399,12 +405,17 @@ export class PdfExtractorService {
           1,
           totalPages,
           isPgxOrLabDocument
-            ? `Transcribing Pharmacogenomics Report via Gemini 3.8 Flash Multimodal OCR (${file.name})...`
-            : `Running Optical Character Recognition (OCR) on ${countToOcr} scanned page(s) via Gemini 3.8 Flash...`
+            ? `Transcribing Pharmacogenomics Report via Gemini 4 Flash Multimodal OCR (${file.name})...`
+            : `Running Optical Character Recognition (OCR) on ${countToOcr} scanned page(s) via Gemini 4 Flash...`
         );
 
         const ocrRes = await this.runOcrOnDocument(file, file.type || 'application/pdf', onProgress);
-        if (ocrRes && ocrRes.fullText && ocrRes.fullText.trim().length > 0) {
+        if (
+          ocrRes &&
+          ocrRes.fullText &&
+          ocrRes.fullText.trim().length > 0 &&
+          (isMostlyImageOnly || ocrRes.fullText.trim().length > totalExtractedChars)
+        ) {
           ocrApplied = true;
           ocrEngine = ocrRes.ocrEngine;
           combinedText = ocrRes.fullText.trim();
@@ -493,13 +504,13 @@ export class PdfExtractorService {
 
     this.auditLog.recordEvent(
       'GEMINI_TRANSMITTED',
-      `Transmitting document "${file.name}" to Google Gemini 3.8 Flash via secure TLS backend proxy.`,
+      `Transmitting document "${file.name}" to Google Gemini 4 Flash via secure TLS backend proxy.`,
       'info',
-      'Engine: Gemini 3.8 Flash Multimodal OCR (no direct patient credentials attached)',
+      'Engine: Gemini 4 Flash Multimodal OCR (no direct patient credentials attached)',
       checksum
     );
 
-    onProgress?.(1, 1, `Securing & processing ${file.name} with Gemini 3.8 Flash OCR...`);
+    onProgress?.(1, 1, `Securing & processing ${file.name} with Gemini 4 Flash OCR...`);
 
     const response = await fetch(getApiUrl('/api/ocr/document'), {
       method: 'POST',
@@ -546,7 +557,7 @@ export class PdfExtractorService {
     return {
       fullText: sanitizeResult.sanitizedText,
       pageCount: data.pageCount || 1,
-      ocrEngine: data.ocrEngine || 'Gemini 3.8 Flash Multimodal OCR',
+      ocrEngine: data.ocrEngine || 'Gemini 4 Flash Multimodal OCR',
       characterCount: sanitizeResult.sanitizedText.length,
     };
   }

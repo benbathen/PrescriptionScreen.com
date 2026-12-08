@@ -1,6 +1,0 @@
-{
-  "summary":  "Architecture and implementation plan for End-to-End Encryption (E2EE), client-side HIPAA Safe Harbor pseudonymization for Google Gemini and backend payloads, automated 15-minute inactivity session lock, and cryptographic audit controls.",
-  "updatedAt":  "2026-10-24T05:10:55.321012126Z",
-  "requestFeedback":  true,
-  "userFacing":  true
-}

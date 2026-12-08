@@ -382,9 +382,17 @@ export class App implements OnInit {
   readonly highRiskCount = computed(() => this.contraindicatedMedicationsCount());
   readonly contraindicatedMedicationNames = computed(() => this.pgx.contraindicatedMedicationNames());
 
-  // Patient enzyme metabolism profile (CYP2C19, CYP2D6, CYP2C9, SLCO1B1, DPYD, TPMT)
+  // Patient enzyme metabolism profile (CYP2C19, CYP2D6, CYP2C9, CYP2B6, CYP3A4, CYP3A5, CYP1A2, SLCO1B1, DPYD, TPMT)
   readonly patientEnzymeMetabolism = computed(() => this.pgx.patientEnzymeMetabolism());
   readonly enzymeGenes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'SLCO1B1', 'DPYD', 'TPMT'] as const;
+  readonly step3SummaryGenes = computed<string[]>(() => {
+    const base = ['CYP2C19', 'CYP2D6', 'CYP2C9'];
+    const meta = this.patientEnzymeMetabolism();
+    const extras = Object.values(meta)
+      .filter((e) => e.isDefective && !base.includes(e.gene))
+      .map((e) => e.gene);
+    return [...base, ...extras];
+  });
 
   getEnzymeMetabolism(gene: string) {
     const raw = this.patientEnzymeMetabolism()[gene];
@@ -537,13 +545,17 @@ export class App implements OnInit {
   // --- Patient-Centric Visual Dashboard Computeds & Methods (Mockup Alignment) ---
   readonly loadedDnaReportsCount = computed(() => {
     return this.loadedDocuments().filter(
-      (d) => d.type === 'pharmacogenomics_report' || /gene|dna|pgx|cyp|variant|panel/i.test(d.name)
+      (d) =>
+        d.type === 'pharmacogenomics_report' ||
+        /gene|dna|pgx|cyp|variant|panel|oneome|rightmed|genesight|invitae|23andme|ancestry|eikelenboom/i.test(d.name)
     ).length;
   });
 
   readonly loadedMedicalRecordsCount = computed(() => {
     return this.loadedDocuments().filter(
-      (d) => d.type === 'medical_record' || !/gene|dna|pgx|cyp|variant|panel/i.test(d.name)
+      (d) =>
+        d.type === 'medical_record' ||
+        !/gene|dna|pgx|cyp|variant|panel|oneome|rightmed|genesight|invitae|23andme|ancestry|eikelenboom/i.test(d.name)
     ).length;
   });
 
@@ -613,6 +625,8 @@ export class App implements OnInit {
 
       if (mLow.includes('escitalopram') || mLow.includes('lexapro') || mLow.includes('citalopram') || mLow.includes('celexa') || mLow.includes('sertraline') || mLow.includes('zoloft') || mLow.includes('clopidogrel') || mLow.includes('plavix')) {
         matchedGene = 'CYP2C19';
+      } else if (mLow.includes('bupropion') || mLow.includes('wellbutrin') || mLow.includes('zyban') || mLow.includes('efavirenz') || mLow.includes('methadone')) {
+        matchedGene = 'CYP2B6';
       } else if (mLow.includes('paroxetine') || mLow.includes('paxil') || mLow.includes('fluoxetine') || mLow.includes('prozac') || mLow.includes('venlafaxine') || mLow.includes('effexor') || mLow.includes('tramadol') || mLow.includes('codeine')) {
         matchedGene = 'CYP2D6';
       } else if (mLow.includes('warfarin') || mLow.includes('coumadin') || mLow.includes('celecoxib') || mLow.includes('celebrex')) {
@@ -771,12 +785,23 @@ export class App implements OnInit {
     let explanation = '';
     let categoryBadge = 'DNA Metabolic Defect';
 
-    if (medName.includes('escitalopram') || genName.includes('escitalopram')) {
-      categoryBadge = 'CYP2C19 Poor Clearance • High PRR Signal';
-      explanation = `Your CYP2C19 genetic variant indicates Poor Metabolizer status, impairing the primary metabolic breakdown of Escitalopram and leading to ~2.5x higher serum concentrations. Higher drug levels increase the risk of serious adverse reactions, including QT prolongation and serotonin toxicity. In addition, FDA FAERS surveillance flags an elevated reporting disproportionality (PRR ${typeof prrVal === 'number' ? prrVal.toFixed(2) : '5.00'}x) for severe neuropsychiatric adverse events.`;
-    } else if (medName.includes('bupropion') || genName.includes('bupropion')) {
-      categoryBadge = 'CYP2D6 Potent Inhibition • High PRR Signal';
-      explanation = `Bupropion acts as a potent inhibitor of the CYP2D6 pathway while undergoing clearance via CYP2B6, creating significant metabolic competition and concentration spikes in your system. In addition, FDA FAERS surveillance demonstrates a high reporting ratio (PRR ${typeof prrVal === 'number' ? prrVal.toFixed(2) : '3.90'}x) for seizure vulnerability, tremors, and severe agitation.`;
+    if (medName.includes('escitalopram') || genName.includes('escitalopram') || medName.includes('lexapro')) {
+      const meta = this.patientEnzymeMetabolism();
+      const impairedList = (['CYP2C19', 'CYP2D6', 'CYP3A4'] as const)
+        .filter((g) => meta[g]?.isDefective)
+        .map((g) => `${g} ${meta[g].phenotype}${meta[g].genotype ? ' (' + meta[g].genotype + ')' : ''}`);
+      const pathwaySummary = impairedList.length > 0 ? impairedList.join(', ') : `${finding.gene} ${finding.phenotype}`;
+      categoryBadge = `${finding.gene || 'CYP2C19'} Impaired Clearance • High PRR Signal`;
+      explanation = `Your genetic profile shows impaired clearance along Escitalopram's metabolic pathways (${pathwaySummary}), reducing breakdown and increasing systemic drug concentrations. Elevated levels heighten the risk of akathisia, agitation, serotonin toxicity, and QT prolongation. In addition, FDA FAERS surveillance flags an elevated reporting disproportionality (PRR ${typeof prrVal === 'number' ? prrVal.toFixed(2) : '5.00'}x) for severe neuropsychiatric adverse events.`;
+    } else if (medName.includes('bupropion') || genName.includes('bupropion') || medName.includes('wellbutrin')) {
+      const meta = this.patientEnzymeMetabolism();
+      const cyp2b6 = meta['CYP2B6'];
+      const cyp2d6 = meta['CYP2D6'];
+      const geneticParts: string[] = [];
+      if (cyp2b6?.isDefective) geneticParts.push(`CYP2B6 ${cyp2b6.phenotype} (${cyp2b6.genotype || '*1/*6'})`);
+      if (cyp2d6?.isDefective) geneticParts.push(`CYP2D6 ${cyp2d6.phenotype} (${cyp2d6.genotype || ''})`);
+      categoryBadge = `${cyp2b6?.isDefective ? 'CYP2B6 Impaired' : 'CYP2D6 Inhibition'} • High PRR Signal`;
+      explanation = `Bupropion relies on CYP2B6 for clearance and acts as a potent inhibitor of CYP2D6${geneticParts.length > 0 ? ` — compounding your documented ${geneticParts.join(' and ')} variants` : ''}. This creates metabolic competition and exposure spikes associated with blood pressure elevations, agitation, akathisia, and seizure vulnerability. FDA FAERS surveillance also flags an elevated reporting ratio (PRR ${typeof prrVal === 'number' ? prrVal.toFixed(2) : '3.90'}x).`;
     } else {
       const pheno = finding.phenotype || 'Altered Clearance';
       const phenoLow = pheno.toLowerCase();
@@ -847,17 +872,24 @@ export class App implements OnInit {
   }
 
   getMedicationRedFlagBrief(med: UserConfirmedMedication): string {
+    const cs = this.pgx.checkMedicationContraindication(med);
+    if (cs.isContraindicated) {
+      const parts: string[] = [];
+      if (cs.hasMetabolizerDefect && cs.gene) {
+        parts.push(`${cs.gene} Impaired`);
+      }
+      if (cs.hasHighPrr && typeof cs.prrValue === 'number') {
+        parts.push(`PRR ${cs.prrValue.toFixed(2)}x`);
+      }
+      if (parts.length > 0) {
+        return parts.join(' & ');
+      }
+    }
     const medName = med.name.toLowerCase();
     const genName = (med.genericName || '').toLowerCase();
-    if (medName.includes('escitalopram') || genName.includes('escitalopram')) {
-      return 'CYP2C19 Poor Metabolizer & High PRR 5.00x';
-    }
-    if (medName.includes('bupropion') || genName.includes('bupropion')) {
-      return 'CYP2D6 Pathway Conflict & High PRR 3.90x';
-    }
     const dnaFinding = this.patientDnaFindings().find((f) => f.medicineName.toLowerCase() === medName || (genName && f.genericName?.toLowerCase() === genName));
     if (dnaFinding) {
-      return `${dnaFinding.gene} ${dnaFinding.phenotype} (${dnaFinding.badgeLabel})`;
+      return `${dnaFinding.gene} ${dnaFinding.phenotype}`;
     }
     const bench = this.prrService.findBenchmark(genName || medName);
     if (bench && bench.publishedPrr >= 2.0) {
@@ -1459,6 +1491,8 @@ export class App implements OnInit {
     try {
       const processedFiles: { name: string; type: string; textContent: string; size: number }[] = [];
 
+      const extractionWarnings: string[] = [];
+
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         this.uploadStatusMessage.set(`Extracting [${file.name}] (${i + 1}/${files.length})...`);
@@ -1467,6 +1501,9 @@ export class App implements OnInit {
         if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
           const pdfRes = await this.pdfExtractor.extractPdf(file);
           text = pdfRes.combinedText || '';
+          if (pdfRes.status === 'failed' || pdfRes.status === 'corrupt' || pdfRes.status === 'password_protected') {
+            extractionWarnings.push(`${file.name}: ${pdfRes.errorMessage || 'PDF extraction failed'}`);
+          }
         } else if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|tiff?)$/i.test(file.name)) {
           const ocrRes = await this.pdfExtractor.runOcrOnDocument(file, file.type || 'image/jpeg');
           text = ocrRes?.fullText || '';
@@ -1480,6 +1517,10 @@ export class App implements OnInit {
           textContent: text,
           size: file.size,
         });
+      }
+
+      if (extractionWarnings.length > 0) {
+        this.parseError.set(`Document extraction notice: ${extractionWarnings.join(' | ')}`);
       }
 
       this.uploadStatusMessage.set('Analyzing clinical records & DNA variants...');
@@ -1630,7 +1671,7 @@ export class App implements OnInit {
     this.extractionProgress.set({
       page: 1,
       total: 1,
-      stage: `Running Gemini 3.8 Flash Multimodal OCR on ${item.name}...`,
+      stage: `Running Gemini 4 Flash Multimodal OCR on ${item.name}...`,
     });
 
     try {

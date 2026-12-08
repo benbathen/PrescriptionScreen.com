@@ -179,6 +179,7 @@ export class PrrCalculatorService {
     for (const [key, benchmark] of Object.entries(VERIFIED_HISTORICAL_BENCHMARKS)) {
       if (
         clean.includes(key) ||
+        (benchmark.name && benchmark.name.toLowerCase().includes(clean)) ||
         (benchmark.generic && clean.includes(benchmark.generic.toLowerCase())) ||
         (benchmark.drug && clean.includes(benchmark.drug.toLowerCase()))
       ) {

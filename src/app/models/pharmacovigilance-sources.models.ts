@@ -205,6 +205,8 @@ export interface ClinicalLiteratureEvidence {
   year: number;
   doiOrUrl: string;
   keyMedications: string[];
+  drug?: string;
+  gene?: string;
   adverseReactionsAddressed: string[];
   pharmacogenomicLinks: string[];
   clinicalSummary: string;

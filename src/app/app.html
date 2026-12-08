@@ -1397,18 +1397,32 @@
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   @for (med of currentMedications(); track med.id) {
                     @let visual = getMedVisualInfo(med);
-                    <div class="p-4 rounded-xl border border-slate-200 bg-white flex items-center justify-between gap-3 shadow-2xs hover:border-slate-300 transition-colors">
+                    @let isFlagged = isMedicationRedFlagged(med);
+                    <div
+                      class="p-4 rounded-xl flex items-center justify-between gap-3 shadow-2xs transition-colors"
+                      [class.border-2]="isFlagged"
+                      [class.border-rose-400]="isFlagged"
+                      [class.bg-rose-50/40]="isFlagged"
+                      [class.border]="!isFlagged"
+                      [class.border-slate-200]="!isFlagged"
+                      [class.bg-white]="!isFlagged"
+                      [class.hover:border-slate-300]="!isFlagged">
                       <div class="flex items-center space-x-3 min-w-0">
                         <!-- Patient-Friendly Medication Form Icon Badge -->
                         <div
                           class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-transform shadow-2xs"
-                          [class]="visual.badgeBgClass + ' ' + visual.badgeTextClass + ' ' + visual.badgeBorderClass"
-                          [title]="'Prescription form: ' + visual.label">
-                          <mat-icon class="text-xl">{{ visual.icon }}</mat-icon>
+                          [class]="isFlagged ? 'bg-rose-100 text-rose-700 border-rose-300' : (visual.badgeBgClass + ' ' + visual.badgeTextClass + ' ' + visual.badgeBorderClass)"
+                          [title]="isFlagged ? ('Red Flag Alert: ' + getMedicationRedFlagBrief(med)) : ('Prescription form: ' + visual.label)">
+                          <mat-icon class="text-xl">{{ isFlagged ? 'flag' : visual.icon }}</mat-icon>
                         </div>
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="font-bold text-slate-900 text-sm truncate">{{ med.name }}</span>
+                            @if (isFlagged) {
+                              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider inline-flex items-center gap-0.5 bg-rose-600 text-white shadow-2xs">
+                                Red Flag
+                              </span>
+                            }
                             <!-- Medication Form Badge -->
                             <span
                               class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider inline-flex items-center gap-0.5 border"
@@ -1425,6 +1439,11 @@
                               <span class="text-slate-400 capitalize">{{ med.route }}</span>
                             }
                           </div>
+                          @if (isFlagged) {
+                            <div class="text-[11px] font-semibold text-rose-700 mt-1">
+                              {{ getMedicationRedFlagBrief(med) }}
+                            </div>
+                          }
                         </div>
                       </div>
 
@@ -1510,9 +1529,14 @@
                   <button type="button" (click)="setWizardStep(1)" class="text-xs text-teal-800 hover:underline font-semibold cursor-pointer">Edit</button>
                 </div>
                 <div class="space-y-1.5 text-xs text-slate-700 pt-1">
-                  @for (gene of ['CYP2C19', 'CYP2D6', 'CYP2C9']; track gene) {
+                  @for (gene of step3SummaryGenes(); track gene) {
                     @let enz = getEnzymeMetabolism(gene);
-                    <div class="flex items-center justify-between p-2 rounded-lg bg-white border border-slate-200/80">
+                    <div
+                      class="flex items-center justify-between p-2 rounded-lg border"
+                      [class.bg-amber-50/70]="enz.isDefective"
+                      [class.border-amber-300]="enz.isDefective"
+                      [class.bg-white]="!enz.isDefective"
+                      [class.border-slate-200/80]="!enz.isDefective">
                       <span><strong>{{ gene }}:</strong> {{ enz.phenotype }}</span>
                       <span class="text-[11px] font-mono text-slate-500">Alleles: {{ enz.genotype }}</span>
                     </div>
@@ -1532,15 +1556,33 @@
                 <div class="flex flex-wrap gap-2 pt-1">
                   @for (med of currentMedications(); track med.id) {
                     @let visual = getMedVisualInfo(med);
-                    <span class="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-800 shadow-2xs inline-flex items-center gap-1.5">
-                      <mat-icon class="text-sm" [class]="visual.badgeTextClass">{{ visual.icon }}</mat-icon>
+                    @let isFlagged = isMedicationRedFlagged(med);
+                    <span
+                      class="px-3 py-1.5 rounded-lg text-xs font-medium shadow-2xs inline-flex items-center gap-1.5"
+                      [class.bg-rose-50]="isFlagged"
+                      [class.border-2]="isFlagged"
+                      [class.border-rose-400]="isFlagged"
+                      [class.text-rose-950]="isFlagged"
+                      [class.bg-white]="!isFlagged"
+                      [class.border]="!isFlagged"
+                      [class.border-slate-200]="!isFlagged"
+                      [class.text-slate-800]="!isFlagged">
+                      <mat-icon class="text-sm" [class]="isFlagged ? 'text-rose-600' : visual.badgeTextClass">
+                        {{ isFlagged ? 'flag' : visual.icon }}
+                      </mat-icon>
                       <span class="font-bold text-slate-900">{{ med.name }}</span>
                       <span class="text-slate-500">({{ med.dose }})</span>
-                      <span
-                        class="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase"
-                        [class]="visual.badgeBgClass + ' ' + visual.badgeTextClass">
-                        {{ visual.label }}
-                      </span>
+                      @if (isFlagged) {
+                        <span class="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase bg-rose-600 text-white">
+                          Red Flag
+                        </span>
+                      } @else {
+                        <span
+                          class="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase"
+                          [class]="visual.badgeBgClass + ' ' + visual.badgeTextClass">
+                          {{ visual.label }}
+                        </span>
+                      }
                     </span>
                   }
                 </div>

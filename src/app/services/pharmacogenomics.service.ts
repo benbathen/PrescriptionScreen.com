@@ -28,6 +28,7 @@ import { CryptoVault } from './crypto.service';
 import { PrrCalculatorService } from './prr-calculator.service';
 import { getApiUrl } from '../utils/api.utils';
 import { generatePatientPharmacovigilanceRows } from '../utils/pharmacovigilance-dataset';
+import { PAN_PHARMACOPEIA_DRUGS } from '../utils/drug-interaction-database';
 
 export const LAB_FINDING_ATTRIBUTION =
   'Reported by the laboratory; not independently interpreted by this application.';
@@ -343,21 +344,31 @@ export function normalizeEnzymePhenotype(
       g.includes('*1/*3') ||
       g.includes('*1/*4') ||
       g.includes('*1/*5') ||
+      g.includes('*1/*6') ||
       g.includes('*1/*9') ||
       g.includes('*1/*10') ||
+      g.includes('*1/*22') ||
       g.includes('*1/*41') ||
+      g.includes('*4+*68') ||
+      g.includes('*41') ||
+      g.includes('*22') ||
       g.includes('*2/*17') ||
       g.includes('*1/*3a') ||
       g.includes('521t>c') ||
+      g.includes('l/s') ||
+      g.includes('la/sa') ||
       g.includes('*4') ||
       g.includes('*2') ||
-      g.includes('*3')
+      g.includes('*3') ||
+      g.includes('*6')
     ) {
       phenotype = 'Intermediate Metabolizer';
       isDefective = true;
     } else if (
       g.includes('*1/*17') ||
-      g.includes('*1/*1xn')
+      g.includes('*1/*1xn') ||
+      g.includes('*1f/*1f') ||
+      g.includes('*1/*1f')
     ) {
       phenotype = 'Rapid Metabolizer';
       isDefective = true;
@@ -383,11 +394,27 @@ export function normalizeEnzymePhenotype(
     cleanGenotype.length < 2
   ) {
     if (phenotype === 'Poor Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6') ? '*4/*4' : (cleanGene.includes('SLCO1B1') ? '*5/*5' : (cleanGene.includes('DPYD') ? '*2A/*2A' : '*2/*2'));
+      cleanGenotype = cleanGene.includes('CYP2D6')
+        ? '*4/*4'
+        : cleanGene.includes('CYP3A5')
+        ? '*3/*3'
+        : cleanGene.includes('SLCO1B1')
+        ? '*5/*5'
+        : cleanGene.includes('DPYD')
+        ? '*2A/*2A'
+        : '*2/*2';
     } else if (phenotype === 'Intermediate Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6') ? '*1/*4' : (cleanGene.includes('TPMT') ? '*1/*3A' : '*1/*2');
+      cleanGenotype = cleanGene.includes('CYP2D6')
+        ? '*1/*4'
+        : cleanGene.includes('CYP2B6')
+        ? '*1/*6'
+        : cleanGene.includes('CYP3A4')
+        ? '*1/*22'
+        : cleanGene.includes('TPMT')
+        ? '*1/*3A'
+        : '*1/*2';
     } else if (phenotype === 'Rapid Metabolizer') {
-      cleanGenotype = '*1/*17';
+      cleanGenotype = cleanGene.includes('CYP1A2') ? '*1F/*1F' : '*1/*17';
     } else if (phenotype === 'Ultrarapid Metabolizer') {
       cleanGenotype = cleanGene.includes('CYP2D6') ? '*1/*1xN' : '*17/*17';
     } else {
@@ -998,7 +1025,7 @@ export class PharmacogenomicsAdvisor {
     const vars = this.detectedVariants();
     const custom = this.customEnzymeMetabolism();
 
-    const genes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'SLCO1B1', 'DPYD', 'TPMT'];
+    const genes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'CYP2B6', 'CYP3A4', 'CYP3A5', 'CYP1A2', 'SLCO1B1', 'DPYD', 'TPMT'];
     const result: Record<string, { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }> = {};
 
     for (const g of genes) {
@@ -1106,7 +1133,12 @@ export class PharmacogenomicsAdvisor {
       g.includes('*5') ||
       g.includes('*6') ||
       g.includes('*17') ||
+      g.includes('*22') ||
+      g.includes('*41') ||
+      g.includes('*68') ||
+      g.includes('*1f') ||
       g.includes('*1xn') ||
+      g.includes('l/s') ||
       g.includes('c/c') ||
       g.includes('a/a') ||
       g.includes('-1639')
@@ -1244,9 +1276,196 @@ export class PharmacogenomicsAdvisor {
     let extractedMrn: string | null = null;
     let extractedGender: string | null = null;
 
+    // Helper: collapse faux-bold PDF.js doubled text tokens (e.g., "1977-11-301977-11-30" -> "1977-11-30", "CCYP2C19YP2C19" -> "CYP2C19")
+    const cleanDoubledPdfToken = (raw: string): string => {
+      let s = (raw || '').trim();
+      if (!s) return s;
+      // Direct whole-string half repeat (e.g. "1977-11-301977-11-30" or "Ben BathenBen Bathen")
+      if (s.length >= 6 && s.length % 2 === 0) {
+        const half = s.slice(0, s.length / 2);
+        if (half.toLowerCase() === s.slice(s.length / 2).toLowerCase()) {
+          s = half;
+        }
+      }
+      // Collapse char-by-char faux-bold doubling like "CCYYPP22CC1199" -> "CYP2C19"
+      if (s.length >= 4 && s.length % 2 === 0) {
+        let allDoubled = true;
+        for (let i = 0; i < s.length; i += 2) {
+          if (s[i] !== s[i + 1]) {
+            allDoubled = false;
+            break;
+          }
+        }
+        if (allDoubled) {
+          let collapsed = '';
+          for (let i = 0; i < s.length; i += 2) collapsed += s[i];
+          s = collapsed;
+        }
+      }
+      // Collapse shifted faux-bold overlap like "CCYP2C19YP2C19" -> "CYP2C19"
+      if (s.length >= 6 && s.length % 2 === 0 && s[0] === s[1]) {
+        const inner = s.slice(1);
+        const halfLen = s.length / 2;
+        const cand = s.slice(0, halfLen);
+        if (s === cand[0] + cand + cand.slice(1)) {
+          s = cand;
+        } else if (inner.length >= 4 && inner.endsWith(cand.slice(1))) {
+          const rebuilt = cand[0] + cand.slice(1);
+          if (rebuilt.length === halfLen && s.toLowerCase() === (rebuilt[0] + rebuilt + rebuilt.slice(1)).toLowerCase()) {
+            s = rebuilt;
+          }
+        }
+      }
+      return s;
+    };
+
+    // Build clinical drug lookup catalog from curated brand/generic aliases + PAN_PHARMACOPEIA_DRUGS
+    interface DrugCatalogEntry {
+      canonicalName: string; // Display name e.g. "Escitalopram (Lexapro)"
+      genericName: string;   // Canonical generic e.g. "Escitalopram"
+      genericKey: string;    // Lowercase key e.g. "escitalopram"
+      aliases: string[];     // Lowercase match terms including brands & common OCR typos
+      defaultIndication: string;
+    }
+
+    const buildClinicalDrugCatalog = (): DrugCatalogEntry[] => {
+      const entriesByKey = new Map<string, DrugCatalogEntry>();
+      const addEntry = (
+        genericName: string,
+        displayBrand: string | null,
+        aliases: string[],
+        defaultIndication: string
+      ) => {
+        const key = genericName.toLowerCase().trim();
+        const existing = entriesByKey.get(key);
+        const canonicalName = displayBrand ? `${genericName} (${displayBrand})` : genericName;
+        if (existing) {
+          for (const a of aliases) {
+            const al = a.toLowerCase().trim();
+            if (al.length >= 4 && !existing.aliases.includes(al)) {
+              existing.aliases.push(al);
+            }
+          }
+          return;
+        }
+        const uniqueAliases = Array.from(
+          new Set(
+            [genericName, ...(displayBrand ? [displayBrand] : []), ...aliases]
+              .map((a) => a.toLowerCase().trim())
+              .filter((a) => a.length >= 4)
+          )
+        );
+        entriesByKey.set(key, {
+          canonicalName,
+          genericName,
+          genericKey: key,
+          aliases: uniqueAliases,
+          defaultIndication,
+        });
+      };
+
+      // High-priority curated entries (including common brand names and clinical/OCR spelling variants)
+      addEntry('Escitalopram', 'Lexapro', ['escitalopram', 'lexapro', 'lexopro', 'cipralex'], 'Anxiety / Depression (SSRI)');
+      addEntry('Bupropion', 'Wellbutrin', ['bupropion', 'wellbutrin', 'welbutrin', 'zyban'], 'Depression / Smoking Cessation (NDRI)');
+      addEntry('Fluoxetine', 'Prozac', ['fluoxetine', 'prozac', 'sarafem'], 'Depression / Anxiety (SSRI)');
+      addEntry('Amlodipine', 'Norvasc', ['amlodipine', 'norvasc'], 'Hypertension (Calcium Channel Blocker)');
+      addEntry(
+        'Triamterene / Hydrochlorothiazide',
+        'Maxzide',
+        ['maxzide', 'dyazide', 'triamterene', 'triamterene/hydrochlorothiazide', 'triamterene-hctz', 'triamterene hctz'],
+        'Hypertension (Diuretic Combination)'
+      );
+      addEntry('Citalopram', 'Celexa', ['citalopram', 'celexa'], 'Depression / Anxiety (SSRI)');
+      addEntry('Sertraline', 'Zoloft', ['sertraline', 'zoloft'], 'Depression / Anxiety (SSRI)');
+      addEntry('Paroxetine', 'Paxil', ['paroxetine', 'paxil', 'brisdelle'], 'Depression / Anxiety (SSRI)');
+      addEntry('Venlafaxine', 'Effexor', ['venlafaxine', 'effexor'], 'Depression / Anxiety (SNRI)');
+      addEntry('Duloxetine', 'Cymbalta', ['duloxetine', 'cymbalta'], 'Depression / Neuropathic Pain (SNRI)');
+      addEntry('Trazodone', 'Desyrel', ['trazodone', 'desyrel'], 'Insomnia / Depression');
+      addEntry('Clopidogrel', 'Plavix', ['clopidogrel', 'plavix'], 'Antiplatelet Therapy');
+      addEntry('Warfarin', 'Coumadin', ['warfarin', 'coumadin', 'jantoven'], 'Anticoagulation');
+      addEntry('Simvastatin', 'Zocor', ['simvastatin', 'zocor'], 'Hyperlipidemia (Statin)');
+      addEntry('Atorvastatin', 'Lipitor', ['atorvastatin', 'lipitor'], 'Hyperlipidemia (Statin)');
+      addEntry('Omeprazole', 'Prilosec', ['omeprazole', 'prilosec'], 'GERD / Proton Pump Inhibitor');
+      addEntry('Tramadol', 'Ultram', ['tramadol', 'ultram'], 'Pain Management');
+      addEntry('Codeine', null, ['codeine'], 'Analgesic / Antitussive');
+      addEntry('Alprazolam', 'Xanax', ['alprazolam', 'xanax'], 'Anxiety (Benzodiazepine)');
+      addEntry('Lorazepam', 'Ativan', ['lorazepam', 'ativan'], 'Anxiety (Benzodiazepine)');
+      addEntry('Clonazepam', 'Klonopin', ['clonazepam', 'klonopin'], 'Anxiety / Seizure Disorder');
+      addEntry('Diazepam', 'Valium', ['diazepam', 'valium'], 'Anxiety / Muscle Spasm');
+      addEntry('Zolpidem', 'Ambien', ['zolpidem', 'ambien'], 'Insomnia');
+      addEntry('Varenicline', 'Chantix', ['varenicline', 'chantix'], 'Smoking Cessation');
+      addEntry('Lisinopril', 'Prinivil', ['lisinopril', 'prinivil', 'zestril'], 'Hypertension (ACE Inhibitor)');
+      addEntry('Losartan', 'Cozaar', ['losartan', 'cozaar'], 'Hypertension (ARB)');
+      addEntry('Metoprolol', 'Lopressor', ['metoprolol', 'lopressor', 'toprol'], 'Hypertension / Beta-Blocker');
+      addEntry('Hydrochlorothiazide', 'HCTZ', ['hydrochlorothiazide'], 'Hypertension (Thiazide Diuretic)');
+      addEntry('Metformin', 'Glucophage', ['metformin', 'glucophage'], 'Type 2 Diabetes');
+      addEntry('Gabapentin', 'Neurontin', ['gabapentin', 'neurontin'], 'Neuropathic Pain / Seizures');
+      addEntry('Capecitabine', 'Xeloda', ['capecitabine', 'xeloda'], 'Oncology (Fluoropyrimidine)');
+      addEntry('Azathioprine', 'Imuran', ['azathioprine', 'imuran'], 'Immunosuppressant');
+      addEntry('Tacrolimus', 'Prograf', ['tacrolimus', 'prograf'], 'Immunosuppressant');
+      addEntry('Quetiapine', 'Seroquel', ['quetiapine', 'seroquel'], 'Atypical Antipsychotic');
+      addEntry('Aripiprazole', 'Abilify', ['aripiprazole', 'abilify'], 'Atypical Antipsychotic');
+      addEntry('Risperidone', 'Risperdal', ['risperidone', 'risperdal'], 'Atypical Antipsychotic');
+      addEntry('Olanzapine', 'Zyprexa', ['olanzapine', 'zyprexa'], 'Atypical Antipsychotic');
+      addEntry('Lamotrigine', 'Lamictal', ['lamotrigine', 'lamictal'], 'Mood Stabilizer / Anticonvulsant');
+      addEntry('Lithium', 'Lithobid', ['lithium', 'lithobid'], 'Mood Stabilizer');
+      addEntry('Atomoxetine', 'Strattera', ['atomoxetine', 'strattera'], 'ADHD');
+      addEntry('Methylphenidate', 'Ritalin', ['methylphenidate', 'ritalin', 'concerta'], 'ADHD');
+      addEntry('Montelukast', 'Singulair', ['montelukast', 'singulair'], 'Asthma / Allergies');
+
+      // Merge all remaining drugs from PAN_PHARMACOPEIA_DRUGS
+      for (const drug of Object.values(PAN_PHARMACOPEIA_DRUGS)) {
+        const gen = (drug.genericName || drug.name || '').trim();
+        if (!gen || gen.length < 4) continue;
+        const primaryBrand = (drug.brandNames && drug.brandNames[0]) || null;
+        addEntry(
+          gen,
+          primaryBrand,
+          [drug.name, gen, ...(drug.brandNames || [])],
+          drug.commonIndications?.[0] || drug.classDisplayName || 'Extracted from clinical record'
+        );
+      }
+
+      return Array.from(entriesByKey.values());
+    };
+
+    const drugCatalog = buildClinicalDrugCatalog();
+    const aliasToEntry = new Map<string, DrugCatalogEntry>();
+    for (const entry of drugCatalog) {
+      for (const alias of entry.aliases) {
+        if (!aliasToEntry.has(alias)) {
+          aliasToEntry.set(alias, entry);
+        }
+      }
+    }
+    const sortedAliases = Array.from(aliasToEntry.keys()).sort((a, b) => b.length - a.length);
+    const escapedAliases = sortedAliases.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const catalogDrugRegex = new RegExp(`\\b(${escapedAliases.join('|')})\\b`, 'gi');
+
+    const normalizeInvertedName = (rawName: string): string => {
+      const cleaned = deduplicatePatientName(cleanDoubledPdfToken(rawName))
+        .replace(/\s*,\s*/g, ', ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const invMatch = cleaned.match(/^([A-Za-z'-]{2,25}),\s*([A-Za-z'-]{2,25}(?:\s+[A-Za-z.'-]{1,20})?)$/);
+      if (invMatch) {
+        return `${invMatch[2].trim()} ${invMatch[1].trim()}`;
+      }
+      return cleaned;
+    };
+
+    const isHighPrecisionPgxFile = (fileName: string, text: string): boolean => {
+      return (
+        /oneome|rightmed|genesight|invitae|tempus|23andme|ancestry|pgx|pharmacogenom/i.test(fileName) ||
+        /RightMed|OneOme|Comprehensive Test Report|GeneSight/i.test(text)
+      );
+    };
+
     for (const f of files) {
       const content = f.textContent || '';
       if (!content) continue;
+
+      const highPrecisionPgx = isHighPrecisionPgxFile(f.name, content);
 
       // Demographics extraction (only if explicitly documented in record)
       if (!extractedPatientName) {
@@ -1256,38 +1475,62 @@ export class PharmacogenomicsAdvisor {
             const parsed = JSON.parse(content);
             const candidate = parsed.patientName || parsed.patient?.name || parsed.patient_name || parsed.name;
             if (typeof candidate === 'string' && candidate.trim() && !isGenericPlaceholderName(candidate)) {
-              extractedPatientName = candidate.trim();
+              extractedPatientName = normalizeInvertedName(candidate);
             }
           } catch {
             // not valid JSON, proceed to text regex matching
           }
         }
 
-        // 2. Clinical text header extraction (stops before DOB, MRN, Age, Sex, Phone, or delimiter)
+        // 2. Clinical text header extraction (handles "Patient Name: Bathen , Benjamin L" and standard labels)
         if (!extractedPatientName) {
           const nameMatch = content.match(
-            /(?:patient(?:\s+name|\s+full\s+name)?|pt(?:\s+name)?|client(?:\s+name)?|subject(?:\s+name)?|name)\s*[:=\t]\s*([A-Za-z\s,.'-]{2,40}?)(?=(?:\r?\n|,\s*(?:dob|date\s+of\s+birth|birth\s*date|mrn|age|sex|gender)|[|;/]|\s{3,}|\b(?:dob|date\s+of\s+birth|birth\s*date|mrn|age|sex|gender)\b|$))/i
+            /(?:patient(?:\s+name|\s+full\s+name)?|pt(?:\s+name)?|client(?:\s+name)?|subject(?:\s+name)?|name)\s*[:=\t]\s*([A-Za-z\s,.'-]{2,45}?)(?=(?:\r?\n|,\s*(?:dob|date\s+of\s+birth|birth\s*date|mrn|age|sex|gender)|[|;/]|\s{3,}|\b(?:dob|date\s+of\s+birth|birth\s*date|mrn|age|sex|gender|order|report|page|provider|physician)\b|$))/i
           );
           if (nameMatch && nameMatch[1]) {
             const candidate = nameMatch[1].replace(/^[,\s;:]+|[,\s;:]+$/g, '').trim();
-            if (candidate.length >= 2 && !/^(record|unknown|n\/a|patient|subject|name|client|specimen|sample)$/i.test(candidate)) {
-              extractedPatientName = deduplicatePatientName(candidate);
+            if (
+              candidate.length >= 2 &&
+              !/^(record|unknown|n\/a|patient|subject|name|client|specimen|sample|information|details|summary|profile|history|report)$/i.test(candidate)
+            ) {
+              extractedPatientName = normalizeInvertedName(candidate);
             }
+          }
+        }
+
+        // 3. Narrative forensic/clinical letter intro (e.g. "your client Benjamin Bathen", "regarding patient Benjamin Bathen")
+        if (!extractedPatientName) {
+          const proseNameMatch = content.match(
+            /\b(?:your\s+client|patient|regarding|re\s*:)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z]\.?)?\s+[A-Z][a-z]{1,25})\b/
+          );
+          if (proseNameMatch && proseNameMatch[1] && !isGenericPlaceholderName(proseNameMatch[1])) {
+            extractedPatientName = normalizeInvertedName(proseNameMatch[1]);
           }
         }
       }
 
       if (!extractedPatientDob) {
-        const dobMatch = content.match(/(?:dob|date\s+of\s+birth|birth\s*date)\s*:\s*([0-9]{1,4}[-/][0-9]{1,2}[-/][0-9]{1,4})/i);
-        if (dobMatch) {
-          extractedPatientDob = dobMatch[1].trim();
+        // Numeric DOB (also cleans doubled PDF tokens like "1977-11-301977-11-30")
+        const dobNumMatch = content.match(
+          /(?:dob|d\.o\.b\.|date\s+of\s+birth|birth\s*date|born)\s*[:=\s]\s*([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{2,4})/i
+        );
+        if (dobNumMatch && dobNumMatch[1]) {
+          extractedPatientDob = normalizeDateOfBirth(cleanDoubledPdfToken(dobNumMatch[1]));
+        } else {
+          // Written month DOB (e.g., "November 30, 1977" or "Nov 30, 1977")
+          const dobWordMatch = content.match(
+            /(?:dob|d\.o\.b\.|date\s+of\s+birth|birth\s*date|born)\s*[:=\s]\s*((?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{1,2},?\s+\d{4})/i
+          );
+          if (dobWordMatch && dobWordMatch[1]) {
+            extractedPatientDob = normalizeDateOfBirth(cleanDoubledPdfToken(dobWordMatch[1]));
+          }
         }
       }
 
       if (!extractedMrn) {
-        const mrnMatch = content.match(/(?:mrn|medical\s+record(?:\s+number)?|record\s*#|chart\s*#)\s*:\s*([A-Za-z0-9-]{3,20})/i);
+        const mrnMatch = content.match(/(?:mrn|medical\s+record(?:\s+number)?|record\s*#|chart\s*#|order\s*(?:id|#))\s*[:#]\s*([A-Za-z0-9-]{3,20})/i);
         if (mrnMatch) {
-          extractedMrn = mrnMatch[1].trim();
+          extractedMrn = cleanDoubledPdfToken(mrnMatch[1].trim());
         }
       }
 
@@ -1302,62 +1545,152 @@ export class PharmacogenomicsAdvisor {
       let docReportDate: string | undefined = undefined;
       const dateMatch = content.match(/(?:report\s+date|collection\s+date|specimen\s+date|date\s+of\s+service|service\s+date)\s*:\s*([0-9]{1,4}[-/][0-9]{1,2}[-/][0-9]{1,4})/i);
       if (dateMatch) {
-        docReportDate = dateMatch[1].trim();
+        docReportDate = cleanDoubledPdfToken(dateMatch[1].trim());
+      }
+
+      // --- Document-Type-Aware Medication Extraction ---
+      // 1. OneOme RightMed Comprehensive Test Report (~200-drug reference catalog): skip scraping reference drug catalog
+      const isOneOmeComprehensiveCatalog =
+        /RightMed.{0,40}Comprehensive\s+Test\s+Report|OneOme\s+RightMed\s+Test\s+Report/i.test(content) ||
+        (/OneOme/i.test(content) && /Major\s+gene-drug\s+interaction/i.test(content) && !/RightMed\s+Advisor/i.test(content) && !/Selected\s+medications/i.test(content));
+
+      // 2. OneOme RightMed Advisor custom report: only scan content BEFORE "Alternative medications"
+      const isOneOmeAdvisor = /RightMed\s+Advisor|oneome-custom/i.test(f.name + '\n' + content);
+
+      let medScanContent = content;
+      if (isOneOmeAdvisor) {
+        const altIdx = medScanContent.search(/\bAlternative\s+medications\b/i);
+        if (altIdx > 0) {
+          medScanContent = medScanContent.slice(0, altIdx);
+        }
+      }
+
+      // Strip bibliography / academic references section from narrative reports so cited drugs aren't parsed as patient Rx
+      const refIdx = medScanContent.search(/\n\s*(?:References|Bibliography|Literature\s+Cited)\s*\n/i);
+      if (refIdx > 400) {
+        medScanContent = medScanContent.slice(0, refIdx);
+      }
+
+      // Also strip "Methodology" / "Alleles tested" sections
+      const methIdx = medScanContent.search(/\n\s*(?:Test\s+Methodology|Methodology\s+and\s+Limitations|Alleles\s+Tested)\s*\n/i);
+      if (methIdx > 400) {
+        medScanContent = medScanContent.slice(0, methIdx);
       }
 
       let currentPage = 1;
 
-      // Extract medication lines from text with discontinuation and negation awareness
-      const medLines = content.split('\n');
-      for (const line of medLines) {
-        const clean = line.trim();
-        if (!clean) continue;
+      if (!isOneOmeComprehensiveCatalog) {
+        const medLines = medScanContent.split('\n');
+        for (const rawLine of medLines) {
+          const clean = rawLine.trim();
+          if (!clean) continue;
 
-        // Check if page header
-        const pageHeaderMatch = clean.match(/^---\s*PAGE\s*(\d+)\s*---$/);
-        if (pageHeaderMatch) {
-          currentPage = parseInt(pageHeaderMatch[1], 10) || currentPage;
-          continue;
-        }
+          // Check if page header
+          const pageHeaderMatch = clean.match(/^---\s*PAGE\s*(\d+)\s*---$/);
+          if (pageHeaderMatch) {
+            currentPage = parseInt(pageHeaderMatch[1], 10) || currentPage;
+            continue;
+          }
 
-        const isDiscontinued = /\b(discontinued|d\/c'd|dc'd|stopped|ceased|past\s+medication|prior\s+medication|previous\s+trial|history\s+of)\b/i.test(clean);
-        const isNegated = /\b(not\s+prescribed|denies\s+taking|not\s+taking|no\s+longer\s+taking|avoid|allergic\s+to|never\s+taken)\b/i.test(clean);
+          // Skip pure reference/example/educational table headers or boilerplate lines
+          if (
+            /^(?:table\s+\d+|figure\s+\d+|pmid:|doi:|et\s+al\.|copyright|oneome|rightmed|page\s+\d+\s+of\s+\d+)/i.test(clean) ||
+            /\b(?:for\s+example|such\s+as|e\.g\.|substrates?\s+include|inhibitors?\s+include|class\s+includes)\b/i.test(clean)
+          ) {
+            continue;
+          }
 
-        const medMatch = clean.match(
-          /(?:rx|take|prescribed|medication|tablet|capsule|mg)?\s*([A-Za-z]+(?:\s+[A-Za-z]+)?)\s+(\d+\s*(?:mg|mcg|g|ml))\b/i
-        );
+          // Match known drugs from our clinical pharmacopeia catalog
+          catalogDrugRegex.lastIndex = 0;
+          let match: RegExpExecArray | null;
+          const seenKeysOnLine = new Set<string>();
 
-        if (medMatch) {
-          let medName = medMatch[1].trim();
-          // Clean trailing stop-words/prepositions (e.g. "Norvasc to 10 mg" -> "Norvasc")
-          medName = medName.replace(/\s+(?:to|po|take|by|for|qd|bid|tid|daily|tab|tabs|cap|caps|oral|dose)$/i, '').trim();
-          const dose = medMatch[2].trim();
+          while ((match = catalogDrugRegex.exec(clean)) !== null) {
+            const matchedToken = match[1].toLowerCase().trim();
+            const entry = aliasToEntry.get(matchedToken);
+            if (!entry || seenKeysOnLine.has(entry.genericKey)) continue;
 
-          if (isDiscontinued || isNegated) {
-            // Discontinued or historical treatment
-            if (!priorTreatments.some((pt) => pt.treatment.toLowerCase() === medName.toLowerCase())) {
-              priorTreatments.push({
-                id: `pt-${Date.now()}-${priorTreatments.length + 1}`,
-                treatment: medName,
-                year: 'Documented in record history',
-                adverseEffect: isNegated ? 'Documented as negated or avoided in record' : 'Discontinued / historical treatment',
-                severity: 'Moderate',
-                notes: `Source: ${f.name} (Page ${currentPage}): "${clean.slice(0, 100)}"`,
-              });
+            // Avoid matching "Hydrochlorothiazide" separately if "Triamterene / Hydrochlorothiazide" (Maxzide) is on the same line
+            if (
+              entry.genericKey === 'hydrochlorothiazide' &&
+              /\b(?:triamterene|maxzide|dyazide)\b/i.test(clean)
+            ) {
+              continue;
             }
-          } else {
-            // Current active prescription candidate
-            if (!parsedMeds.some((m) => m.name.toLowerCase() === medName.toLowerCase())) {
+
+            // Local context window around the matched drug token
+            const startIdx = Math.max(0, match.index - 70);
+            const endIdx = Math.min(clean.length, match.index + matchedToken.length + 70);
+            const localWindow = clean.slice(startIdx, endIdx);
+
+            // Skip explicit negations where patient never took the drug
+            const isExplicitNegation = /\b(denies\s+taking|never\s+taken|not\s+prescribed|no\s+history\s+of\s+taking|negative\s+for)\b/i.test(localWindow);
+            if (isExplicitNegation) continue;
+
+            const isDiscontinued = /\b(discontinued|d\/c'd|dc'd|stopped|ceased|past\s+medication|prior\s+medication|previous\s+trial|previously\s+(?:took|taken|prescribed|tried)|tried\s+in\s+the\s+past|quit\s+taking|off\s+(?:of\s+)?|history\s+of\s+(?:taking|using))\b/i.test(localWindow);
+
+            // Look for dose either AFTER drug ("Lexapro 10 mg", "Norvasc to 10 mg") OR BEFORE drug ("10mg of escitalopram", "150 mg daily Wellbutrin")
+            const afterSlice = clean.slice(match.index + matchedToken.length, Math.min(clean.length, match.index + matchedToken.length + 45));
+            const beforeSlice = clean.slice(Math.max(0, match.index - 35), match.index);
+
+            const afterDoseMatch = afterSlice.match(
+              /^(?:\s*(?:[-–:/(,]|to|at|of|po|oral|tab(?:let)?s?|cap(?:sule)?s?|er|xr|sr|xl|hcl|oxalate))*\s*(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?\s*(?:mg|mcg|g|ml|units?))\b/i
+            );
+            const beforeDoseMatch = beforeSlice.match(
+              /(\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)?\s*(?:mg|mcg|g|ml|units?))\s*(?:of|daily|qd|bid|po|oral|[-–])?\s*$/i
+            );
+            const extractedDose = (afterDoseMatch?.[1] || beforeDoseMatch?.[1] || '').replace(/\s+/g, ' ').trim();
+
+            seenKeysOnLine.add(entry.genericKey);
+
+            // Always record historical/discontinued meds in priorTreatments
+            if (isDiscontinued) {
+              if (
+                !priorTreatments.some(
+                  (pt) =>
+                    pt.treatment.toLowerCase().includes(entry.genericKey) ||
+                    entry.aliases.some((al) => pt.treatment.toLowerCase().includes(al))
+                )
+              ) {
+                priorTreatments.push({
+                  id: `pt-${Date.now()}-${priorTreatments.length + 1}`,
+                  treatment: extractedDose ? `${entry.canonicalName} ${extractedDose}` : entry.canonicalName,
+                  year: 'Documented in record history',
+                  adverseEffect: 'Discontinued / historical treatment',
+                  severity: 'Moderate',
+                  notes: `Source: ${f.name} (Page ${currentPage}): "${clean.slice(0, 120)}"`,
+                });
+              }
+            }
+
+            // Deduplicate in parsedMeds by canonical generic key so brand/generic/typos merge cleanly
+            const existingIdx = parsedMeds.findIndex(
+              (m) => (m.genericName || m.name).toLowerCase().trim() === entry.genericKey
+            );
+
+            if (existingIdx >= 0) {
+              const existing = parsedMeds[existingIdx];
+              const nextDose = existing.dose && existing.dose !== 'As documented' ? existing.dose : (extractedDose || existing.dose);
+              // Upgrade discontinued -> unconfirmed if active mention found in another note/line
+              const nextStatus = existing.status === 'discontinued' && !isDiscontinued ? 'unconfirmed' : existing.status;
+              const nextFreq = existing.status === 'discontinued' && !isDiscontinued ? 'As documented in source' : existing.frequency;
+              parsedMeds[existingIdx] = {
+                ...existing,
+                dose: nextDose || 'As documented',
+                status: nextStatus,
+                frequency: nextFreq,
+              };
+            } else {
               parsedMeds.push({
                 id: `med-${Date.now()}-${parsedMeds.length + 1}`,
-                name: medName,
-                genericName: medName,
-                dose,
-                frequency: 'As documented in source',
+                name: entry.canonicalName,
+                genericName: entry.genericName,
+                dose: extractedDose || 'As documented',
+                frequency: isDiscontinued ? 'Discontinued / Prior Rx' : 'As documented in source',
                 route: 'Oral',
-                indication: 'Extracted from clinical record',
-                status: 'unconfirmed',
-                notes: `Source: ${f.name} (Page ${currentPage})`,
+                indication: entry.defaultIndication,
+                status: isDiscontinued ? 'discontinued' : 'unconfirmed',
+                notes: `Source: ${f.name} (Page ${currentPage})${isDiscontinued ? ' [Prior/Discontinued]' : ''}`,
               });
             }
           }
@@ -1366,105 +1699,172 @@ export class PharmacogenomicsAdvisor {
 
       // --- Comprehensive Pharmacogenomics Lab Report & DNA Analysis Parser ---
       // Automatically parses: OneOme RightMed, GeneSight, Eikelenboom CYP450 DNA Analysis, CPIC reports
-      const targetGenes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'SLCO1B1', 'DPYD', 'TPMT', 'CYP3A4', 'CYP3A5', 'VKORC1', 'UGT1A1'];
-      const extractedEnzymes = new Map<string, { gene: string; genotype: string; phenotype: string; rawSnippet: string }>();
+      const targetGenes = [
+        'CYP2C19', 'CYP2D6', 'CYP2C9', 'CYP2B6', 'CYP3A4', 'CYP3A5', 'CYP1A2',
+        'SLCO1B1', 'DPYD', 'TPMT', 'VKORC1', 'SLC6A4', 'HTR2A', 'UGT1A1',
+      ];
+      const extractedEnzymes = new Map<string, { gene: string; genotype: string; phenotype: string; rawSnippet: string; precision: number }>();
 
-      // 1. Structured [PHARMACOGENOMIC_PROFILE] block from Gemini Multimodal OCR
-      const pgxBlockMatch = content.match(/\[PHARMACOGENOMIC_PROFILE\]([\s\S]*?)\[\/PHARMACOGENOMIC_PROFILE\]/i);
+      // Normalize faux-bold doubled gene names in narrative consult reports (e.g. "CCYP2C19YP2C19" -> "CYP2C19")
+      let pgxScanContent = content;
+      for (const g of targetGenes) {
+        const doubledExact = new RegExp(`\\b${g}${g}\\b`, 'gi');
+        const shiftedDoubled = new RegExp(`\\b${g[0]}${g}${g.slice(1)}\\b`, 'gi');
+        pgxScanContent = pgxScanContent.replace(doubledExact, g).replace(shiftedDoubled, g);
+      }
+      // Strip Methodology / Alleles Tested sections from PGx scanning so reference allele lists aren't treated as patient genotypes
+      const pgxMethIdx = pgxScanContent.search(/\n\s*(?:Test\s+Methodology|Methodology|Alleles\s+Tested|Genes\s+and\s+alleles\s+tested)\b/i);
+      if (pgxMethIdx > 300) {
+        pgxScanContent = pgxScanContent.slice(0, pgxMethIdx);
+      }
+
+      const upsertEnzyme = (
+        gene: string,
+        genotype: string,
+        phenotype: string,
+        rawSnippet: string,
+        precision: number
+      ) => {
+        const cleanGene = gene.toUpperCase().replace(/\s+/g, '');
+        const cleanGeno = cleanDoubledPdfToken(genotype).trim();
+        const cleanPheno = phenotype.trim();
+        const existing = extractedEnzymes.get(cleanGene);
+        if (!existing || precision > existing.precision || (!existing.genotype && cleanGeno)) {
+          extractedEnzymes.set(cleanGene, {
+            gene: cleanGene,
+            genotype: cleanGeno || existing?.genotype || '',
+            phenotype: cleanPheno || existing?.phenotype || '',
+            rawSnippet,
+            precision,
+          });
+        }
+      };
+
+      // Tier 1: Structured [PHARMACOGENOMIC_PROFILE] block from Gemini Multimodal OCR
+      const pgxBlockMatch = pgxScanContent.match(/\[PHARMACOGENOMIC_PROFILE\]([\s\S]*?)\[\/PHARMACOGENOMIC_PROFILE\]/i);
       if (pgxBlockMatch && pgxBlockMatch[1]) {
         const lines = pgxBlockMatch[1].split('\n');
         for (const line of lines) {
           const itemMatch = line.match(/GENE:\s*([A-Za-z0-9-]+)\s*\|\s*GENOTYPE:\s*([^|\n]+)\s*\|\s*PHENOTYPE:\s*([^\n\r]+)/i);
           if (itemMatch) {
-            const gene = itemMatch[1].toUpperCase().replace(/\s+/g, '');
-            const geno = itemMatch[2].trim();
-            const pheno = itemMatch[3].trim();
-            extractedEnzymes.set(gene, { gene, genotype: geno, phenotype: pheno, rawSnippet: line });
+            upsertEnzyme(itemMatch[1], itemMatch[2], itemMatch[3], line, 100);
           }
         }
       }
 
-      // 2. High-precision pattern extraction across document content
+      // Tier 2: OneOme RightMed stacked two-line layout ("Phenotype\nGENE *allele/*allele" or "GENE *allele/*allele" with phenotype on previous line)
+      const pgxLines = pgxScanContent.split('\n').map((l) => l.trim()).filter(Boolean);
+      const genePatternGroup = targetGenes.join('|');
+      const oneOmeGeneLineRegex = new RegExp(
+        `^(${genePatternGroup})\\s+(\\*[0-9A-Za-z+/_-]+\\/\\*[0-9A-Za-z+/_-]+|L\\/S(?:\\s*\\([^)]+\\))?|S\\/S|L\\/L|rs\\d+\\s+[ACGT]{2}|[ACGT]\\/[ACGT]|-?\\d+[ACGT]>[ACGT]\\s+[ACGT]{2})\\b`,
+        'i'
+      );
+      const phenotypeLineRegex = /\b(Poor\s+to\s+Intermediate|Intermediate\s+to\s+Normal|Normal\s+to\s+Rapid|Poor|Intermediate|Normal|Extensive|Ultrarapid|Ultra-rapid|Rapid|Decreased|Reduced|Increased|Low|High|Altered)(?:\s+(?:metabolizer|function|activity|expression|response|sensitivity))?\b/i;
+
+      for (let i = 0; i < pgxLines.length; i++) {
+        const line = pgxLines[i];
+        const m = line.match(oneOmeGeneLineRegex);
+        if (!m) continue;
+
+        const gene = m[1].toUpperCase();
+        const genotype = m[2].trim();
+        let phenotype = '';
+
+        // Check remainder of same line first (excluding "Normal dosing" clinical guidance note!)
+        const remainder = line.slice(m[0].length).replace(/\bNormal\s+dosing\b/gi, '').trim();
+        const sameLinePheno = remainder.match(phenotypeLineRegex);
+        if (sameLinePheno) {
+          phenotype = sameLinePheno[0].trim();
+        } else if (i > 0) {
+          // OneOme puts phenotype on the line directly above "GENE *allele/*allele"
+          const prevLine = pgxLines[i - 1].replace(/\bNormal\s+dosing\b/gi, '').trim();
+          // Guard: previous line should not be another gene row
+          if (!oneOmeGeneLineRegex.test(prevLine) && prevLine.length <= 65) {
+            const prevPheno = prevLine.match(phenotypeLineRegex);
+            if (prevPheno) {
+              phenotype = prevPheno[0].trim();
+            }
+          }
+        }
+        // Fallback: check next line if short phenotype label
+        if (!phenotype && i + 1 < pgxLines.length) {
+          const nextLine = pgxLines[i + 1].replace(/\bNormal\s+dosing\b/gi, '').trim();
+          if (!oneOmeGeneLineRegex.test(nextLine) && nextLine.length <= 45) {
+            const nextPheno = nextLine.match(phenotypeLineRegex);
+            if (nextPheno) {
+              phenotype = nextPheno[0].trim();
+            }
+          }
+        }
+
+        upsertEnzyme(gene, genotype, phenotype, `${phenotype ? phenotype + ' | ' : ''}${line}`, highPrecisionPgx ? 95 : 85);
+      }
+
+      // Tier 3 & 4: High-precision pattern extraction across document content (tables, key-value, parenthesized, narrative letters)
       for (const gene of targetGenes) {
         if (extractedEnzymes.has(gene)) continue;
 
-        // Pattern 2a: Gene ... Genotype ... Phenotype on same line or within table row
-        // e.g. "CYP2D6 *4/*4 Poor Metabolizer" or "CYP2C19 *1/*2 Intermediate Metabolizer"
+        // Pattern 3a: Gene ... Genotype ... Phenotype on same line or within table row
         const tableRowRegex = new RegExp(
-          `\\b${gene}\\b[\\s:|=,/-]{1,25}(\\*[0-9A-Za-z/_+>c.-]+|c\\.[0-9+A-Za-z>-]+|[0-9]+[A-Z]>[A-Z])?[\\s:|=,/-]{1,25}(Poor(?:\\s+Metabolizer|\\s+Function)?|Intermediate(?:\\s+Metabolizer|\\s+Function)?|Normal(?:\\s+Metabolizer|\\s+Function|\\s+Extensive)?|Extensive(?:\\s+Metabolizer)?|Ultrarapid(?:\\s+Metabolizer)?|Rapid(?:\\s+Metabolizer)?|Deficient|Decreased(?:\\s+Function)?|Increased(?:\\s+Function)?)?`,
+          `\\b${gene}\\b[\\s:|=,/-]{1,25}(\\*[0-9A-Za-z+/_>-]+\\/\\*[0-9A-Za-z+/_>-]+|c\\.[0-9+A-Za-z>-]+|rs\\d+\\s*[ACGT/]{2,3}|L\\/S)[\\s:|=,/-]{0,25}(Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Poor(?:\\s+Metabolizer|\\s+Function)?|Intermediate(?:\\s+Metabolizer|\\s+Function)?|Normal(?:\\s+Metabolizer|\\s+Function|\\s+Extensive)?|Extensive(?:\\s+Metabolizer)?|Ultrarapid(?:\\s+Metabolizer)?|Rapid(?:\\s+Metabolizer)?|Deficient|Decreased(?:\\s+Function)?|Reduced|Increased(?:\\s+Function)?)?`,
           'i'
         );
-        const match2a = content.match(tableRowRegex);
-        if (match2a && (match2a[1] || match2a[2])) {
-          extractedEnzymes.set(gene, {
-            gene,
-            genotype: match2a[1] ? match2a[1].trim() : '',
-            phenotype: match2a[2] ? match2a[2].trim() : '',
-            rawSnippet: match2a[0],
-          });
+        const match3a = pgxScanContent.match(tableRowRegex);
+        if (match3a && (match3a[1] || match3a[2])) {
+          upsertEnzyme(gene, match3a[1] || '', match3a[2] || '', match3a[0], highPrecisionPgx ? 80 : 70);
           continue;
         }
 
-        // Pattern 2b: Key-Value: "Gene: CYP2D6 ... Genotype: *4/*4 ... Phenotype: Poor Metabolizer"
+        // Pattern 3b: Key-Value: "Gene: CYP2D6 ... Genotype: *4/*4 ... Phenotype: Poor Metabolizer"
         const kvRegex = new RegExp(
-          `\\b${gene}\\b[\\s\\S]{0,120}?(?:genotype|alleles?|result)\\s*[:=]\\s*([*0-9A-Za-z/_+>c.-]+)[\\s\\S]{0,120}?(?:phenotype|metabolism|activity)\\s*[:=]\\s*([A-Za-z\\s()]+?)(?=(?:\\r?\\n|activity|guideline|cpic|\\b[A-Z0-9]{3,8}\\b|$))`,
+          `\\b${gene}\\b[\\s\\S]{0,120}?(?:genotype|alleles?|result)\\s*[:=]\\s*([*0-9A-Za-z+/_>-]+)[\\s\\S]{0,120}?(?:phenotype|metabolism|activity)\\s*[:=]\\s*([A-Za-z\\s()-]+?)(?=(?:\\r?\\n|activity|guideline|cpic|\\b[A-Z0-9]{3,8}\\b|$))`,
           'i'
         );
-        const match2b = content.match(kvRegex);
-        if (match2b) {
-          extractedEnzymes.set(gene, {
-            gene,
-            genotype: match2b[1].trim(),
-            phenotype: match2b[2].trim(),
-            rawSnippet: match2b[0].slice(0, 150),
-          });
+        const match3b = pgxScanContent.match(kvRegex);
+        if (match3b) {
+          upsertEnzyme(gene, match3b[1], match3b[2], match3b[0].slice(0, 150), highPrecisionPgx ? 78 : 68);
           continue;
         }
 
-        // Pattern 2c: Parenthesized: "CYP2D6: *4/*4 (Poor Metabolizer)" or "CYP2D6: Poor Metabolizer (*4/*4)"
+        // Pattern 3c: Parenthesized: "CYP2D6: *4/*4 (Poor Metabolizer)" or "CYP2D6: Poor Metabolizer (*4/*4)"
         const parenRegex = new RegExp(
-          `\\b${gene}\\b[\\s:=-]+([*0-9A-Za-z/_+>c.-]+)?\\s*\\(([A-Za-z\\s]+(?:Metabolizer|Function)?)\\)|\\b${gene}\\b[\\s:=-]+([A-Za-z\\s]+(?:Metabolizer|Function)?)\\s*\\(([*0-9A-Za-z/_+>c.-]+)\\)`,
+          `\\b${gene}\\b[\\s:=-]+([*0-9A-Za-z+/_>-]+)?\\s*\\(([A-Za-z\\s-]+(?:Metabolizer|Function|Activity)?)\\)|\\b${gene}\\b[\\s:=-]+([A-Za-z\\s-]+(?:Metabolizer|Function|Activity)?)\\s*\\(([*0-9A-Za-z+/_>-]+)\\)`,
           'i'
         );
-        const match2c = content.match(parenRegex);
-        if (match2c) {
-          const geno = match2c[1] || match2c[4] || '';
-          const pheno = match2c[2] || match2c[3] || '';
-          extractedEnzymes.set(gene, {
-            gene,
-            genotype: geno.trim(),
-            phenotype: pheno.trim(),
-            rawSnippet: match2c[0],
-          });
+        const match3c = pgxScanContent.match(parenRegex);
+        if (match3c) {
+          const geno = match3c[1] || match3c[4] || '';
+          const pheno = match3c[2] || match3c[3] || '';
+          upsertEnzyme(gene, geno, pheno, match3c[0], highPrecisionPgx ? 75 : 65);
           continue;
         }
 
-        // Pattern 2d: Inverse phrase: "Poor Metabolizer for CYP2D6 (*4/*4)"
+        // Pattern 3d: Narrative consult phrases: "CYP2C19 ... Intermediate Metabolizer" or "Poor Metabolizer for CYP2D6"
+        const narrForwardRegex = new RegExp(
+          `\\b${gene}\\b[^\\n.]{0,55}?(Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Poor|Intermediate|Ultrarapid|Ultra-rapid|Rapid|Reduced|Decreased|Normal|Extensive)\\s+(?:metabolizer|function|activity|clearance)`,
+          'i'
+        );
+        const match3d = pgxScanContent.match(narrForwardRegex);
+        if (match3d) {
+          upsertEnzyme(gene, '', `${match3d[1].trim()} Metabolizer`, match3d[0], 55);
+          continue;
+        }
+
         const invRegex = new RegExp(
-          `(Poor|Intermediate|Normal|Extensive|Ultrarapid|Rapid)\\s*(?:Metabolizer|Function)?[\\s\\S]{0,50}?\\b${gene}\\b(?:[\\s:=-]+([*0-9A-Za-z/_+>c.-]+))?`,
+          `(Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Poor|Intermediate|Normal|Extensive|Ultrarapid|Rapid)\\s+(?:Metabolizer|Function|Activity)[\\s\\S]{0,45}?\\b${gene}\\b(?:[\\s:=-]+(\\*[0-9A-Za-z+/_-]+))?`,
           'i'
         );
-        const match2d = content.match(invRegex);
-        if (match2d) {
-          extractedEnzymes.set(gene, {
-            gene,
-            genotype: match2d[2] ? match2d[2].trim() : '',
-            phenotype: match2d[1].trim() + ' Metabolizer',
-            rawSnippet: match2d[0],
-          });
+        const match3e = pgxScanContent.match(invRegex);
+        if (match3e) {
+          upsertEnzyme(gene, match3e[2] || '', `${match3e[1].trim()} Metabolizer`, match3e[0], 50);
           continue;
         }
 
-        // Pattern 2e: Star allele attached: "CYP2D6*4/*4" or "CYP2C19*1/*2"
-        const starRegex = new RegExp(`\\b${gene}\\s*(\\*\\d+(?:\\/\\*\\d+)?)`, 'i');
-        const match2e = content.match(starRegex);
-        if (match2e) {
-          extractedEnzymes.set(gene, {
-            gene,
-            genotype: match2e[1].trim(),
-            phenotype: '',
-            rawSnippet: match2e[0],
-          });
+        // Pattern 3f: Star allele pair attached: "CYP2D6 *4+*68/*41" or "CYP2C19*1/*3"
+        const starRegex = new RegExp(`\\b${gene}\\s*(\\*[0-9A-Za-z+]+\\/\\*[0-9A-Za-z+]+)`, 'i');
+        const match3f = pgxScanContent.match(starRegex);
+        if (match3f) {
+          upsertEnzyme(gene, match3f[1], '', match3f[0], 60);
           continue;
         }
       }
@@ -1472,30 +1872,63 @@ export class PharmacogenomicsAdvisor {
       // Populate labFindings and parsedVariants with cleanly normalized entries
       for (const [gene, item] of extractedEnzymes.entries()) {
         const norm = normalizeEnzymePhenotype(item.phenotype, item.genotype, gene);
+        const knownVar = Object.values(KNOWN_PHARMACOGENOMIC_VARIANTS).find(
+          (kv) => kv.gene.toUpperCase() === gene
+        );
 
-        labFindings.push({
-          id: `lab-${Date.now()}-${labFindings.length + 1}`,
-          labName: 'Clinical Pharmacogenetic Profile (per report)',
-          reportDate: docReportDate,
-          gene,
-          reportedGenotype: norm.genotype,
-          reportedPhenotype: norm.phenotype,
-          sourceDocumentName: f.name,
-          sourcePage: currentPage,
-          exactSupportingText: item.rawSnippet.slice(0, 150),
-          status: 'unconfirmed',
-          attribution: LAB_FINDING_ATTRIBUTION,
-        });
+        // Prefer higher-precision lab report if the same gene appears across multiple files in this batch
+        const existingLabIdx = labFindings.findIndex((l) => l.gene.toUpperCase() === gene);
+        if (existingLabIdx >= 0) {
+          const existingIsHighPrec = isHighPrecisionPgxFile(labFindings[existingLabIdx].sourceDocumentName, '');
+          if (highPrecisionPgx && !existingIsHighPrec) {
+            labFindings[existingLabIdx] = {
+              ...labFindings[existingLabIdx],
+              labName: highPrecisionPgx ? 'Molecular Pharmacogenomics Laboratory (per report)' : 'Clinical Pharmacogenetic Profile (per report)',
+              reportDate: docReportDate || labFindings[existingLabIdx].reportDate,
+              reportedGenotype: norm.genotype,
+              reportedPhenotype: norm.phenotype,
+              sourceDocumentName: f.name,
+              exactSupportingText: item.rawSnippet.slice(0, 150),
+            };
+          }
+        } else {
+          labFindings.push({
+            id: `lab-${Date.now()}-${labFindings.length + 1}`,
+            labName: highPrecisionPgx ? 'Molecular Pharmacogenomics Laboratory (per report)' : 'Clinical Pharmacogenetic Profile (per report)',
+            reportDate: docReportDate,
+            gene,
+            reportedGenotype: norm.genotype,
+            reportedPhenotype: norm.phenotype,
+            sourceDocumentName: f.name,
+            sourcePage: currentPage,
+            exactSupportingText: item.rawSnippet.slice(0, 150),
+            status: 'unconfirmed',
+            attribution: LAB_FINDING_ATTRIBUTION,
+          });
+        }
 
-        parsedVariants.push({
-          rsid: '',
-          gene,
-          starAllele: norm.genotype,
-          phenotype: norm.phenotype,
-          cpicEvidenceLevel: 'Level A',
-          attribution: LAB_FINDING_ATTRIBUTION,
-          exactSupportingText: `${f.name}: ${item.rawSnippet.slice(0, 120)}`,
-        });
+        const existingVarIdx = parsedVariants.findIndex((v) => v.gene.toUpperCase() === gene);
+        if (existingVarIdx >= 0) {
+          if (highPrecisionPgx) {
+            parsedVariants[existingVarIdx] = {
+              ...parsedVariants[existingVarIdx],
+              starAllele: norm.genotype,
+              phenotype: norm.phenotype,
+              exactSupportingText: `${f.name}: ${item.rawSnippet.slice(0, 120)}`,
+            };
+          }
+        } else {
+          parsedVariants.push({
+            rsid: knownVar?.rsid || '',
+            gene,
+            starAllele: norm.genotype,
+            phenotype: norm.phenotype,
+            cpicEvidenceLevel: knownVar?.cpicEvidenceLevel || 'Level A',
+            affectedDrugs: knownVar?.affectedDrugs || [],
+            attribution: LAB_FINDING_ATTRIBUTION,
+            exactSupportingText: `${f.name}: ${item.rawSnippet.slice(0, 120)}`,
+          });
+        }
       }
 
       // Extract explicit allergy documentation
@@ -1716,16 +2149,49 @@ export class PharmacogenomicsAdvisor {
       }
       this.currentMedications.set(mergedMeds);
 
-      // Merge Laboratory Findings without duplicates
+      // Merge Laboratory Findings without duplicates (preferring high-precision molecular PGx reports over narrative summaries)
+      const isMolecularLabReport = (docName?: string) =>
+        /oneome|rightmed|genesight|invitae|tempus|23andme|ancestry|molecular|pgx/i.test(docName || '');
       const existingLabs = this.laboratoryFindings();
       const mergedLabs = [...existingLabs];
       for (const newLab of result.laboratoryFindings || []) {
-        const duplicate = mergedLabs.some((l) =>
-          l.gene.toUpperCase() === newLab.gene.toUpperCase() &&
-          l.reportedGenotype === newLab.reportedGenotype &&
-          (l.sourceDocumentName === newLab.sourceDocumentName || l.reportedPhenotype === newLab.reportedPhenotype)
+        const sameGeneIdx = mergedLabs.findIndex(
+          (l) => l.gene.toUpperCase() === newLab.gene.toUpperCase()
         );
-        if (!duplicate) {
+        if (sameGeneIdx >= 0) {
+          const currLab = mergedLabs[sameGeneIdx];
+          const newIsHigh = isMolecularLabReport(newLab.sourceDocumentName);
+          const currIsHigh = isMolecularLabReport(currLab.sourceDocumentName);
+          const sameEntry =
+            currLab.reportedGenotype === newLab.reportedGenotype &&
+            currLab.reportedPhenotype === newLab.reportedPhenotype;
+
+          if (!sameEntry && (newIsHigh && !currIsHigh)) {
+            mergedLabs[sameGeneIdx] = {
+              ...currLab,
+              labName: newLab.labName || currLab.labName,
+              reportDate: newLab.reportDate || currLab.reportDate,
+              reportedGenotype: newLab.reportedGenotype,
+              reportedPhenotype: newLab.reportedPhenotype,
+              sourceDocumentName: newLab.sourceDocumentName || currLab.sourceDocumentName,
+              exactSupportingText: newLab.exactSupportingText || currLab.exactSupportingText,
+            };
+          } else if (!sameEntry && currLab.sourceDocumentName !== newLab.sourceDocumentName) {
+            mergedLabs.push({
+              id: newLab.id || `lf-${Date.now()}-${mergedLabs.length + 1}`,
+              labName: newLab.labName || 'Reference Laboratory',
+              reportDate: newLab.reportDate || '',
+              gene: newLab.gene,
+              reportedGenotype: newLab.reportedGenotype,
+              reportedPhenotype: newLab.reportedPhenotype,
+              sourceDocumentName: newLab.sourceDocumentName || 'Laboratory Report',
+              sourcePage: newLab.sourcePage,
+              exactSupportingText: newLab.exactSupportingText || '',
+              status: newLab.status || 'unconfirmed',
+              attribution: LAB_FINDING_ATTRIBUTION,
+            });
+          }
+        } else {
           mergedLabs.push({
             id: newLab.id || `lf-${Date.now()}-${mergedLabs.length + 1}`,
             labName: newLab.labName || 'Reference Laboratory',
@@ -1747,11 +2213,20 @@ export class PharmacogenomicsAdvisor {
       const existingVars = this.detectedVariants();
       const mergedVars = [...existingVars];
       for (const newVar of result.detectedVariants || []) {
-        const duplicate = mergedVars.some((v) =>
-          v.gene.toUpperCase() === newVar.gene.toUpperCase() &&
-          (v.rsid && newVar.rsid ? v.rsid === newVar.rsid : v.starAllele === newVar.starAllele)
+        const sameGeneVarIdx = mergedVars.findIndex(
+          (v) => v.gene.toUpperCase() === newVar.gene.toUpperCase()
         );
-        if (!duplicate) {
+        if (sameGeneVarIdx >= 0) {
+          const currVar = mergedVars[sameGeneVarIdx];
+          if (isMolecularLabReport(newVar.exactSupportingText) && !isMolecularLabReport(currVar.exactSupportingText)) {
+            mergedVars[sameGeneVarIdx] = {
+              ...currVar,
+              starAllele: newVar.starAllele || currVar.starAllele,
+              phenotype: newVar.phenotype || currVar.phenotype,
+              exactSupportingText: newVar.exactSupportingText || currVar.exactSupportingText,
+            };
+          }
+        } else {
           mergedVars.push({
             rsid: newVar.rsid || '',
             gene: newVar.gene,
@@ -1766,6 +2241,7 @@ export class PharmacogenomicsAdvisor {
             cpicEvidenceLevel: newVar.cpicEvidenceLevel || 'Level A',
             affectedDrugs: newVar.affectedDrugs || [],
             attribution: LAB_FINDING_ATTRIBUTION,
+            exactSupportingText: newVar.exactSupportingText,
           });
         }
       }
@@ -1773,16 +2249,26 @@ export class PharmacogenomicsAdvisor {
     }
 
     // Automatically synchronize extracted enzyme phenotypes into customEnzymeMetabolism
-    // so the Patient Level of Metabolism dropdowns are immediately populated with report findings
-    const coreEnzymeGenes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'SLCO1B1', 'DPYD', 'TPMT'];
+    // so the Patient Level of Metabolism dropdowns and red-flag checks are immediately populated with report findings
+    const coreEnzymeGenes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'CYP2B6', 'CYP3A4', 'CYP3A5', 'CYP1A2', 'SLCO1B1', 'DPYD', 'TPMT'];
     for (const gene of coreEnzymeGenes) {
-      const foundLab = (this.laboratoryFindings() || []).find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes(gene));
-      const foundVar = (this.detectedVariants() || []).find((v) => v.gene.toUpperCase().replace(/\s+/g, '').includes(gene));
+      const matchingLabs = (this.laboratoryFindings() || []).filter((l) =>
+        l.gene.toUpperCase().replace(/\s+/g, '').includes(gene)
+      );
+      const foundLab =
+        matchingLabs.find((l) => /oneome|rightmed|genesight|invitae|molecular/i.test(l.sourceDocumentName || '')) ||
+        matchingLabs[0];
+      const foundVar = (this.detectedVariants() || []).find((v) =>
+        v.gene.toUpperCase().replace(/\s+/g, '').includes(gene)
+      );
       if (foundLab || foundVar) {
         const rawP = foundLab?.reportedPhenotype || foundVar?.phenotype;
         const rawG = foundLab?.reportedGenotype || foundVar?.starAllele;
         const norm = normalizeEnzymePhenotype(rawP, rawG, gene);
-        this.setPatientEnzymeMetabolism(gene, norm.phenotype, norm.genotype);
+        this.customEnzymeMetabolism.update((prev) => ({
+          ...prev,
+          [gene]: { phenotype: norm.phenotype, genotype: norm.genotype },
+        }));
       }
     }
 
@@ -1790,10 +2276,11 @@ export class PharmacogenomicsAdvisor {
     const identifiedDocs: LoadedDocumentRecord[] = [];
     const nowFormatted = new Date().toLocaleString();
     const activePt = this.patientProfile();
+    const pgxFilenameRegex = /gene|pgx|cyp|dna|variant|lab|panel|oneome|rightmed|genesight|invitae|23andme|ancestry|eikelenboom/i;
 
     if (sourceFiles && sourceFiles.length > 0) {
       for (const f of sourceFiles) {
-        const isPgx = /gene|pgx|cyp|dna|variant|lab|panel/i.test(f.name);
+        const isPgx = pgxFilenameRegex.test(f.name);
         const docType: ClinicalDocumentType = isPgx ? 'pharmacogenomics_report' : 'medical_record';
 
         identifiedDocs.push({
@@ -1823,7 +2310,7 @@ export class PharmacogenomicsAdvisor {
       }
     } else if (result.extractedDocumentSummary?.documentTypesIdentified?.length) {
       for (const docName of result.extractedDocumentSummary.documentTypesIdentified) {
-        const isPgx = /gene|pgx|cyp|dna|variant|lab|panel/i.test(docName);
+        const isPgx = pgxFilenameRegex.test(docName);
         identifiedDocs.push({
           id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           name: docName,
@@ -2473,7 +2960,17 @@ export class PharmacogenomicsAdvisor {
       norvasc: 'amlodipine',
     };
 
-    const resolvedGeneric = brandToGeneric[lowerName] || brandToGeneric[lowerGeneric] || lowerGeneric;
+    // Resolve exact or parenthesized brand-to-generic names (e.g., "Escitalopram (Lexapro)" -> "escitalopram", "Bupropion (Wellbutrin)" -> "bupropion")
+    let resolvedGeneric = brandToGeneric[lowerName] || brandToGeneric[lowerGeneric] || lowerGeneric;
+    if (resolvedGeneric === lowerGeneric) {
+      const combinedSearch = `${lowerName} ${lowerGeneric}`;
+      for (const [brand, gen] of Object.entries(brandToGeneric)) {
+        if (combinedSearch.includes(brand) || combinedSearch.includes(gen)) {
+          resolvedGeneric = gen;
+          break;
+        }
+      }
+    }
 
     let hasMetabolizerDefect = false;
     let hasHighPrr = false;
@@ -2563,6 +3060,106 @@ export class PharmacogenomicsAdvisor {
       }
     }
 
+    // Multi-pathway compound clearance check for Escitalopram / Lexapro (CYP2C19 + CYP2D6 + CYP3A4)
+    if (resolvedGeneric.includes('escitalopram') || lowerName.includes('lexapro')) {
+      const impairedEsciGenes: string[] = [];
+      const impairedEsciDetails: string[] = [];
+      for (const pathwayGene of ['CYP2C19', 'CYP2D6', 'CYP3A4'] as const) {
+        const m = enzymeMeta[pathwayGene];
+        if (m && m.isDefective) {
+          impairedEsciGenes.push(pathwayGene);
+          impairedEsciDetails.push(`${pathwayGene} (${m.phenotype}${m.genotype ? ' ' + m.genotype : ''})`);
+        }
+      }
+      if (impairedEsciGenes.length >= 2) {
+        hasMetabolizerDefect = true;
+        gene = impairedEsciGenes.join(' / ');
+        phenotype = impairedEsciDetails.join(', ');
+        reasons.push(
+          `Compound Multi-Pathway Clearance Deficit (${impairedEsciDetails.join(', ')}): Escitalopram depends on CYP2C19, CYP2D6, and CYP3A4; simultaneous defects sharply elevate systemic exposure, akathisia, and QT prolongation risk.`
+        );
+      } else if (impairedEsciGenes.length === 1 && !hasMetabolizerDefect) {
+        const g = impairedEsciGenes[0];
+        hasMetabolizerDefect = true;
+        gene = g;
+        phenotype = enzymeMeta[g]?.phenotype || 'Altered Metabolizer';
+        reasons.push(
+          `Impaired ${g} Metabolism (${phenotype}): Reduces clearance of ${name} and increases risk of dose-dependent adverse reactions.`
+        );
+      }
+    }
+
+    // Check CYP2B6 Substrates & CYP2D6 Inhibition / Phenoconversion (Bupropion / Wellbutrin, Efavirenz, Methadone)
+    const isCyp2b6Drug =
+      resolvedGeneric.includes('bupropion') ||
+      lowerName.includes('wellbutrin') ||
+      lowerName.includes('zyban') ||
+      resolvedGeneric.includes('efavirenz') ||
+      resolvedGeneric.includes('methadone');
+
+    if (isCyp2b6Drug) {
+      const meta2b6 = enzymeMeta['CYP2B6'];
+      const lab2b6 = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2B6'));
+      const var2b6 = variants.find((v) => v.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2B6'));
+      const pheno2b6 = (meta2b6?.phenotype || lab2b6?.reportedPhenotype || var2b6?.phenotype || '').toLowerCase();
+      const geno2b6 = (meta2b6?.genotype || lab2b6?.reportedGenotype || var2b6?.starAllele || '').toLowerCase();
+
+      const is2b6Defect =
+        (meta2b6 && meta2b6.isDefective) ||
+        pheno2b6.includes('poor') ||
+        pheno2b6.includes('intermediate') ||
+        pheno2b6.includes('rapid') ||
+        pheno2b6.includes('ultrarapid') ||
+        geno2b6.includes('*6') ||
+        geno2b6.includes('*4') ||
+        geno2b6.includes('*18');
+
+      const meta2d6 = enzymeMeta['CYP2D6'];
+      const isBupropion = resolvedGeneric.includes('bupropion') || lowerName.includes('wellbutrin') || lowerName.includes('zyban');
+
+      if (is2b6Defect) {
+        hasMetabolizerDefect = true;
+        const disp2b6 = meta2b6?.phenotype || lab2b6?.reportedPhenotype || var2b6?.phenotype || 'Intermediate Metabolizer';
+        gene = isBupropion && meta2d6?.isDefective ? 'CYP2B6 / CYP2D6' : 'CYP2B6';
+        phenotype = isBupropion && meta2d6?.isDefective
+          ? `CYP2B6 ${disp2b6} + CYP2D6 ${meta2d6.phenotype}`
+          : disp2b6;
+        reasons.push(
+          `Impaired CYP2B6 Metabolism (${disp2b6}): Alters ${name} bioactivation/clearance, raising parent drug levels and adverse reaction risk (agitation, blood pressure spikes, seizure risk).`
+        );
+      }
+
+      if (isBupropion && meta2d6?.isDefective) {
+        hasMetabolizerDefect = true;
+        if (!gene) gene = 'CYP2D6';
+        if (!phenotype) phenotype = meta2d6.phenotype;
+        reasons.push(
+          `Potent CYP2D6 Inhibition / Phenoconversion Alert: Bupropion strongly inhibits CYP2D6 on top of your existing CYP2D6 ${meta2d6.phenotype} (${meta2d6.genotype || ''}) status, amplifying toxicity of co-administered CYP2D6 substrates.`
+        );
+      }
+    }
+
+    // Check High-Dependency CYP3A4 Substrates (excluding Amlodipine so it is not falsely contraindicated)
+    const isHighRiskCyp3a4Drug =
+      resolvedGeneric.includes('tacrolimus') ||
+      resolvedGeneric.includes('alprazolam') ||
+      lowerName.includes('xanax') ||
+      resolvedGeneric.includes('quetiapine') ||
+      lowerName.includes('seroquel');
+
+    if (isHighRiskCyp3a4Drug) {
+      const meta3a4 = enzymeMeta['CYP3A4'];
+      const lab3a4 = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes('CYP3A4'));
+      if ((meta3a4 && meta3a4.isDefective) || (lab3a4 && this.isPhenotypeDefective('CYP3A4', lab3a4.reportedPhenotype || ''))) {
+        hasMetabolizerDefect = true;
+        gene = 'CYP3A4';
+        phenotype = meta3a4?.phenotype || lab3a4?.reportedPhenotype || 'Intermediate Metabolizer';
+        reasons.push(
+          `Impaired CYP3A4 Clearance (${phenotype}): Reduced CYP3A4 enzyme capacity elevates systemic exposure to ${name}.`
+        );
+      }
+    }
+
     // Check CYP2D6 Substrates
     const isCyp2d6Drug =
       resolvedGeneric.includes('codeine') ||
@@ -2596,6 +3193,8 @@ export class PharmacogenomicsAdvisor {
         genoText.includes('*3') ||
         genoText.includes('*5') ||
         genoText.includes('*6') ||
+        genoText.includes('*41') ||
+        genoText.includes('*68') ||
         genoText.includes('*1xn');
 
       if (isDefect) {
