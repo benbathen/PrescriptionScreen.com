@@ -52,6 +52,12 @@ import { jsPDF } from 'jspdf';
                 class="hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 py-1">
                 Pricing
               </a>
+              <a
+                href="#why-it-matters"
+                (click)="scrollToSection($event, 'why-it-matters')"
+                class="hidden lg:inline-block hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 py-1">
+                Why It Matters
+              </a>
             </nav>
 
             <!-- Right: Action Buttons -->
@@ -405,6 +411,129 @@ import { jsPDF } from 'jspdf';
                 </button>
               </div>
             </article>
+          </div>
+        </section>
+
+        <!-- Editorial Article Section: Why Checking Your Own Prescriptions Matters -->
+        <section
+          id="why-it-matters"
+          class="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 sm:pb-24">
+          <div class="rounded-2xl bg-white border border-slate-200/90 shadow-sm overflow-hidden">
+            <!-- Section Header -->
+            <div class="px-6 sm:px-10 lg:px-14 py-7 sm:py-9 bg-slate-50/70 border-b border-slate-200/80">
+              <p class="text-xs font-bold tracking-wider uppercase text-teal-800">Patient Safety Briefing</p>
+              <h2 class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight leading-tight">
+                Why Checking Your Own Prescriptions Matters
+              </h2>
+            </div>
+
+            <!-- Editorial Content + Key Takeaways Sidebar -->
+            <div class="px-6 sm:px-10 lg:px-14 py-8 sm:py-11">
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+                <!-- Main Article Copy -->
+                <div class="lg:col-span-8 space-y-6 text-[15px] sm:text-base text-slate-700 leading-[1.75]">
+                  <p class="text-base sm:text-lg text-slate-800 leading-relaxed font-medium">
+                    Adverse reactions to properly prescribed medications are one of the leading causes of death in the United States, accounting for an estimated 100,000 to 200,000 hospital deaths every year. Despite that risk, most patients assume that a doctor&rsquo;s prescription pad and an FDA label are all the protection they need.
+                  </p>
+
+                  <p>
+                    They are not. Today, the majority of the FDA&rsquo;s human drug review budget comes directly from pharmaceutical industry user fees, and the pharmaceutical industry spends more on lobbying Congress and political campaigns than all Department of Defense contractors combined. That financial leverage shapes how quickly drugs reach the market and how slowly safety warnings are updated. History makes the stakes clear: major pharmaceutical companies have been criminally convicted of both federal felonies and misdemeanors for deliberately misleading the public and the FDA about the safety of their own drugs. Meanwhile, doctors are pressed for time and rely on generic, one-size-fits-all medication guides that know nothing about your unique biology.
+                  </p>
+
+                  <p>
+                    <strong class="font-semibold text-slate-900">PrescriptionScreen.com</strong> puts independent, clinical-grade safety screening directly into the hands of patients&mdash;before an adverse reaction happens. Our tool combines two layers of analysis that standard doctor visits routinely miss:
+                  </p>
+
+                  <!-- Two-Layer Analysis Callout Cards -->
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                    <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-5">
+                      <div class="flex items-center gap-2.5 mb-2.5">
+                        <div class="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-800 flex items-center justify-center shrink-0">
+                          <mat-icon class="text-lg">biotech</mat-icon>
+                        </div>
+                        <h3 class="text-sm sm:text-[15px] font-bold text-slate-900 leading-snug">
+                          Pharmacogenomics (Your DNA)
+                        </h3>
+                      </div>
+                      <p class="text-sm text-slate-600 leading-relaxed">
+                        We analyze your genetic profile&mdash;specifically the liver enzymes like CYP450 that control how your body breaks down medications&mdash;to flag drugs that could build up to toxic levels in your bloodstream or fail to work at all.
+                      </p>
+                    </div>
+
+                    <div class="rounded-xl bg-slate-50/90 border border-slate-200/80 p-5">
+                      <div class="flex items-center gap-2.5 mb-2.5">
+                        <div class="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-800 flex items-center justify-center shrink-0">
+                          <mat-icon class="text-lg">monitoring</mat-icon>
+                        </div>
+                        <h3 class="text-sm sm:text-[15px] font-bold text-slate-900 leading-snug">
+                          Pharmacovigilance Databases (Real-World Safety Signals)
+                        </h3>
+                      </div>
+                      <p class="text-sm text-slate-600 leading-relaxed">
+                        We cross-check your medications against massive public adverse-event databases (like the FDA&rsquo;s FAERS system) and screen for dangerous drug-drug interactions, surfacing real-world side-effect patterns long before they appear on standard warning labels.
+                      </p>
+                    </div>
+                  </div>
+
+                  <!-- Closing Highlighted Summary -->
+                  <div class="rounded-xl bg-teal-50/70 border border-teal-200/80 border-l-4 border-l-teal-700 p-5 sm:p-6 text-slate-800">
+                    <p class="text-[15px] sm:text-base leading-relaxed">
+                      Everything runs <strong class="font-semibold text-slate-950">100% privately inside your web browser</strong>&mdash;your DNA and medical records never touch our servers. For a flat <strong class="font-semibold text-slate-950">$20 one-time fee</strong>, less than the cost of a typical copay, you get an instant, plain-English <strong class="font-semibold text-slate-950">Physician Discussion Packet</strong> you can print and bring straight to your next appointment. Don&rsquo;t rely on generic averages or a conflicted system&mdash;spend $20 to verify that your prescriptions are actually safe for your body before you take them.
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Right Editorial Summary Rail -->
+                <aside class="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
+                  <div class="rounded-xl bg-slate-50 border border-slate-200/90 p-6 space-y-5">
+                    <div>
+                      <p class="text-xs font-bold tracking-wider uppercase text-teal-800">The Stakes</p>
+                      <p class="mt-2 text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight tabular-nums">
+                        100K &ndash; 200K
+                      </p>
+                      <p class="mt-1.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        Estimated annual U.S. hospital deaths linked to adverse reactions from properly prescribed medications.
+                      </p>
+                    </div>
+
+                    <div class="border-t border-slate-200/80 pt-5 space-y-3">
+                      <p class="text-xs font-bold tracking-wider uppercase text-slate-500">Included For $20 One-Time</p>
+                      <ul class="space-y-2.5 text-sm text-slate-700">
+                        <li class="flex items-start gap-2.5">
+                          <mat-icon class="text-lg text-teal-700 shrink-0 mt-0.5">check_circle</mat-icon>
+                          <span>CYP450 &amp; genetic metabolism screening</span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                          <mat-icon class="text-lg text-teal-700 shrink-0 mt-0.5">check_circle</mat-icon>
+                          <span>FDA FAERS real-world safety signals</span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                          <mat-icon class="text-lg text-teal-700 shrink-0 mt-0.5">check_circle</mat-icon>
+                          <span>Drug-drug interaction screening</span>
+                        </li>
+                        <li class="flex items-start gap-2.5">
+                          <mat-icon class="text-lg text-teal-700 shrink-0 mt-0.5">check_circle</mat-icon>
+                          <span>100% private in-browser processing</span>
+                        </li>
+                      </ul>
+                    </div>
+
+                    <div class="border-t border-slate-200/80 pt-5 space-y-2.5">
+                      <button
+                        type="button"
+                        (click)="onStartScreen()"
+                        class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm sm:text-base shadow-sm transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                        <mat-icon class="text-lg">arrow_forward</mat-icon>
+                        <span>Start Your Screen &mdash; $20</span>
+                      </button>
+                      <p class="text-center text-xs text-slate-500">
+                        Less than a typical copay &bull; Instant printable packet
+                      </p>
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            </div>
           </div>
         </section>
       </main>

@@ -1,0 +1,16 @@
+### Why Checking Your Own Prescriptions Matters
+
+Adverse reactions to properly prescribed medications are one of the leading causes of death in the United States, accounting for an estimated 100,000 to 200,000 hospital deaths every year. Despite that risk, most patients assume that a doctor’s prescription pad and an FDA label are all the protection they need.
+
+They are not. Today, the majority of the FDA’s human drug review budget comes directly from pharmaceutical industry user fees, and the pharmaceutical industry spends more on lobbying Congress and political campaigns than all Department of Defense contractors combined. That financial leverage shapes how quickly drugs reach the market and how slowly safety warnings are updated. History makes the stakes clear: major pharmaceutical companies have been criminally convicted of both federal felonies and misdemeanors for deliberately misleading the public and the FDA about the safety of their own drugs. Meanwhile, doctors are pressed for time and rely on generic, one-size-fits-all medication guides that know nothing about your unique biology.
+
+**PrescriptionScreen.com** puts independent, clinical-grade safety screening directly into the hands of patients—before an adverse reaction happens. Our tool combines two layers of analysis that standard doctor visits routinely miss:
+
+* **Pharmacogenomics (Your DNA):** We analyze your genetic profile—specifically the liver enzymes like CYP450 that control how your body breaks down medications—to flag drugs that could build up to toxic levels in your bloodstream or fail to work at all.
+
+
+* **Pharmacovigilance Databases (Real-World Safety Signals):** We cross-check your medications against massive public adverse-event databases (like the FDA’s FAERS system) and screen for dangerous drug-drug interactions, surfacing real-world side-effect patterns long before they appear on standard warning labels.
+
+
+
+Everything runs **100% privately inside your web browser**—your DNA and medical records never touch our servers. For a flat **$20 one-time fee**, less than the cost of a typical copay, you get an instant, plain-English **Physician Discussion Packet** you can print and bring straight to your next appointment. Don't rely on generic averages or a conflicted system—spend $20 to verify that your prescriptions are actually safe for your body before you take them.
