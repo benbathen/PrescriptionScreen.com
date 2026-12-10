@@ -78,10 +78,10 @@ import { jsPDF } from 'jspdf';
       <!-- Main Content -->
       <main class="flex-1">
         <!-- Hero Section -->
-        <section id="how-it-works" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 sm:pt-14 sm:pb-16 lg:pt-16 lg:pb-14">
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+        <section id="how-it-works" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 sm:pt-14 sm:pb-16 lg:pt-14 lg:pb-14">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 xl:gap-12 items-start">
             <!-- Hero Left Column -->
-            <div class="lg:col-span-6 space-y-6">
+            <div class="lg:col-span-7 min-w-0 space-y-6">
               <h1 class="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-slate-900 tracking-tight leading-[1.14] [text-wrap:balance]">
                 Check Your DNA &amp; Medical Records for Prescription Risks Before Your Doctor Visit
               </h1>
@@ -91,11 +91,11 @@ import { jsPDF } from 'jspdf';
               </p>
 
               <!-- Side-by-Side CTA Buttons -->
-              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 pt-1">
+              <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
                 <button
                   type="button"
                   (click)="onStartScreen()"
-                  class="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm sm:text-base shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                  class="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm xl:text-base shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                   <mat-icon class="text-lg">upload_file</mat-icon>
                   <span>Upload &amp; Screen Now &mdash; $20 One-Time</span>
                 </button>
@@ -103,7 +103,7 @@ import { jsPDF } from 'jspdf';
                 <button
                   type="button"
                   (click)="openSampleModal()"
-                  class="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 font-semibold text-sm sm:text-base transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                  class="inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 font-semibold text-sm xl:text-base transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                   <mat-icon class="text-lg text-teal-700">description</mat-icon>
                   <span>View Sample Packet (PDF)</span>
                 </button>
@@ -117,8 +117,8 @@ import { jsPDF } from 'jspdf';
             </div>
 
             <!-- Hero Right Column: Product Explainer Video -->
-            <div class="lg:col-span-6">
-              <div class="mx-auto max-w-2xl rounded-2xl bg-white border border-slate-200/90 shadow-md overflow-hidden">
+            <div class="lg:col-span-5 min-w-0 w-full lg:self-start">
+              <div class="w-full max-w-xl mx-auto lg:mx-0 lg:ml-auto rounded-2xl bg-white border border-slate-200/90 shadow-md overflow-hidden">
                 <!-- Clean Top Frame Strip -->
                 <div class="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200/80 text-xs">
                   <div class="flex items-center gap-2 font-semibold text-slate-800">
@@ -128,17 +128,43 @@ import { jsPDF } from 'jspdf';
                   <span class="text-slate-500 font-medium">Overview Video</span>
                 </div>
 
-                <!-- Responsive 16:9 Privacy-Enhanced YouTube Embed -->
-                <div class="relative w-full aspect-video bg-slate-950">
-                  <iframe
-                    class="absolute inset-0 w-full h-full border-0"
-                    src="https://www.youtube-nocookie.com/embed/z0wZbw0rrCs?rel=0&modestbranding=1"
-                    title="How Prescription Screen Works — Product Walkthrough"
-                    loading="lazy"
-                    referrerpolicy="strict-origin-when-cross-origin"
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowfullscreen>
-                  </iframe>
+                <!-- Responsive 16:9 Video Player (Instant HD Thumbnail Facade -> Standard YouTube Embed) -->
+                <div class="relative w-full aspect-video bg-slate-950 overflow-hidden">
+                  @if (isVideoPlaying()) {
+                    <iframe
+                      class="absolute inset-0 w-full h-full border-0"
+                      src="https://www.youtube.com/embed/z0wZbw0rrCs?autoplay=1&rel=0&playsinline=1"
+                      title="The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen"
+                      referrerpolicy="strict-origin-when-cross-origin"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowfullscreen>
+                    </iframe>
+                  } @else {
+                    <button
+                      type="button"
+                      (click)="playVideo()"
+                      aria-label="Play Prescription Screen overview video"
+                      class="group relative block w-full h-full cursor-pointer text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-inset">
+                      <img
+                        [src]="videoThumbnailUrl()"
+                        (error)="onVideoThumbnailError()"
+                        alt="The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen overview video"
+                        referrerpolicy="no-referrer"
+                        class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+                      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-slate-950/10 group-hover:via-slate-950/10 transition-colors"></div>
+                      <div class="absolute inset-0 flex items-center justify-center">
+                        <span class="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full bg-teal-700/95 group-hover:bg-teal-600 text-white shadow-lg ring-4 ring-white/25 group-hover:scale-105 transition-all duration-200 flex items-center justify-center">
+                          <svg class="w-7 h-7 sm:w-8 sm:h-8 ml-1" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M8 5.14v14l11-7-11-7z" />
+                          </svg>
+                        </span>
+                      </div>
+                      <div class="absolute inset-x-0 bottom-0 px-4 py-3 flex items-center justify-between gap-2 text-white">
+                        <span class="text-xs sm:text-sm font-semibold drop-shadow-xs">Play Product Walkthrough</span>
+                        <span class="text-[11px] font-medium text-white/85">YouTube</span>
+                      </div>
+                    </button>
+                  }
                 </div>
 
                 <!-- Clean Caption Strip -->
@@ -548,6 +574,18 @@ import { jsPDF } from 'jspdf';
 export class LandingPage {
   readonly startScreening = output<void>();
   readonly showSampleModal = signal<boolean>(false);
+  readonly isVideoPlaying = signal<boolean>(false);
+  readonly videoThumbnailUrl = signal<string>('https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg');
+
+  playVideo(): void {
+    this.isVideoPlaying.set(true);
+  }
+
+  onVideoThumbnailError(): void {
+    if (this.videoThumbnailUrl().includes('maxresdefault.jpg')) {
+      this.videoThumbnailUrl.set('https://i.ytimg.com/vi/z0wZbw0rrCs/hqdefault.jpg');
+    }
+  }
 
   onStartScreen(): void {
     this.startScreening.emit();
