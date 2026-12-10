@@ -116,159 +116,43 @@ import { jsPDF } from 'jspdf';
               </div>
             </div>
 
-            <!-- Hero Right Column: Stylized Laptop App Preview + Layered Sample Packet -->
+            <!-- Hero Right Column: Product Explainer Video -->
             <div class="lg:col-span-6">
-              <div class="relative mx-auto max-w-2xl pb-5 sm:pb-6">
-                <!-- Laptop Lid / Bezel -->
-                <div class="relative rounded-t-2xl bg-slate-900 p-2.5 sm:p-3 shadow-md border border-slate-800">
-                  <!-- Camera dot -->
-                  <div class="w-1.5 h-1.5 rounded-full bg-slate-700 mx-auto mb-2" aria-hidden="true"></div>
-
-                  <!-- Browser Viewport -->
-                  <div class="rounded-lg bg-white overflow-hidden border border-slate-700/60">
-                    <!-- Browser Address Bar -->
-                    <div class="flex items-center justify-between px-3 py-1.5 bg-slate-100 border-b border-slate-200 text-[10px] text-slate-500">
-                      <div class="flex items-center gap-1.5">
-                        <span class="w-2 h-2 rounded-full bg-slate-300"></span>
-                        <span class="w-2 h-2 rounded-full bg-slate-300"></span>
-                        <span class="w-2 h-2 rounded-full bg-slate-300"></span>
-                      </div>
-                      <div class="flex items-center gap-1 px-2.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 font-mono text-[9px]">
-                        <mat-icon class="text-[11px] text-teal-700">lock</mat-icon>
-                        <span>prescriptionscreen.com</span>
-                      </div>
-                      <span class="text-[9px] text-slate-400 font-medium">Local Session</span>
-                    </div>
-
-                    <!-- Miniature App Header -->
-                    <div class="flex items-center justify-between px-3.5 py-2 border-b border-slate-100 bg-white">
-                      <div class="flex items-center gap-1.5">
-                        <span class="w-4 h-4 rounded bg-teal-700 text-white inline-flex items-center justify-center text-[10px] font-bold">+</span>
-                        <span class="text-[11px] font-bold text-slate-900">Prescription Screen</span>
-                      </div>
-                      <div class="hidden sm:flex items-center gap-3 text-[9px] text-slate-500">
-                        <span>My results</span>
-                        <span class="text-teal-800 font-semibold border-b border-teal-700 pb-0.5">My information</span>
-                        <span>Advanced tools</span>
-                      </div>
-                      <span class="text-[9px] font-semibold text-teal-800">E2EE Active</span>
-                    </div>
-
-                    <!-- Miniature Wizard Screen -->
-                    <div class="p-3.5 sm:p-4 bg-slate-50/70">
-                      <!-- 4 Step Indicator Strip -->
-                      <div class="grid grid-cols-4 gap-1.5 mb-3 text-[8px] sm:text-[9px] text-slate-500">
-                        <div class="flex items-center gap-1 font-semibold text-teal-800">
-                          <span class="w-3.5 h-3.5 rounded-full bg-teal-700 text-white inline-flex items-center justify-center text-[8px] shrink-0">1</span>
-                          <span class="truncate">Upload records</span>
-                        </div>
-                        <div class="flex items-center gap-1">
-                          <span class="w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 inline-flex items-center justify-center text-[8px] shrink-0">2</span>
-                          <span class="truncate">Review meds</span>
-                        </div>
-                        <div class="flex items-center gap-1">
-                          <span class="w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 inline-flex items-center justify-center text-[8px] shrink-0">3</span>
-                          <span class="truncate">Confirm</span>
-                        </div>
-                        <div class="flex items-center gap-1">
-                          <span class="w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 inline-flex items-center justify-center text-[8px] shrink-0">4</span>
-                          <span class="truncate">My results</span>
-                        </div>
-                      </div>
-
-                      <!-- Upload Panel Mock -->
-                      <div class="rounded-lg bg-white border border-slate-200 p-3 sm:p-3.5 lg:pr-32">
-                        <div class="text-[11px] font-bold text-slate-900">Manage Your Information</div>
-                        <p class="text-[9px] text-slate-500 mt-0.5">Upload your pharmacogenomic DNA file and clinical records for local safety screening.</p>
-
-                        <div class="mt-2.5 rounded-lg border border-dashed border-teal-300 bg-teal-50/40 p-3 text-center">
-                          <div class="w-7 h-7 rounded-lg bg-white border border-teal-200 text-teal-700 mx-auto flex items-center justify-center mb-1.5">
-                            <mat-icon class="text-base">description</mat-icon>
-                          </div>
-                          <div class="text-[10px] font-semibold text-slate-800">Upload Your DNA Report or Clinic Summary</div>
-                          <div class="text-[8.5px] text-slate-500 mt-0.5">PDF, TXT, CSV &bull; OneOme, GeneSight, 23andMe, Ancestry</div>
-                          <div class="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded bg-teal-700 text-white text-[9px] font-semibold">
-                            <span>+ Select Files to Upload</span>
-                          </div>
-                        </div>
-
-                        <div class="mt-2.5 flex items-center justify-between text-[8.5px] text-slate-400">
-                          <span>100% Processed Locally in Browser</span>
-                          <span class="px-2 py-0.5 rounded bg-teal-700/90 text-white font-semibold">Continue to Step 2 &rarr;</span>
-                        </div>
-                      </div>
-                    </div>
+              <div class="mx-auto max-w-2xl rounded-2xl bg-white border border-slate-200/90 shadow-md overflow-hidden">
+                <!-- Clean Top Frame Strip -->
+                <div class="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200/80 text-xs">
+                  <div class="flex items-center gap-2 font-semibold text-slate-800">
+                    <mat-icon class="text-base text-teal-700">play_circle</mat-icon>
+                    <span>See How Prescription Screen Works</span>
                   </div>
+                  <span class="text-slate-500 font-medium">Overview Video</span>
                 </div>
 
-                <!-- Laptop Base / Hinge -->
-                <div class="relative mx-auto w-[106%] -ml-[3%] h-3.5 sm:h-4 rounded-b-xl bg-gradient-to-b from-slate-300 via-slate-200 to-slate-300 border-t border-slate-400/50 shadow-sm">
-                  <div class="w-20 h-1 bg-slate-400/70 rounded-b-full mx-auto"></div>
+                <!-- Responsive 16:9 Privacy-Enhanced YouTube Embed -->
+                <div class="relative w-full aspect-video bg-slate-950">
+                  <iframe
+                    class="absolute inset-0 w-full h-full border-0"
+                    src="https://www.youtube-nocookie.com/embed/z0wZbw0rrCs?rel=0&modestbranding=1"
+                    title="How Prescription Screen Works — Product Walkthrough"
+                    loading="lazy"
+                    referrerpolicy="strict-origin-when-cross-origin"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowfullscreen>
+                  </iframe>
                 </div>
 
-                <!-- Layered Redacted Physician Discussion Packet Card -->
-                <button
-                  type="button"
-                  (click)="openSampleModal()"
-                  title="Preview redacted sample Physician Discussion Packet"
-                  class="hidden sm:block text-left absolute -right-2 lg:-right-4 top-10 w-56 lg:w-64 rounded-xl bg-white border border-slate-200/90 shadow-md p-3.5 transition-transform duration-200 hover:-translate-y-1 cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700">
-                  <div class="flex items-center justify-between border-b border-slate-100 pb-2">
-                    <div class="flex items-center gap-1.5">
-                      <span class="w-4 h-4 rounded bg-teal-700 text-white inline-flex items-center justify-center text-[9px] font-bold">+</span>
-                      <span class="text-[9px] font-bold text-slate-800">Prescription Screen</span>
-                    </div>
-                    <span class="text-[8px] font-semibold text-red-700">Redacted Sample</span>
-                  </div>
-
-                  <div class="mt-2">
-                    <div class="text-[11px] font-bold text-slate-900 leading-tight">Physician Discussion Packet</div>
-                    <div class="text-[9px] text-slate-500">(Sample Report &mdash; Redacted)</div>
-                  </div>
-
-                  <!-- Redacted Patient Bars -->
-                  <div class="mt-2 space-y-1 text-[8.5px] text-slate-600">
-                    <div class="flex items-center gap-1.5">
-                      <span class="font-medium shrink-0">Patient Name:</span>
-                      <span class="h-2 w-20 rounded-xs bg-slate-300 inline-block"></span>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                      <span class="font-medium shrink-0">Clinician Ref:</span>
-                      <span class="h-2 w-16 rounded-xs bg-slate-200 inline-block"></span>
-                    </div>
-                  </div>
-
-                  <!-- Mini Gene-Drug Interaction Matrix -->
-                  <div class="mt-2.5 pt-2 border-t border-slate-100">
-                    <div class="text-[8.5px] font-bold text-slate-800 mb-1.5">Gene-Drug Interaction Matrix</div>
-                    <div class="space-y-1 text-[8px] tabular-nums">
-                      <div class="grid grid-cols-12 items-center py-0.5 border-b border-slate-100">
-                        <span class="col-span-5 font-semibold text-slate-800">Escitalopram</span>
-                        <span class="col-span-3 text-slate-500">CYP2C19</span>
-                        <span class="col-span-4 text-right font-bold text-red-700">Major Risk</span>
-                      </div>
-                      <div class="grid grid-cols-12 items-center py-0.5 border-b border-slate-100">
-                        <span class="col-span-5 font-semibold text-slate-800">Bupropion</span>
-                        <span class="col-span-3 text-slate-500">CYP2B6</span>
-                        <span class="col-span-4 text-right font-semibold text-amber-700">Moderate</span>
-                      </div>
-                      <div class="grid grid-cols-12 items-center py-0.5">
-                        <span class="col-span-5 font-semibold text-slate-800">Amlodipine</span>
-                        <span class="col-span-3 text-slate-500">CYP3A4</span>
-                        <span class="col-span-4 text-right font-semibold text-emerald-700">Standard</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <!-- Mini Talking Points -->
-                  <div class="mt-2.5 pt-2 border-t border-slate-100">
-                    <div class="text-[8.5px] font-bold text-slate-800 mb-1">Patient Talking Points</div>
-                    <div class="space-y-1">
-                      <div class="h-1.5 w-full rounded-xs bg-slate-200"></div>
-                      <div class="h-1.5 w-5/6 rounded-xs bg-slate-200"></div>
-                      <div class="h-1.5 w-4/6 rounded-xs bg-slate-100"></div>
-                    </div>
-                  </div>
-                </button>
+                <!-- Clean Caption Strip -->
+                <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white border-t border-slate-100 text-xs text-slate-600">
+                  <span>Step-by-step walkthrough: DNA &amp; record upload to Physician Discussion Packet.</span>
+                  <a
+                    href="https://youtu.be/z0wZbw0rrCs"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 font-semibold text-teal-800 hover:text-teal-950 transition-colors whitespace-nowrap">
+                    <span>Watch on YouTube</span>
+                    <mat-icon class="text-sm">open_in_new</mat-icon>
+                  </a>
+                </div>
               </div>
             </div>
           </div>
