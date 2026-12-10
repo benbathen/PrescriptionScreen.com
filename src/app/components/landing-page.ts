@@ -90,21 +90,21 @@ import { jsPDF } from 'jspdf';
                 Upload your raw DNA test (23andMe, Ancestry, OneOme, GeneSight) and medical records to instantly generate a custom Physician Discussion Packet. Powered by CPIC guidelines &amp; FDA adverse event data. 100% private.
               </p>
 
-              <!-- Side-by-Side CTA Buttons -->
-              <div class="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 pt-1">
+              <!-- Equal-Width Side-by-Side CTA Buttons -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 max-w-xl">
                 <button
                   type="button"
                   (click)="onStartScreen()"
-                  class="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm xl:text-base shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
-                  <mat-icon class="text-lg">upload_file</mat-icon>
-                  <span>Upload &amp; Screen Now &mdash; $20 One-Time</span>
+                  class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm sm:text-[15px] shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                  <mat-icon class="text-lg shrink-0">upload_file</mat-icon>
+                  <span>Screen Now &mdash; $20 One-Time</span>
                 </button>
 
                 <button
                   type="button"
                   (click)="openSampleModal()"
-                  class="inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 font-semibold text-sm xl:text-base transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
-                  <mat-icon class="text-lg text-teal-700">description</mat-icon>
+                  class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 font-semibold text-sm sm:text-[15px] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                  <mat-icon class="text-lg text-teal-700 shrink-0">description</mat-icon>
                   <span>View Sample Packet (PDF)</span>
                 </button>
               </div>
