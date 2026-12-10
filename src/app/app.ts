@@ -67,6 +67,7 @@ import { HipaaPrivacyService } from './services/hipaa-privacy.service';
 import { AuditLogService } from './services/audit-log.service';
 import { SessionSecurityService } from './services/session-security.service';
 import { PaymentService } from './services/payment.service';
+import { LandingPage } from './components/landing-page';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -80,6 +81,7 @@ import { PaymentService } from './services/payment.service';
     FaersPrrRorGraph,
     MultiSourceDashboard,
     DrugInteractionScreener,
+    LandingPage,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -111,6 +113,11 @@ export class App implements OnInit {
   readonly auditLogs = computed(() => this.auditLog.logs());
   readonly totalAuditEventsCount = computed(() => this.auditLog.totalEventsCount());
   readonly hipaaDeidentifiedCount = computed(() => this.hipaa.deidentificationCount());
+
+  // Landing page initial view toggle
+  readonly showLandingPage = signal<boolean>(
+    !(typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('session_id'))
+  );
 
   // Active view tab (retained for advanced tools navigation)
   readonly activeTab = signal<TabView>('adjustments');

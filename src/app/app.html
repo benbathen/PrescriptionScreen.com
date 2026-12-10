@@ -1,3 +1,6 @@
+@if (showLandingPage()) {
+  <app-landing-page (startScreening)="showLandingPage.set(false)"></app-landing-page>
+} @else {
 <div class="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
   <!-- HIPAA Inactivity Warning Banner (Appears at 2 minutes remaining) -->
   @if (isWarningShown()) {
@@ -6837,3 +6840,4 @@
     </div>
   }
 </div>
+}
