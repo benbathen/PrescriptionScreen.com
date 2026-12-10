@@ -79,9 +79,9 @@ import { jsPDF } from 'jspdf';
       <main class="flex-1">
         <!-- Hero Section -->
         <section id="how-it-works" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 sm:pt-14 sm:pb-16 lg:pt-14 lg:pb-14">
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 xl:gap-12 items-start">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-9 xl:gap-12 items-start">
             <!-- Hero Left Column -->
-            <div class="lg:col-span-7 min-w-0 space-y-6">
+            <div class="lg:col-span-6 min-w-0 space-y-6">
               <h1 class="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-slate-900 tracking-tight leading-[1.14] [text-wrap:balance]">
                 Check Your DNA &amp; Medical Records for Prescription Risks Before Your Doctor Visit
               </h1>
@@ -95,7 +95,7 @@ import { jsPDF } from 'jspdf';
                 <button
                   type="button"
                   (click)="onStartScreen()"
-                  class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm sm:text-[15px] shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                  class="w-full min-w-0 inline-flex items-center justify-center gap-1.5 xl:gap-2 px-3 xl:px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-[13px] xl:text-[15px] shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                   <mat-icon class="text-lg shrink-0">upload_file</mat-icon>
                   <span>Screen Now &mdash; $20 One-Time</span>
                 </button>
@@ -103,7 +103,7 @@ import { jsPDF } from 'jspdf';
                 <button
                   type="button"
                   (click)="openSampleModal()"
-                  class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 font-semibold text-sm sm:text-[15px] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                  class="w-full min-w-0 inline-flex items-center justify-center gap-1.5 xl:gap-2 px-3 xl:px-5 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 hover:border-slate-400 text-slate-800 font-semibold text-[13px] xl:text-[15px] transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                   <mat-icon class="text-lg text-teal-700 shrink-0">description</mat-icon>
                   <span>View Sample Packet (PDF)</span>
                 </button>
@@ -117,17 +117,8 @@ import { jsPDF } from 'jspdf';
             </div>
 
             <!-- Hero Right Column: Product Explainer Video -->
-            <div class="lg:col-span-5 min-w-0 w-full lg:self-start">
-              <div class="w-full max-w-xl mx-auto lg:mx-0 lg:ml-auto rounded-2xl bg-white border border-slate-200/90 shadow-md overflow-hidden">
-                <!-- Clean Top Frame Strip -->
-                <div class="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-b border-slate-200/80 text-xs">
-                  <div class="flex items-center gap-2 font-semibold text-slate-800">
-                    <mat-icon class="text-base text-teal-700">play_circle</mat-icon>
-                    <span>See How Prescription Screen Works</span>
-                  </div>
-                  <span class="text-slate-500 font-medium">Overview Video</span>
-                </div>
-
+            <div class="lg:col-span-6 min-w-0 w-full lg:self-start">
+              <div class="w-full max-w-2xl mx-auto lg:max-w-none rounded-2xl bg-slate-950 border border-slate-200/80 shadow-md overflow-hidden">
                 <!-- Responsive 16:9 Video Player (Instant HD Thumbnail Facade -> Standard YouTube Embed) -->
                 <div class="relative w-full aspect-video bg-slate-950 overflow-hidden">
                   @if (isVideoPlaying()) {
@@ -151,9 +142,9 @@ import { jsPDF } from 'jspdf';
                         alt="The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen overview video"
                         referrerpolicy="no-referrer"
                         class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
-                      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-slate-950/10 group-hover:via-slate-950/10 transition-colors"></div>
+                      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-slate-950/15 to-slate-950/10 group-hover:via-slate-950/10 transition-colors"></div>
                       <div class="absolute inset-0 flex items-center justify-center">
-                        <span class="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-full bg-teal-700/95 group-hover:bg-teal-600 text-white shadow-lg ring-4 ring-white/25 group-hover:scale-105 transition-all duration-200 flex items-center justify-center">
+                        <span class="w-16 h-16 sm:w-[76px] sm:h-[76px] rounded-full bg-teal-700/95 group-hover:bg-teal-600 text-white shadow-lg ring-4 ring-white/25 group-hover:scale-105 transition-all duration-200 flex items-center justify-center">
                           <svg class="w-7 h-7 sm:w-8 sm:h-8 ml-1" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                             <path d="M8 5.14v14l11-7-11-7z" />
                           </svg>
@@ -165,19 +156,6 @@ import { jsPDF } from 'jspdf';
                       </div>
                     </button>
                   }
-                </div>
-
-                <!-- Clean Caption Strip -->
-                <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-white border-t border-slate-100 text-xs text-slate-600">
-                  <span>Step-by-step walkthrough: DNA &amp; record upload to Physician Discussion Packet.</span>
-                  <a
-                    href="https://youtu.be/z0wZbw0rrCs"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 font-semibold text-teal-800 hover:text-teal-950 transition-colors whitespace-nowrap">
-                    <span>Watch on YouTube</span>
-                    <mat-icon class="text-sm">open_in_new</mat-icon>
-                  </a>
                 </div>
               </div>
             </div>
