@@ -11,7 +11,7 @@ module.exports = {
   apps: [
     {
       name: 'prescription-screen-ssr',
-      script: 'dist/app/server/server.mjs',
+      script: 'dist/pharmacogenomic-safety-engine/server/server.mjs',
       instances: 'max', // or 1 for small VPS (e.g. 1GB Nanode)
       exec_mode: 'cluster',
       autorestart: true,

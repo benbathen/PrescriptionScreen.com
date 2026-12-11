@@ -58,9 +58,42 @@ function getStripeClient(): Stripe | null {
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
+const ssrAllowedHosts = new Set<string>([
+  'prescriptionscreen.com',
+  'www.prescriptionscreen.com',
+  'localhost',
+  '127.0.0.1',
+]);
+
+if (process.env['APP_URL']) {
+  try {
+    const parsedAppUrl = new URL(process.env['APP_URL'].trim());
+    if (parsedAppUrl.hostname) {
+      ssrAllowedHosts.add(parsedAppUrl.hostname.toLowerCase());
+    }
+  } catch {
+    // Ignore placeholder APP_URL values
+  }
+}
+
+if (process.env['NG_ALLOWED_HOSTS']) {
+  for (const host of process.env['NG_ALLOWED_HOSTS'].split(',')) {
+    const trimmed = host.trim().toLowerCase();
+    if (trimmed) ssrAllowedHosts.add(trimmed);
+  }
+}
+
 const app = express();
 app.disable('x-powered-by');
-const angularApp = new AngularNodeAppEngine();
+const angularApp = new AngularNodeAppEngine({
+  allowedHosts: Array.from(ssrAllowedHosts),
+  trustProxyHeaders: [
+    'x-forwarded-for',
+    'x-forwarded-proto',
+    'x-forwarded-host',
+    'x-forwarded-port',
+  ],
+});
 
 // SEO & security response headers
 app.use((_req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
@@ -1488,7 +1521,20 @@ app.use('/api', (_req: ExpressRequest, res: ExpressResponse) => {
 /**
  * Technical SEO Crawl & Discovery Assets (served with exact MIME types and 24h cache)
  */
-const CANONICAL_SITE_URL = (process.env['APP_URL']?.trim() || 'https://prescriptionscreen.com').replace(/\/+$/, '');
+const CANONICAL_SITE_URL = (() => {
+  const raw = process.env['APP_URL']?.trim();
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore placeholder/invalid APP_URL values such as "MY_APP_URL"
+    }
+  }
+  return 'https://prescriptionscreen.com';
+})();
 
 app.get('/robots.txt', (_req: ExpressRequest, res: ExpressResponse) => {
   res.type('text/plain; charset=utf-8');
