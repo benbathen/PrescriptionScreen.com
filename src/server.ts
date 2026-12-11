@@ -59,7 +59,21 @@ function getStripeClient(): Stripe | null {
 const browserDistFolder = join(import.meta.dirname, '../browser');
 
 const app = express();
+app.disable('x-powered-by');
 const angularApp = new AngularNodeAppEngine();
+
+// SEO & security response headers
+app.use((_req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+// Prevent search engines from indexing backend JSON API routes
+app.use('/api', (_req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  next();
+});
 
 // Body parser
 app.use(express.json({ limit: '50mb' }));
@@ -1469,6 +1483,72 @@ app.get('/api/stripe/verify-session', async (req: ExpressRequest, res: ExpressRe
  */
 app.use('/api', (_req: ExpressRequest, res: ExpressResponse) => {
   res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+/**
+ * Technical SEO Crawl & Discovery Assets (served with exact MIME types and 24h cache)
+ */
+const CANONICAL_SITE_URL = (process.env['APP_URL']?.trim() || 'https://prescriptionscreen.com').replace(/\/+$/, '');
+
+app.get('/robots.txt', (_req: ExpressRequest, res: ExpressResponse) => {
+  res.type('text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.send(
+    [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /api/',
+      'Disallow: /*?session_id=',
+      'Disallow: /*?payment_status=',
+      '',
+      `Sitemap: ${CANONICAL_SITE_URL}/sitemap.xml`,
+      '',
+    ].join('\n')
+  );
+});
+
+app.get('/sitemap.xml', (_req: ExpressRequest, res: ExpressResponse) => {
+  res.type('application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset
+  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+  xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+  <url>
+    <loc>${CANONICAL_SITE_URL}/</loc>
+    <changefreq>weekly</changefreq>
+    <priority>1.0</priority>
+    <video:video>
+      <video:thumbnail_loc>https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg</video:thumbnail_loc>
+      <video:title>The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen</video:title>
+      <video:description>Step-by-step walkthrough of how Prescription Screen analyzes your raw DNA test (23andMe, Ancestry, OneOme, GeneSight) and medical records privately in your browser using CPIC guidelines and openFDA FAERS data to generate a printable Physician Discussion Packet.</video:description>
+      <video:player_loc>https://www.youtube.com/embed/z0wZbw0rrCs</video:player_loc>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+  </url>
+</urlset>`);
+});
+
+app.get('/site.webmanifest', (_req: ExpressRequest, res: ExpressResponse) => {
+  res.type('application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.json({
+    name: 'Prescription Screen',
+    short_name: 'Prescription Screen',
+    description:
+      'Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $20.',
+    start_url: '/',
+    display: 'standalone',
+    background_color: '#f4f9f9',
+    theme_color: '#0f766e',
+    icons: [
+      {
+        src: '/favicon.ico',
+        sizes: 'any',
+        type: 'image/x-icon',
+      },
+    ],
+  });
 });
 
 /**

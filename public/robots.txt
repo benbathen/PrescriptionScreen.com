@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /*?session_id=
+Disallow: /*?payment_status=
+
+Sitemap: https://prescriptionscreen.com/sitemap.xml

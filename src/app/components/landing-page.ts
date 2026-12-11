@@ -58,6 +58,12 @@ import { jsPDF } from 'jspdf';
                 class="hidden lg:inline-block hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 py-1">
                 Why It Matters
               </a>
+              <a
+                href="#faq"
+                (click)="scrollToSection($event, 'faq')"
+                class="hidden xl:inline-block hover:text-teal-800 transition-colors whitespace-nowrap shrink-0 py-1">
+                FAQ
+              </a>
             </nav>
 
             <!-- Right: Action Buttons -->
@@ -145,6 +151,10 @@ import { jsPDF } from 'jspdf';
                       <img
                         [src]="videoThumbnailUrl()"
                         (error)="onVideoThumbnailError()"
+                        width="1280"
+                        height="720"
+                        fetchpriority="high"
+                        decoding="async"
                         alt="The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen overview video"
                         referrerpolicy="no-referrer"
                         class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
@@ -533,6 +543,124 @@ import { jsPDF } from 'jspdf';
                   </div>
                 </aside>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Frequently Asked Questions & Clinical Data Sources (Patient-Intent SEO & E-E-A-T) -->
+        <section
+          id="faq"
+          aria-labelledby="faq-heading"
+          class="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16 sm:pb-24">
+          <div class="max-w-3xl mb-8 sm:mb-10">
+            <p class="text-xs font-bold tracking-wider uppercase text-teal-800">Common Questions</p>
+            <h2 id="faq-heading" class="mt-1.5 text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+              Frequently Asked Questions About DNA &amp; Prescription Screening
+            </h2>
+            <p class="mt-2.5 text-sm sm:text-base text-slate-600 leading-relaxed">
+              Clear answers on compatible DNA tests, CYP450 pharmacogenomics, FDA FAERS safety data, and our zero-upload privacy model.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
+            <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
+              <h3 class="text-base font-bold text-slate-900 leading-snug">
+                Which DNA tests and medical records work with Prescription Screen?
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                Prescription Screen supports raw DNA data exports from 23andMe and AncestryDNA as well as pharmacogenomic lab reports from OneOme, GeneSight, and similar CYP450 panels. You can also upload PDF medical records, clinic summaries, or enter your prescription list directly to screen key pathways including CYP2C19, CYP2D6, CYP2B6, CYP3A4, CYP2C9, SLCO1B1, and VKORC1.
+              </p>
+            </article>
+
+            <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
+              <h3 class="text-base font-bold text-slate-900 leading-snug">
+                How does CYP450 pharmacogenomic screening detect prescription risks?
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                Liver enzymes in the cytochrome P450 (CYP450) family control how quickly your body activates or clears common prescriptions such as antidepressants, blood thinners, pain medications, and statins. By matching your metabolizer status (Poor, Intermediate, Normal, or Ultrarapid) against published CPIC Level A clinical guidelines, Prescription Screen flags drugs that may build up to unsafe levels or fail to work as intended.
+              </p>
+            </article>
+
+            <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
+              <h3 class="text-base font-bold text-slate-900 leading-snug">
+                What is the FDA FAERS database and why check it alongside my DNA?
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                The FDA Adverse Event Reporting System (FAERS) is the largest public database of real-world medication side-effect reports. Prescription Screen computes statistical disproportionality signals (Proportional Reporting Ratio, or PRR) from openFDA FAERS alongside international pharmacovigilance benchmarks and drug-drug interaction checks, revealing side-effect patterns that standard prescribing guides rarely highlight.
+              </p>
+            </article>
+
+            <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
+              <h3 class="text-base font-bold text-slate-900 leading-snug">
+                Is my DNA and health information truly private?
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                Yes. Prescription Screen runs 100% locally inside your web browser. Your raw DNA file and medical records are never uploaded to our servers, never stored in a database, and never sold or shared. No account creation is required, and when you close your browser tab, your uploaded files are cleared from memory.
+              </p>
+            </article>
+
+            <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
+              <h3 class="text-base font-bold text-slate-900 leading-snug">
+                What is included in the $20 one-time Physician Discussion Packet?
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                For a flat $20 one-time Stripe payment with no subscriptions or recurring fees, you receive an instant, printable PDF Physician Discussion Packet containing your personalized gene-drug interaction matrix, openFDA FAERS disproportionality charts, CPIC clinical guideline citations, drug-drug interaction flags, and plain-English questions to review with your doctor or pharmacist.
+              </p>
+            </article>
+
+            <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
+              <h3 class="text-base font-bold text-slate-900 leading-snug">
+                Does Prescription Screen replace my doctor or pharmacist?
+              </h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                No. Prescription Screen is an independent educational research and appointment-preparation tool designed to help you have a more informed conversation with a licensed healthcare professional. It does not provide medical advice, diagnosis, or treatment recommendations, and you should never start, stop, or adjust any medication without consulting your prescribing physician or pharmacist.
+              </p>
+            </article>
+          </div>
+
+          <!-- Authoritative Clinical Data Sources Strip -->
+          <div class="mt-8 rounded-2xl bg-white border border-slate-200/90 px-6 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div class="flex items-start gap-3">
+              <div class="w-9 h-9 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-800 flex items-center justify-center shrink-0 mt-0.5">
+                <mat-icon class="text-lg">menu_book</mat-icon>
+              </div>
+              <div>
+                <h3 class="text-sm font-bold text-slate-900">Primary Public Clinical &amp; Pharmacovigilance Sources</h3>
+                <p class="text-xs text-slate-600 mt-0.5">
+                  Every flag in your packet maps directly to peer-reviewed clinical guidelines and public government safety registries.
+                </p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold text-teal-800">
+              <a
+                href="https://cpicpgx.org/guidelines/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hover:text-teal-950 underline underline-offset-4 decoration-teal-300 hover:decoration-teal-700 transition-colors">
+                CPIC Guidelines
+              </a>
+              <a
+                href="https://www.pharmgkb.org/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hover:text-teal-950 underline underline-offset-4 decoration-teal-300 hover:decoration-teal-700 transition-colors">
+                PharmGKB / ClinPGx
+              </a>
+              <a
+                href="https://open.fda.gov/apis/drug/event/"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hover:text-teal-950 underline underline-offset-4 decoration-teal-300 hover:decoration-teal-700 transition-colors">
+                openFDA FAERS
+              </a>
+              <a
+                href="https://www.canada.ca/en/health-canada/services/drugs-health-products/medeffect-canada/adverse-reaction-database.html"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="hover:text-teal-950 underline underline-offset-4 decoration-teal-300 hover:decoration-teal-700 transition-colors">
+                Health Canada Vigilance
+              </a>
             </div>
           </div>
         </section>
