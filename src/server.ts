@@ -61,6 +61,7 @@ const browserDistFolder = join(import.meta.dirname, '../browser');
 const ssrAllowedHosts = new Set<string>([
   'prescriptionscreen.com',
   'www.prescriptionscreen.com',
+  '*.run.app',
   'localhost',
   '127.0.0.1',
 ]);
