@@ -426,13 +426,13 @@ export function normalizeEnzymePhenotype(
 }
 
 /**
- * Deduplicates accidental concatenated or repeated patient names (e.g., "Ben BathenBen Bathen" or "Ben Bathen Ben Bathen")
+ * Deduplicates accidental concatenated or repeated patient names (e.g., "Jane DoeJane Doe" or "Jane Doe Jane Doe")
  */
 export function deduplicatePatientName(name?: string | null): string {
   if (!name) return '';
   const trimmed = name.replace(/^[,\s;:]+|[,\s;:]+$/g, '').trim();
 
-  // 1. Direct concatenation check: "Ben BathenBen Bathen"
+  // 1. Direct concatenation check: "Jane DoeJane Doe"
   const len = trimmed.length;
   if (len >= 6 && len % 2 === 0) {
     const half1 = trimmed.slice(0, len / 2).trim();
@@ -442,7 +442,7 @@ export function deduplicatePatientName(name?: string | null): string {
     }
   }
 
-  // 2. Token repetition check: "Ben Bathen Ben Bathen"
+  // 2. Token repetition check: "Jane Doe Jane Doe"
   const tokens = trimmed.split(/\s+/);
   if (tokens.length >= 4 && tokens.length % 2 === 0) {
     const half = tokens.length / 2;
@@ -930,7 +930,7 @@ export function isDifferentPatient(
   }
 
   // Additional check: check if any token of candidateName matches any token of current.name
-  // (e.g. surname match like "Bathen" in "Benjamin Bathen" or "Ben Bathen")
+  // (e.g. surname match like "Miller" in "Robert Miller" or "Bob Miller")
   const tokensCurrent = tokenizeName(current.name);
   const tokensCandidate = tokenizeName(candidateName);
   if (tokensCurrent.length > 0 && tokensCandidate.length > 0) {
@@ -1429,11 +1429,11 @@ export class PharmacogenomicsAdvisor {
     let extractedMrn: string | null = null;
     let extractedGender: string | null = null;
 
-    // Helper: collapse faux-bold PDF.js doubled text tokens (e.g., "1977-11-301977-11-30" -> "1977-11-30", "CCYP2C19YP2C19" -> "CYP2C19")
+    // Helper: collapse faux-bold PDF.js doubled text tokens (e.g., "1980-05-151980-05-15" -> "1980-05-15", "CCYP2C19YP2C19" -> "CYP2C19")
     const cleanDoubledPdfToken = (raw: string): string => {
       let s = (raw || '').trim();
       if (!s) return s;
-      // Direct whole-string half repeat (e.g. "1977-11-301977-11-30" or "Ben BathenBen Bathen")
+      // Direct whole-string half repeat (e.g. "1980-05-151980-05-15" or "Jane DoeJane Doe")
       if (s.length >= 6 && s.length % 2 === 0) {
         const half = s.slice(0, s.length / 2);
         if (half.toLowerCase() === s.slice(s.length / 2).toLowerCase()) {
@@ -1635,7 +1635,7 @@ export class PharmacogenomicsAdvisor {
           }
         }
 
-        // 2. Clinical text header extraction (handles "Patient Name: Bathen , Benjamin L" and standard labels)
+        // 2. Clinical text header extraction (handles "Patient Name: Miller , Robert J" and standard labels)
         if (!extractedPatientName) {
           const nameMatch = content.match(
             /(?:patient(?:\s+name|\s+full\s+name)?|pt(?:\s+name)?|client(?:\s+name)?|subject(?:\s+name)?|name)\s*[:=\t]\s*([A-Za-z\s,.'-]{2,45}?)(?=(?:\r?\n|,\s*(?:dob|date\s+of\s+birth|birth\s*date|mrn|age|sex|gender)|[|;/]|\s{3,}|\b(?:dob|date\s+of\s+birth|birth\s*date|mrn|age|sex|gender|order|report|page|provider|physician)\b|$))/i
@@ -1651,7 +1651,7 @@ export class PharmacogenomicsAdvisor {
           }
         }
 
-        // 3. Narrative forensic/clinical letter intro (e.g. "your client Benjamin Bathen", "regarding patient Benjamin Bathen")
+        // 3. Narrative forensic/clinical letter intro (e.g. "your client Robert Miller", "regarding patient Robert Miller")
         if (!extractedPatientName) {
           const proseNameMatch = content.match(
             /\b(?:your\s+client|patient|regarding|re\s*:)\s+([A-Z][a-z]{1,20}(?:\s+[A-Z]\.?)?\s+[A-Z][a-z]{1,25})\b/
@@ -1663,7 +1663,7 @@ export class PharmacogenomicsAdvisor {
       }
 
       if (!extractedPatientDob) {
-        // Numeric DOB (also cleans doubled PDF tokens like "1977-11-301977-11-30")
+        // Numeric DOB (also cleans doubled PDF tokens like "1980-05-151980-05-15")
         const dobNumMatch = content.match(
           /(?:dob|d\.o\.b\.|date\s+of\s+birth|birth\s*date|born)\s*[:=\s]\s*([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{2,4})/i
         );
@@ -2550,26 +2550,26 @@ export class PharmacogenomicsAdvisor {
    * Clearly labeled fictional synthetic demo records for educational testing.
    * Completely isolated; clearly marked as synthetic demonstration data.
    */
-  loadSampleDocumentBundle(bundleType: 'bathen' | 'cardio' | 'oncology' | 'pain' | 'ssri'): ParsedPatientDocumentResult {
+  loadSampleDocumentBundle(bundleType: 'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri'): ParsedPatientDocumentResult {
     const demoAttribution = 'Synthetic Demonstration Record - Fictional testing profile only.';
 
-    if (bundleType === 'bathen') {
+    if (bundleType === 'multi_pathway') {
       return {
         patientProfile: {
-          name: 'Benjamin Bathen (0BC7C)',
-          dateOfBirth: '1977-11-30',
-          age: 48,
-          gender: 'Male',
-          mrn: 'OneOme ID: 0BC7C',
-          notes: 'Ordering Provider: Dr. Selma Eikelenboom-Schieveld, M.D., Ph.D. Facility: Independent Forensic Services (IFS) LLC. Report Date: 2019-08-11. OneOme RightMed Comprehensive PGx Panel.',
+          name: 'De-Identified Demo Patient (Multi-Pathway PGx)',
+          dateOfBirth: '1980-05-15',
+          age: 46,
+          gender: 'Specified in demo',
+          mrn: 'DEMO-PGX-104',
+          notes: `${demoAttribution} Sample Comprehensive PGx Panel illustrating compound CYP3A4, CYP2C19, CYP2D6, and CYP2B6 clearance bottlenecks.`,
         },
-        medicalHistory: 'Generalized Anxiety Disorder (GAD) diagnosed 2003-2004; Hypertension / High Blood Pressure (mildly compensated on Norvasc); Fatigue and situational anxiety/depression (2016); Tobacco use (occasional / attempted cessation). History of severe drug-induced agitation and akathisia.',
+        medicalHistory: 'Generalized Anxiety Disorder (GAD); Essential Hypertension; Situational anxiety/depression. History of drug-induced agitation and akathisia.',
         allergies: 'None reported',
         priorTreatments: [
           {
-            id: 'pt-bathen-1',
+            id: 'pt-case-1',
             treatment: 'Bupropion (Wellbutrin 150 mg)',
-            year: '2016',
+            year: '2022',
             adverseEffect: 'Severe blood pressure spikes, acute agitation, and refractory fatigue; discontinued after 15 days.',
             severity: 'Severe',
             notes: 'CYP2B6 *1/*6 intermediate phenotype altered bupropion bioactivation.',
@@ -2577,7 +2577,7 @@ export class PharmacogenomicsAdvisor {
         ],
         currentMedications: [
           {
-            id: 'med-bathen-1',
+            id: 'med-case-1',
             name: 'Escitalopram',
             genericName: 'Escitalopram',
             dose: '10 mg',
@@ -2588,7 +2588,7 @@ export class PharmacogenomicsAdvisor {
             notes: 'Active Rx. Prescribed without prior pharmacogenomic profiling. Patient possesses compound intermediate clearance defects (CYP3A4 *1/*22, CYP2C19 *1/*3, CYP2D6 *4+*68/*41).',
           },
           {
-            id: 'med-bathen-2',
+            id: 'med-case-2',
             name: 'Amlodipine',
             genericName: 'Amlodipine',
             dose: '10 mg',
@@ -2596,10 +2596,10 @@ export class PharmacogenomicsAdvisor {
             route: 'Oral',
             indication: 'Essential Hypertension',
             status: 'confirmed',
-            notes: 'Active Rx. Prescribed for baseline BP 145/90 down to ~130/86. Amlodipine is primarily cleared (>90%) by CYP3A4. Patient carries CYP3A4 *1/*22 (reduced expression).',
+            notes: 'Active Rx. Amlodipine is primarily cleared (>90%) by CYP3A4. Patient carries CYP3A4 *1/*22 (reduced expression).',
           },
           {
-            id: 'med-bathen-3',
+            id: 'med-case-3',
             name: 'Triamterene / Hydrochlorothiazide',
             genericName: 'Triamterene / Hydrochlorothiazide',
             dose: '25 mg / 37.5 mg',
@@ -2607,10 +2607,10 @@ export class PharmacogenomicsAdvisor {
             route: 'Oral',
             indication: 'Systolic blood pressure augmentation',
             status: 'confirmed',
-            notes: 'Active Rx. Maxzide-25 co-prescribed with escitalopram for blood pressure control augmentation. Increases risk of hyponatremia and fluid shifts.',
+            notes: 'Active Rx. Co-prescribed with escitalopram for blood pressure control augmentation. Increases risk of hyponatremia and fluid shifts.',
           },
           {
-            id: 'med-bathen-4',
+            id: 'med-case-4',
             name: 'Bupropion',
             genericName: 'Bupropion',
             dose: '150 mg',
@@ -2618,7 +2618,7 @@ export class PharmacogenomicsAdvisor {
             route: 'Oral',
             indication: 'Anxiety / Smoking cessation',
             status: 'discontinued',
-            notes: 'Past/Discontinued Rx. Wellbutrin discontinued due to severe adverse blood pressure spikes and akathisia. Rapid discontinuation prompted subsequent evaluation for antihypertensive therapy.',
+            notes: 'Past/Discontinued Rx. Discontinued due to severe adverse blood pressure spikes and akathisia.',
           },
         ],
         detectedVariants: [
@@ -2689,39 +2689,39 @@ export class PharmacogenomicsAdvisor {
         ],
         laboratoryFindings: [
           {
-            id: 'lab-bathen-1',
-            labName: 'OneOme Molecular Genetics Reference Laboratory',
-            reportDate: '2019-08-11',
+            id: 'lab-case-1',
+            labName: 'Clinical Molecular Genetics Reference Laboratory (Demo)',
+            reportDate: '2024-01-15',
             gene: 'CYP3A4',
             reportedGenotype: '*1/*22',
             reportedPhenotype: 'Intermediate Metabolizer',
-            sourceDocumentName: 'OneOme RightMed Comprehensive PGx Report (Order 0BC7C).pdf',
+            sourceDocumentName: 'Sample Comprehensive PGx Report (De-Identified).pdf',
             sourcePage: 2,
             exactSupportingText: 'CYP3A4 *1/*22: Intermediate Metabolizer. Reduced hepatic expression and activity.',
             status: 'confirmed',
             attribution: LAB_FINDING_ATTRIBUTION,
           },
           {
-            id: 'lab-bathen-2',
-            labName: 'OneOme Molecular Genetics Reference Laboratory',
-            reportDate: '2019-08-11',
+            id: 'lab-case-2',
+            labName: 'Clinical Molecular Genetics Reference Laboratory (Demo)',
+            reportDate: '2024-01-15',
             gene: 'CYP2C19',
             reportedGenotype: '*1/*3',
             reportedPhenotype: 'Intermediate Metabolizer',
-            sourceDocumentName: 'OneOme RightMed Comprehensive PGx Report (Order 0BC7C).pdf',
+            sourceDocumentName: 'Sample Comprehensive PGx Report (De-Identified).pdf',
             sourcePage: 2,
             exactSupportingText: 'CYP2C19 *1/*3: Intermediate Metabolizer. Substantially decreased demethylation capacity.',
             status: 'confirmed',
             attribution: LAB_FINDING_ATTRIBUTION,
           },
           {
-            id: 'lab-bathen-3',
-            labName: 'OneOme Molecular Genetics Reference Laboratory',
-            reportDate: '2019-08-11',
+            id: 'lab-case-3',
+            labName: 'Clinical Molecular Genetics Reference Laboratory (Demo)',
+            reportDate: '2024-01-15',
             gene: 'CYP2D6',
             reportedGenotype: '*4+*68/*41',
             reportedPhenotype: 'Poor to Intermediate',
-            sourceDocumentName: 'OneOme RightMed Comprehensive PGx Report (Order 0BC7C).pdf',
+            sourceDocumentName: 'Sample Comprehensive PGx Report (De-Identified).pdf',
             sourcePage: 3,
             exactSupportingText: 'CYP2D6 *4+*68/*41: Poor to Intermediate Metabolizer. Compound heterozygous impairment.',
             status: 'confirmed',
@@ -2730,10 +2730,10 @@ export class PharmacogenomicsAdvisor {
         ],
         extractedDocumentSummary: {
           documentTypesIdentified: [
-            'OneOme RightMed Comprehensive PGx Report (Order 0BC7C).pdf',
-            'Independent Forensic Services Medical Records Review (Dr. Selma Eikelenboom-Schieveld).pdf',
+            'Sample Comprehensive PGx Report (De-Identified).pdf',
+            'Sample Clinical Medication Summary (De-Identified).pdf',
           ],
-          confidenceNotes: 'OneOme PGx Clinical Case Study (Benjamin Bathen 0BC7C). Identifies multi-pathway clearance failure and severe akathisia.',
+          confidenceNotes: 'De-Identified Multi-Pathway PGx Case Study. Identifies compound clearance bottlenecks and akathisia risk.',
         },
       };
     }

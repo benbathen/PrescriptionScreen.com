@@ -267,10 +267,10 @@ export interface HeatmapCellData {
           <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
             <button
               type="button"
-              (click)="loadPresetCohort('bathen')"
+              (click)="loadPresetCohort('multi_pathway')"
               class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs flex items-center space-x-1.5 cursor-pointer">
               <mat-icon class="text-sm">badge</mat-icon>
-              <span>Load Benjamin Bathen (0BC7C) Case</span>
+              <span>Load Multi-Pathway PGx Case</span>
             </button>
             <button
               type="button"
@@ -363,7 +363,7 @@ export interface HeatmapCellData {
                   <!-- Heatmap Data Cells for each Gene -->
                   @for (col of displayedColumns(); track col.gene) {
                     @let cell = getCellData(row.id, col.gene);
-                    @let isSelected = (selectedCell()?.medId === row.id || (selectedCell()?.medId === 'med-bathen-1' && row.name.toLowerCase().includes('escitalopram'))) && selectedCell()?.gene === col.gene;
+                    @let isSelected = (selectedCell()?.medId === row.id || (selectedCell()?.medId === 'med-case-1' && row.name.toLowerCase().includes('escitalopram'))) && selectedCell()?.gene === col.gene;
 
                     <td
                       (click)="selectCell(row.id, col.gene)"
@@ -699,7 +699,7 @@ export class GeneDrugMatrix {
   readonly pharmGkbAnnotations = input<Record<string, PharmGkbAnnotation[]>>({});
 
   // Outputs
-  readonly loadSample = output<'bathen' | 'cardio' | 'oncology' | 'pain' | 'ssri'>();
+  readonly loadSample = output<'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri'>();
   readonly navigateToMitigation = output<void>();
 
   // State
@@ -732,7 +732,7 @@ export class GeneDrugMatrix {
     }
   }
 
-  loadPresetCohort(type: 'bathen' | 'cardio') {
+  loadPresetCohort(type: 'multi_pathway' | 'cardio') {
     this.loadSample.emit(type);
   }
 
@@ -1407,7 +1407,7 @@ OneOme RightMed Engine & CPIC Assessment Reference`;
   });
 
   copyReportNote() {
-    const pt = this.patientName() || 'Benjamin Bathen (0BC7C)';
+    const pt = this.patientName() || 'Patient Record';
     const conflicts = this.totalConflictsCount();
     const bottlenecks = this.criticalBottlenecksCount();
     const impaired = this.highRiskPathwaysCount();

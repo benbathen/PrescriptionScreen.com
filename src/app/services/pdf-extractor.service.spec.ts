@@ -122,14 +122,14 @@ Observed Alleles: CYP2C19 *2/*2 (Poor Metabolizer)
   it('groups spatial text items into clean structured lines based on coordinates', () => {
     const items = [
       { str: 'Patient Name:', transform: [1, 0, 0, 1, 50, 700], width: 80, height: 12 },
-      { str: 'Benjamin Bathen', transform: [1, 0, 0, 1, 150, 700], width: 100, height: 12 },
+      { str: 'Alex Morgan', transform: [1, 0, 0, 1, 150, 700], width: 100, height: 12 },
       { str: 'Medication:', transform: [1, 0, 0, 1, 50, 680], width: 70, height: 12 },
       { str: 'Escitalopram 10 mg', transform: [1, 0, 0, 1, 150, 680], width: 110, height: 12 },
     ];
 
     const lines = (service as any).groupTextItemsIntoLines(items);
     expect(lines.length).toBe(2);
-    expect(lines[0]).toBe('Patient Name: Benjamin Bathen');
+    expect(lines[0]).toBe('Patient Name: Alex Morgan');
     expect(lines[1]).toBe('Medication: Escitalopram 10 mg');
   });
 

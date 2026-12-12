@@ -300,7 +300,7 @@ export class App implements OnInit {
   private currentExtractionToken: ExtractionCancellationToken | null = null;
   readonly parseError = signal<string | null>(null);
   readonly parsedResult = signal<ParsedPatientDocumentResult | null>(null);
-  readonly activeSampleBundle = signal<'bathen' | 'cardio' | 'oncology' | 'pain' | 'ssri' | null>(null);
+  readonly activeSampleBundle = signal<'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri' | null>(null);
   readonly lastAppliedOutcome = signal<{
     isDifferentPatient: boolean;
     clearedPrevious: boolean;
@@ -1445,7 +1445,7 @@ export class App implements OnInit {
     this.selectedClinPgxGuideline.set(g);
   }
 
-  applySampleBundleDirectly(type: 'bathen' | 'cardio' | 'oncology' | 'pain' | 'ssri', navigateToAdjustments = false) {
+  applySampleBundleDirectly(type: 'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri', navigateToAdjustments = false) {
     this.activeSampleBundle.set(type);
     const sample = this.pgx.loadSampleDocumentBundle(type);
     this.pgx.applyParsedPatientRecord(sample);
@@ -1998,7 +1998,7 @@ export class App implements OnInit {
     }
   }
 
-  loadSampleBundle(type: 'bathen' | 'cardio' | 'oncology' | 'pain' | 'ssri') {
+  loadSampleBundle(type: 'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri') {
     this.activeSampleBundle.set(type);
     const sample = this.pgx.loadSampleDocumentBundle(type);
     this.parsedResult.set(sample);
