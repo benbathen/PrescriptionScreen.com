@@ -401,6 +401,20 @@ export class App implements OnInit {
     return [...base, ...extras];
   });
 
+  readonly hasGeneticProfile = computed<boolean>(() => {
+    return (
+      this.pgx.laboratoryFindings().length > 0 ||
+      this.variants().length > 0 ||
+      this.loadedDnaReportsCount() > 0 ||
+      Object.keys(this.pgx.customEnzymeMetabolism()).length > 0
+    );
+  });
+
+  isEnzymeTested(gene: string): boolean {
+    const raw = this.patientEnzymeMetabolism()[gene];
+    return Boolean(raw && raw.source !== 'Standard Functional Clearance');
+  }
+
   getEnzymeMetabolism(gene: string) {
     const raw = this.patientEnzymeMetabolism()[gene];
     if (raw) {
@@ -417,7 +431,7 @@ export class App implements OnInit {
       phenotype: 'Normal Metabolizer' as const,
       genotype: '*1/*1',
       isDefective: false,
-      source: 'Standard Clearance',
+      source: 'Standard Functional Clearance',
     };
   }
 
@@ -432,16 +446,27 @@ export class App implements OnInit {
   });
 
   readonly patientDefectiveEnzymesSummary = computed(() => {
+    if (!this.hasGeneticProfile()) {
+      return 'Not Tested (No DNA / CYP450 Report Uploaded)';
+    }
     const altered = this.patientDefectiveEnzymes();
     if (altered.length === 0) return 'Standard metabolic clearance (Normal Metabolizer)';
     return altered.map((e) => `${e.gene} (${e.phenotype})`).join(' and ');
   });
 
   readonly patientPlainLanguageTakeaway1 = computed(() => {
+    const hasDna = this.hasGeneticProfile();
     const altered = this.patientDefectiveEnzymes();
     const meds = this.currentMedications();
     const contraMeds = this.contraindicatedMedications();
     const targetMeds = contraMeds.length > 0 ? contraMeds.map((m) => m.medication.name) : meds.map((m) => m.name);
+
+    if (!hasDna) {
+      if (targetMeds.length > 0) {
+        return `No CYP450 or pharmacogenomic DNA report has been uploaded yet, so your individual liver-enzyme clearance speeds are currently untested. Your medications (${targetMeds.join(', ')}) have still been screened for FDA FAERS adverse-event signals and drug-drug interactions. Consider asking your doctor about ordering a clinical CYP450 pharmacogenomic panel (such as OneOme or GeneSight) before making dosing changes.`;
+      }
+      return 'No DNA report or active medications recorded yet. Upload a DNA test or clinic summary in Step 1, or skip straight to Step 2 to enter your prescriptions and screen for FDA safety signals and drug interactions.';
+    }
 
     if (altered.length > 0 && targetMeds.length > 0) {
       return `Your DNA report shows you have inherited genetic variations in your liver enzymes (specifically ${altered.map((e) => `${e.gene} [${e.phenotype}]`).join(', ')}). Because these enzymes work at altered clearance speed, your body clears ${targetMeds.join(' and ')} differently than average. A standard dose can remain in your bloodstream longer and accumulate to levels typically seen with higher dosages.`;
@@ -478,17 +503,21 @@ export class App implements OnInit {
   });
 
   readonly visualStep2Enzymes = computed(() => {
+    if (!this.hasGeneticProfile()) return 'Not Tested (No DNA / CYP450 report uploaded yet)';
     const altered = this.patientDefectiveEnzymes();
-    if (this.variants().length === 0) return 'No DNA variants recorded yet';
     if (altered.length === 0) return 'All tested CYP enzymes running at standard clearance speed (Normal Metabolizer)';
     return altered.map((e) => `${e.gene} running at altered speed (${e.phenotype})`).join(' • ');
   });
 
   readonly visualStep3Outcome = computed(() => {
+    const hasDna = this.hasGeneticProfile();
     const altered = this.patientDefectiveEnzymes();
     const meds = this.currentMedications();
-    if (meds.length === 0 && this.variants().length === 0) {
+    if (meds.length === 0 && !hasDna) {
       return 'Enter active medications and laboratory documents to screen for metabolic conflicts';
+    }
+    if (!hasDna && meds.length > 0) {
+      return 'Screened via FDA FAERS safety signals & drug-drug interactions (DNA metabolism not yet tested)';
     }
     if (meds.length === 0) {
       return altered.length > 0
@@ -502,12 +531,23 @@ export class App implements OnInit {
   });
 
   readonly patientDiscussionQuestionsList = computed(() => {
+    const hasDna = this.hasGeneticProfile();
     const altered = this.patientDefectiveEnzymes();
     const meds = this.currentMedications();
     const questions: string[] = [];
 
     // Q1
-    if (meds.length > 0 && altered.length > 0) {
+    if (!hasDna) {
+      if (meds.length > 0) {
+        questions.push(
+          `Doctor, I have not had a CYP450 pharmacogenomic DNA test yet. Because I am taking ${meds.map((m) => m.name).join(' and ')}, would ordering a clinical CYP450 pharmacogenomic panel (such as OneOme, GeneSight, or a hospital lab panel) help verify whether my body metabolizes these medications safely?`
+        );
+      } else {
+        questions.push(
+          'Doctor, I have not had a CYP450 pharmacogenomic DNA test yet. Would ordering a clinical pharmacogenomic panel help guide safe selection and dosing of future prescriptions?'
+        );
+      }
+    } else if (meds.length > 0 && altered.length > 0) {
       questions.push(
         `Doctor, my pharmacogenomic test shows I have altered metabolism for ${altered.map((e) => e.gene).join(', ')}. Does this mean I am breaking down ${meds.map((m) => m.name).join(' and ')} slower than normal?`
       );
@@ -530,6 +570,10 @@ export class App implements OnInit {
       questions.push(
         `Since I take multiple medications (${meds.map((m) => m.name).join(', ')}), could taking them together cause them to compete for the same enzyme pathways and build up to higher levels?`
       );
+    } else if (!hasDna) {
+      questions.push(
+        'Are there specific high-risk medication classes, OTC drugs, or supplements I should avoid or monitor closely alongside my current regimen?'
+      );
     } else {
       questions.push(
         'Are there specific high-risk medication classes, OTC drugs, or supplements I should avoid given my genetic metabolic profile?'
@@ -537,9 +581,15 @@ export class App implements OnInit {
     }
 
     // Q3
-    questions.push(
-      'Would a lower dose or an alternative medication that uses a different clearance pathway be safer for my genetic profile?'
-    );
+    if (!hasDna) {
+      questions.push(
+        'Based on the FDA FAERS adverse-event signals and drug interaction screening in this packet, would a different dose or an alternative medication be worth discussing?'
+      );
+    } else {
+      questions.push(
+        'Would a lower dose or an alternative medication that uses a different clearance pathway be safer for my genetic profile?'
+      );
+    }
 
     // Q4
     questions.push(
@@ -1334,7 +1384,7 @@ export class App implements OnInit {
   }
 
   /**
-   * Initiates Stripe Checkout ($20.00 USD)
+   * Initiates Stripe Checkout ($10.00 USD)
    */
   proceedToStripeCheckout() {
     // Persist de-identified clinical evaluation snapshot before redirecting/opening Stripe tab
@@ -2365,7 +2415,9 @@ export class App implements OnInit {
     text += `LABORATORY-REPORTED GENETIC & BIOMARKER FINDINGS:\n`;
     text += `===============================================================================\n`;
     if (packet.laboratoryFindings.length === 0) {
-      text += `No laboratory genetic findings recorded.\n\n`;
+      text += this.hasGeneticProfile()
+        ? `No structured laboratory genetic findings recorded.\n\n`
+        : `NOT TESTED — No CYP450 or pharmacogenomic DNA report was uploaded for this screening.\nRecommendation: Consider asking your prescribing physician about ordering a clinical CYP450 pharmacogenomic panel (such as OneOme, GeneSight, or a hospital lab panel) to evaluate individual gene-drug clearance.\n\n`;
     } else {
       for (const lab of packet.laboratoryFindings) {
         text += `• Gene: ${lab.gene}\n`;

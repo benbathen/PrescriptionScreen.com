@@ -1,6 +1,6 @@
 {
   "name": "Prescription Screen",
-  "description": "Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $20.",
+  "description": "Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $10.",
   "permissions": [],
   "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

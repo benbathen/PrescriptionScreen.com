@@ -43,12 +43,10 @@ import type {
 
 // ============================================================================
 // STRIPE CHECKOUT CONFIGURATION
-// Product ID: prod_VVcRi24IZtl1QW ($20.00 USD)
-// Price ID: price_1UUbC9BQcWojuomHhBOKSRCZ
+// Product ID: prod_VVcRi24IZtl1QW ($10.00 USD)
 // ============================================================================
 const DEFAULT_STRIPE_PRODUCT_ID = 'prod_VVcRi24IZtl1QW';
-const DEFAULT_STRIPE_PRICE_ID = 'price_1UUbC9BQcWojuomHhBOKSRCZ';
-const REPORT_PRICE_AMOUNT_CENTS = 2000; // $20.00 USD
+const REPORT_PRICE_AMOUNT_CENTS = 1000; // $10.00 USD
 
 function getStripeClient(): Stripe | null {
   const secretKey = process.env['STRIPE_SECRET_KEY']?.trim();
@@ -1280,8 +1278,8 @@ app.get('/api/clinpgx/guidelines', (req: ExpressRequest, res: ExpressResponse) =
 });
 
 // ============================================================================
-// STRIPE CHECKOUT INTEGRATION (Medication Safety PDF Report · $20.00 USD)
-// Product ID: prod_VVcRi24IZtl1QW · Price ID: price_1UUbC9BQcWojuomHhBOKSRCZ
+// STRIPE CHECKOUT INTEGRATION (Medication Safety PDF Report · $10.00 USD)
+// Product ID: prod_VVcRi24IZtl1QW
 // ============================================================================
 
 /**
@@ -1290,10 +1288,9 @@ app.get('/api/clinpgx/guidelines', (req: ExpressRequest, res: ExpressResponse) =
 app.get('/api/stripe/config', (_req: ExpressRequest, res: ExpressResponse) => {
   const stripeKey = process.env['STRIPE_SECRET_KEY']?.trim();
   const productId = process.env['STRIPE_PRODUCT_ID']?.trim() || DEFAULT_STRIPE_PRODUCT_ID;
-  const priceId = process.env['STRIPE_PRICE_ID']?.trim() || DEFAULT_STRIPE_PRICE_ID;
   res.json({
     productId,
-    priceId,
+    priceId: '',
     amountCents: REPORT_PRICE_AMOUNT_CENTS,
     currency: 'usd',
     isLiveConfigured: !!stripeKey,
@@ -1363,7 +1360,7 @@ function resolveSafeAppOrigin(req: ExpressRequest): string {
 
 /**
  * Create Stripe Checkout Session
- * Redirects user to Stripe hosted checkout for $20.00 USD
+ * Redirects user to Stripe hosted checkout for $10.00 USD
  */
 app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res: ExpressResponse) => {
   try {
@@ -1376,7 +1373,6 @@ app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res:
         .slice(0, 100) || 'Patient';
 
     const productId = process.env['STRIPE_PRODUCT_ID']?.trim() || DEFAULT_STRIPE_PRODUCT_ID;
-    const priceId = process.env['STRIPE_PRICE_ID']?.trim() || DEFAULT_STRIPE_PRICE_ID;
     const stripe = getStripeClient();
 
     // If STRIPE_SECRET_KEY is not yet populated in user environment,
@@ -1388,31 +1384,24 @@ app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res:
         url: successUrl,
         sessionId: simulatedSessionId,
         isDemo: true,
-        message: 'Stripe simulated sandbox checkout ($20.00 USD). Add STRIPE_SECRET_KEY for live processing.',
+        message: 'Stripe simulated sandbox checkout ($10.00 USD). Add STRIPE_SECRET_KEY for live processing.',
       });
       return;
     }
 
+    const commonSessionParams = {
+      mode: 'payment' as const,
+      success_url: `${origin}/?session_id={CHECKOUT_SESSION_ID}&payment_status=success`,
+      cancel_url: `${origin}/?payment_status=cancelled`,
+      metadata: {
+        productId,
+        productName: 'PrescriptionScreen Doctor Safety PDF Report',
+        patientName: safePatientName,
+      },
+    };
+
     let session: Stripe.Checkout.Session;
     try {
-      session = await stripe.checkout.sessions.create({
-        line_items: [
-          {
-            price: priceId,
-            quantity: 1,
-          },
-        ],
-        mode: 'payment',
-        success_url: `${origin}/?session_id={CHECKOUT_SESSION_ID}&payment_status=success`,
-        cancel_url: `${origin}/?payment_status=cancelled`,
-        metadata: {
-          productId,
-          productName: 'PrescriptionScreen Doctor Safety PDF Report',
-          patientName: safePatientName,
-        },
-      });
-    } catch (directPriceErr: unknown) {
-      console.warn('Direct price checkout failed, falling back to price_data:', directPriceErr);
       session = await stripe.checkout.sessions.create({
         line_items: [
           {
@@ -1424,14 +1413,25 @@ app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res:
             quantity: 1,
           },
         ],
-        mode: 'payment',
-        success_url: `${origin}/?session_id={CHECKOUT_SESSION_ID}&payment_status=success`,
-        cancel_url: `${origin}/?payment_status=cancelled`,
-        metadata: {
-          productId,
-          productName: 'PrescriptionScreen Doctor Safety PDF Report',
-          patientName: safePatientName,
-        },
+        ...commonSessionParams,
+      });
+    } catch (productPriceErr: unknown) {
+      console.warn('Product price_data checkout failed, falling back to inline product_data:', productPriceErr);
+      session = await stripe.checkout.sessions.create({
+        line_items: [
+          {
+            price_data: {
+              currency: 'usd',
+              product_data: {
+                name: 'Prescription Screen Physician Discussion Packet',
+                description: 'One-time pharmacogenomic & FDA FAERS medication safety PDF report',
+              },
+              unit_amount: REPORT_PRICE_AMOUNT_CENTS,
+            },
+            quantity: 1,
+          },
+        ],
+        ...commonSessionParams,
       });
     }
 
@@ -1583,7 +1583,7 @@ app.get('/site.webmanifest', (_req: ExpressRequest, res: ExpressResponse) => {
     name: 'Prescription Screen',
     short_name: 'Prescription Screen',
     description:
-      'Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $20.',
+      'Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $10.',
     start_url: '/',
     display: 'standalone',
     background_color: '#f4f9f9',

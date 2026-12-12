@@ -254,7 +254,7 @@ export class PdfExportService {
     // =========================================================================
     const cypTiles = this.buildCypHeaderTiles(safeLabFindings, enzymeMetabolism, safeDnaFindings);
     const tileRows = cypTiles.length > 3 ? 2 : 1;
-    const summaryBoxHeight = tileRows === 2 ? 42 : 31;
+    const summaryBoxHeight = cypTiles.length === 0 ? 35 : tileRows === 2 ? 42 : 31;
 
     ensureSpace(summaryBoxHeight + 4);
     doc.setFillColor(248, 250, 252);
@@ -350,12 +350,22 @@ export class PdfExportService {
         );
       });
     } else {
-      doc.setFillColor(248, 250, 252);
-      doc.roundedRect(margin + 4, y + 19, contentWidth - 8, 9, 1, 1, 'F');
-      doc.setFont('helvetica', 'italic');
-      doc.setFontSize(7.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text('No pharmacogenomic DNA variants recorded for this patient record.', margin + 6, y + 24.5);
+      doc.setFillColor(255, 251, 235);
+      doc.setDrawColor(252, 211, 77);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(margin + 4, y + 19, contentWidth - 8, 13, 1.2, 1.2, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(146, 64, 14);
+      doc.text('NOT TESTED (No CYP450 / Pharmacogenomic DNA Report Uploaded)', margin + 6.5, y + 23.3);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.6);
+      doc.setTextColor(120, 53, 15);
+      const untestedNote = doc.splitTextToSize(
+        'Individual liver-enzyme clearance was not evaluated. This packet screens FDA FAERS adverse-event signals & drug-drug interactions; consider asking your physician about ordering a clinical CYP450 pharmacogenomic panel.',
+        contentWidth - 13
+      );
+      doc.text(untestedNote.slice(0, 2), margin + 6.5, y + 26.8);
     }
 
     y += summaryBoxHeight + 4;
