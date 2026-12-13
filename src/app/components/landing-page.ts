@@ -109,7 +109,7 @@ import { jsPDF } from 'jspdf';
                   (click)="onStartScreen()"
                   class="w-full min-w-0 inline-flex items-center justify-center gap-1.5 xl:gap-2 px-3 xl:px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-[13px] xl:text-[15px] shadow-sm transition-all cursor-pointer whitespace-nowrap focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                   <mat-icon class="text-lg shrink-0">upload_file</mat-icon>
-                  <span>Screen Now &mdash; $10 One-Time</span>
+                  <span>Screen Now &mdash; $20 One-Time</span>
                 </button>
 
                 <button
@@ -374,7 +374,7 @@ import { jsPDF } from 'jspdf';
               class="scroll-mt-24 rounded-2xl bg-white border border-slate-200/90 shadow-sm p-6 sm:p-7 flex flex-col justify-between">
               <div>
                 <p class="text-xs font-bold tracking-wider text-teal-800">3. WHAT DOES IT COST?</p>
-                <h2 class="mt-1.5 text-2xl font-bold text-slate-900 tracking-tight">$10 One-Time Report</h2>
+                <h2 class="mt-1.5 text-2xl font-bold text-slate-900 tracking-tight">$20 One-Time Report</h2>
                 <p class="mt-3 text-sm text-slate-600 leading-relaxed">
                   No subscriptions. No recurring fees. Pay once per screen.
                 </p>
@@ -382,7 +382,7 @@ import { jsPDF } from 'jspdf';
                 <!-- Pricing Surface -->
                 <div class="mt-5 rounded-xl bg-slate-50/80 border border-slate-200/80 p-5">
                   <div class="flex items-baseline gap-2.5 pb-4 border-b border-slate-200/80">
-                    <span class="text-4xl font-extrabold text-slate-900 tracking-tight tabular-nums">$10</span>
+                    <span class="text-4xl font-extrabold text-slate-900 tracking-tight tabular-nums">$20</span>
                     <span class="text-sm font-medium text-slate-600">One-Time Payment</span>
                   </div>
 
@@ -417,7 +417,7 @@ import { jsPDF } from 'jspdf';
                   (click)="onStartScreen()"
                   class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm sm:text-base shadow-sm transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                   <mat-icon class="text-lg">verified_user</mat-icon>
-                  <span>Screen My Medications &mdash; $10</span>
+                  <span>Screen My Medications &mdash; $20</span>
                 </button>
               </div>
             </article>
@@ -488,7 +488,7 @@ import { jsPDF } from 'jspdf';
                   <!-- Closing Highlighted Summary -->
                   <div class="rounded-xl bg-teal-50/70 border border-teal-200/80 border-l-4 border-l-teal-700 p-5 sm:p-6 text-slate-800">
                     <p class="text-[15px] sm:text-base leading-relaxed">
-                      Everything runs <strong class="font-semibold text-slate-950">100% privately inside your web browser</strong>&mdash;your DNA and medical records never touch our servers. For a flat <strong class="font-semibold text-slate-950">$10 one-time fee</strong>, less than the cost of a typical copay, you get an instant, plain-English <strong class="font-semibold text-slate-950">Physician Discussion Packet</strong> you can print and bring straight to your next appointment. Don&rsquo;t rely on generic averages or a conflicted system&mdash;spend $10 to verify that your prescriptions are actually safe for your body before you take them.
+                      Everything runs <strong class="font-semibold text-slate-950">100% privately inside your web browser</strong>&mdash;your DNA and medical records never touch our servers. For a flat <strong class="font-semibold text-slate-950">$20 one-time fee</strong>, less than the cost of a typical copay, you get an instant, plain-English <strong class="font-semibold text-slate-950">Physician Discussion Packet</strong> you can print and bring straight to your next appointment. Don&rsquo;t rely on generic averages or a conflicted system&mdash;spend $20 to verify that your prescriptions are actually safe for your body before you take them.
                     </p>
                   </div>
                 </div>
@@ -507,7 +507,7 @@ import { jsPDF } from 'jspdf';
                     </div>
 
                     <div class="border-t border-slate-200/80 pt-5 space-y-3">
-                      <p class="text-xs font-bold tracking-wider uppercase text-slate-500">Included For $10 One-Time</p>
+                      <p class="text-xs font-bold tracking-wider uppercase text-slate-500">Included For $20 One-Time</p>
                       <ul class="space-y-2.5 text-sm text-slate-700">
                         <li class="flex items-start gap-2.5">
                           <mat-icon class="text-lg text-teal-700 shrink-0 mt-0.5">check_circle</mat-icon>
@@ -534,7 +534,7 @@ import { jsPDF } from 'jspdf';
                         (click)="onStartScreen()"
                         class="w-full inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm sm:text-base shadow-sm transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
                         <mat-icon class="text-lg">arrow_forward</mat-icon>
-                        <span>Start Your Screen &mdash; $10</span>
+                        <span>Start Your Screen &mdash; $20</span>
                       </button>
                       <p class="text-center text-xs text-slate-500">
                         Less than a typical copay &bull; Instant printable packet
@@ -601,10 +601,10 @@ import { jsPDF } from 'jspdf';
 
             <article class="rounded-2xl bg-white border border-slate-200/90 shadow-xs p-6 space-y-2.5">
               <h3 class="text-base font-bold text-slate-900 leading-snug">
-                What is included in the $10 one-time Physician Discussion Packet?
+                What is included in the $20 one-time Physician Discussion Packet?
               </h3>
               <p class="text-sm text-slate-600 leading-relaxed">
-                For a flat $10 one-time Stripe payment with no subscriptions or recurring fees, you receive an instant, printable PDF Physician Discussion Packet containing your personalized gene-drug interaction matrix, openFDA FAERS disproportionality charts, CPIC clinical guideline citations, drug-drug interaction flags, and plain-English questions to review with your doctor or pharmacist.
+                For a flat $20 one-time Stripe payment with no subscriptions or recurring fees, you receive an instant, printable PDF Physician Discussion Packet containing your personalized gene-drug interaction matrix, openFDA FAERS disproportionality charts, CPIC clinical guideline citations, drug-drug interaction flags, and plain-English questions to review with your doctor or pharmacist.
               </p>
             </article>
 
@@ -797,7 +797,7 @@ import { jsPDF } from 'jspdf';
                 (click)="closeSampleModal(); onStartScreen()"
                 class="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer">
                 <mat-icon class="text-lg">arrow_forward</mat-icon>
-                <span>Start Your Own Screen &mdash; $10</span>
+                <span>Start Your Own Screen &mdash; $20</span>
               </button>
             </div>
           </div>

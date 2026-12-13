@@ -305,7 +305,7 @@
                 <div class="font-extrabold text-sm sm:text-base flex items-center gap-2">
                   <span>Stripe Payment Confirmed · Full Report Unlocked</span>
                   <span class="px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900 text-[10px] uppercase font-bold tracking-wider">
-                    $10.00 USD Paid
+                    $20.00 USD Paid
                   </span>
                 </div>
                 <p class="mt-1 text-emerald-900 leading-relaxed font-medium">
@@ -371,9 +371,9 @@
                   type="button"
                   (click)="openStripePurchaseModal()"
                   class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 flex items-center space-x-1 shadow-2xs cursor-pointer transition-colors"
-                  title="Unlock complete doctor safety PDF dossier for $10.00 USD via Stripe Checkout">
+                  title="Unlock complete doctor safety PDF dossier for $20.00 USD via Stripe Checkout">
                   <mat-icon class="text-xs text-amber-700">lock</mat-icon>
-                  <span>$10.00 USD · Unlock Report</span>
+                  <span>$20.00 USD · Unlock Report</span>
                 </button>
               }
             </div>
@@ -389,7 +389,7 @@
                 type="button"
                 (click)="handleDoctorReportClick()"
                 class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-semibold text-sm shadow-xs transition-colors flex items-center justify-center space-x-2 cursor-pointer"
-                [title]="payment.isReportUnlocked() ? 'Opens your concise clinical summary and physician dossier.' : 'Opens your clinical briefing report. Unlock complete report for $10.'">
+                [title]="payment.isReportUnlocked() ? 'Opens your concise clinical summary and physician dossier.' : 'Opens your clinical briefing report. Unlock complete report for $20.'">
                 @if (payment.isReportUnlocked()) {
                   <mat-icon class="text-base text-emerald-300">verified</mat-icon>
                 } @else {
@@ -399,7 +399,7 @@
               </button>
               <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center z-50 w-64 text-center animate-in fade-in zoom-in-95 duration-150">
                 <div class="bg-slate-900 text-white text-xs font-medium rounded-lg py-1.5 px-3 shadow-xl leading-snug">
-                  {{ payment.isReportUnlocked() ? 'Opens your concise clinical summary of medications and DNA warnings to share with your doctor.' : 'Opens clinical summary of medications & warnings. (Unlocks full PDF dossier for $10).' }}
+                  {{ payment.isReportUnlocked() ? 'Opens your concise clinical summary of medications and DNA warnings to share with your doctor.' : 'Opens clinical summary of medications & warnings. (Unlocks full PDF dossier for $20).' }}
                 </div>
                 <div class="w-2 h-2 bg-slate-900 rotate-45 -mt-1"></div>
               </div>
@@ -416,7 +416,7 @@
                 [class.hover:bg-emerald-800]="payment.isReportUnlocked()"
                 [class.bg-teal-700]="!payment.isReportUnlocked()"
                 [class.hover:bg-teal-800]="!payment.isReportUnlocked()"
-                [title]="payment.isReportUnlocked() ? 'Downloads your printable physician discussion packet as a PDF.' : 'Unlock and download your official doctor discussion packet for $10.00 via Stripe.'">
+                [title]="payment.isReportUnlocked() ? 'Downloads your printable physician discussion packet as a PDF.' : 'Unlock and download your official doctor discussion packet for $20.00 via Stripe.'">
                 @if (isGeneratingPdf()) {
                   <mat-icon class="text-base animate-spin">refresh</mat-icon>
                   <span>Generating PDF...</span>
@@ -428,12 +428,12 @@
                   <span>Download as PDF</span>
                 } @else {
                   <mat-icon class="text-base text-amber-300">lock</mat-icon>
-                  <span>Unlock &amp; Download PDF ($10)</span>
+                  <span>Unlock &amp; Download PDF ($20)</span>
                 }
               </button>
               <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center z-50 w-64 text-center animate-in fade-in zoom-in-95 duration-150">
                 <div class="bg-slate-900 text-white text-xs font-medium rounded-lg py-1.5 px-3 shadow-xl leading-snug">
-                  {{ payment.isReportUnlocked() ? 'Saves a complete, printable discussion packet as a PDF file on your device.' : 'Unlocks full printable doctor discussion packet for $10.00 via Stripe Checkout.' }}
+                  {{ payment.isReportUnlocked() ? 'Saves a complete, printable discussion packet as a PDF file on your device.' : 'Unlocks full printable doctor discussion packet for $20.00 via Stripe Checkout.' }}
                 </div>
                 <div class="w-2 h-2 bg-slate-900 rotate-45 -mt-1"></div>
               </div>
@@ -1019,7 +1019,7 @@
                     } @else {
                       <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 uppercase flex items-center space-x-1">
                         <mat-icon class="text-xs text-amber-700">lock</mat-icon>
-                        <span>$10.00 USD</span>
+                        <span>$20.00 USD</span>
                       </span>
                     }
                   </div>
@@ -1037,7 +1037,7 @@
                       <mat-icon class="text-teal-700 text-base">picture_as_pdf</mat-icon>
                       <span class="font-bold text-slate-900">Official Doctor Safety Report (PDF)</span>
                     </div>
-                    <span class="font-extrabold text-sm text-teal-900">$10.00 USD</span>
+                    <span class="font-extrabold text-sm text-teal-900">$20.00 USD</span>
                   </div>
                   <p class="text-slate-500 text-[11px] leading-snug">
                     Generates a printable clinical dossier for your appointment screening for drug-drug contraindications and gene-drug contraindications.
@@ -1086,13 +1086,13 @@
                       (click)="proceedToStripeCheckout()"
                       [disabled]="payment.isRedirectingToCheckout()"
                       class="w-full py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-bold text-sm transition-colors cursor-pointer text-center shadow-2xs flex items-center justify-center space-x-1.5"
-                      title="Unlock complete printable report for $10.00 via Stripe Checkout">
+                      title="Unlock complete printable report for $20.00 via Stripe Checkout">
                       @if (payment.isRedirectingToCheckout()) {
                         <mat-icon class="text-sm animate-spin">autorenew</mat-icon>
                         <span>Connecting to Stripe...</span>
                       } @else {
                         <mat-icon class="text-sm text-amber-300">lock</mat-icon>
-                        <span>Unlock for $10 (Stripe)</span>
+                        <span>Unlock for $20 (Stripe)</span>
                       }
                     </button>
                   }
@@ -4921,13 +4921,13 @@
                 (click)="proceedToStripeCheckout()"
                 [disabled]="payment.isRedirectingToCheckout()"
                 class="px-3.5 py-2 bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors cursor-pointer"
-                title="Unlock full official report & PDF for $10.00 USD via Stripe Checkout">
+                title="Unlock full official report & PDF for $20.00 USD via Stripe Checkout">
                 @if (payment.isRedirectingToCheckout()) {
                   <mat-icon class="text-sm animate-spin">autorenew</mat-icon>
                   <span>Connecting...</span>
                 } @else {
                   <mat-icon class="text-sm text-amber-300">lock</mat-icon>
-                  <span>Unlock PDF ($10)</span>
+                  <span>Unlock PDF ($20)</span>
                 }
               </button>
             }
@@ -4951,13 +4951,13 @@
                   <span>Download PDF</span>
                 } @else {
                   <mat-icon class="text-sm text-amber-300">lock</mat-icon>
-                  <span>Download PDF ($10)</span>
+                  <span>Download PDF ($20)</span>
                 }
               </button>
               <div class="pointer-events-none absolute top-full left-1/2 -translate-x-1/2 mt-2 hidden group-hover:flex flex-col items-center z-50 w-64 text-center animate-in fade-in zoom-in-95 duration-150">
                 <div class="w-2 h-2 bg-slate-900 rotate-45 -mb-1"></div>
                 <div class="bg-slate-900 text-white text-xs font-medium rounded-lg py-1.5 px-3 shadow-xl leading-snug">
-                  {{ payment.isReportUnlocked() ? 'Saves a printable discussion packet as a PDF on your device for your appointment.' : 'Requires $10.00 USD one-time purchase via Stripe to unlock and download.' }}
+                  {{ payment.isReportUnlocked() ? 'Saves a printable discussion packet as a PDF on your device for your appointment.' : 'Requires $20.00 USD one-time purchase via Stripe to unlock and download.' }}
                 </div>
               </div>
             </div>
@@ -4994,7 +4994,7 @@
             <div class="flex items-start sm:items-center space-x-2">
               <mat-icon class="text-amber-700 text-base shrink-0 mt-0.5 sm:mt-0">lock</mat-icon>
               <span>
-                <strong>Preview Mode:</strong> You are viewing an on-screen preview. Unlock the official printable PDF dossier with gene-drug &amp; drug-drug contraindication screenings for <strong>$10.00 USD</strong>.
+                <strong>Preview Mode:</strong> You are viewing an on-screen preview. Unlock the official printable PDF dossier with gene-drug &amp; drug-drug contraindication screenings for <strong>$20.00 USD</strong>.
               </span>
             </div>
             <button
@@ -5003,7 +5003,7 @@
               [disabled]="payment.isRedirectingToCheckout()"
               class="px-3.5 py-1.5 rounded-lg bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white text-xs font-bold shrink-0 flex items-center space-x-1.5 cursor-pointer transition-colors shadow-2xs">
               <mat-icon class="text-xs text-amber-300">lock</mat-icon>
-              <span>{{ payment.isRedirectingToCheckout() ? 'Connecting...' : 'Unlock Full PDF · $10' }}</span>
+              <span>{{ payment.isRedirectingToCheckout() ? 'Connecting...' : 'Unlock Full PDF · $20' }}</span>
             </button>
           </div>
         }
@@ -6813,7 +6813,7 @@
   }
 
   <!-- ========================================================================= -->
-  <!-- MODAL: STRIPE CHECKOUT & REPORT PURCHASE (prod_VVcRi24IZtl1QW · $10.00) -->
+  <!-- MODAL: STRIPE CHECKOUT & REPORT PURCHASE (prod_VVcRi24IZtl1QW · $20.00) -->
   <!-- ========================================================================= -->
   @if (payment.showPurchaseModal()) {
     <div class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
@@ -6828,7 +6828,7 @@
               <div class="flex items-center gap-2">
                 <h3 class="text-xl font-extrabold text-slate-900 tracking-tight">Unlock Doctor Safety Report</h3>
                 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-teal-100 text-teal-800 border border-teal-300">
-                  $10.00 USD
+                  $20.00 USD
                 </span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 font-mono">
@@ -6858,7 +6858,7 @@
 
         <!-- What is Included Feature Breakdown -->
         <div class="space-y-3">
-          <span class="block text-xs font-bold text-slate-700 uppercase tracking-wider">What is included in your $10 report</span>
+          <span class="block text-xs font-bold text-slate-700 uppercase tracking-wider">What is included in your $20 report</span>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
             <div class="p-3 bg-slate-50 rounded-xl border border-slate-200/90 flex items-start space-x-2.5">
               <mat-icon class="text-teal-700 text-base shrink-0 mt-0.5">warning_amber</mat-icon>
@@ -6919,7 +6919,7 @@
               rel="noopener noreferrer"
               class="w-full py-3.5 px-6 rounded-2xl bg-teal-800 hover:bg-teal-900 text-white font-bold text-base shadow-md transition-all flex items-center justify-center space-x-2">
               <mat-icon class="text-lg text-amber-300">lock</mat-icon>
-              <span>Continue to Stripe Checkout ($10.00)</span>
+              <span>Continue to Stripe Checkout ($20.00)</span>
               <mat-icon class="text-lg">open_in_new</mat-icon>
             </a>
 
@@ -6956,7 +6956,7 @@
                 <span>Connecting to Stripe Checkout...</span>
               } @else {
                 <mat-icon class="text-lg text-amber-300">lock</mat-icon>
-                <span>Pay $10.00 via Stripe Checkout</span>
+                <span>Pay $20.00 via Stripe Checkout</span>
                 <mat-icon class="text-lg">arrow_forward</mat-icon>
               }
             </button>

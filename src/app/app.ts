@@ -1384,7 +1384,7 @@ export class App implements OnInit {
   }
 
   /**
-   * Initiates Stripe Checkout ($10.00 USD)
+   * Initiates Stripe Checkout ($20.00 USD)
    */
   proceedToStripeCheckout() {
     // Persist de-identified clinical evaluation snapshot before redirecting/opening Stripe tab

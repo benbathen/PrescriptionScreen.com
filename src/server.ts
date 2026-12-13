@@ -43,10 +43,10 @@ import type {
 
 // ============================================================================
 // STRIPE CHECKOUT CONFIGURATION
-// Product ID: prod_VVcRi24IZtl1QW ($10.00 USD)
+// Product ID: prod_VVcRi24IZtl1QW ($20.00 USD)
 // ============================================================================
 const DEFAULT_STRIPE_PRODUCT_ID = 'prod_VVcRi24IZtl1QW';
-const REPORT_PRICE_AMOUNT_CENTS = 1000; // $10.00 USD
+const REPORT_PRICE_AMOUNT_CENTS = 2000; // $20.00 USD
 
 function getStripeClient(): Stripe | null {
   const secretKey = process.env['STRIPE_SECRET_KEY']?.trim();
@@ -1278,7 +1278,7 @@ app.get('/api/clinpgx/guidelines', (req: ExpressRequest, res: ExpressResponse) =
 });
 
 // ============================================================================
-// STRIPE CHECKOUT INTEGRATION (Medication Safety PDF Report · $10.00 USD)
+// STRIPE CHECKOUT INTEGRATION (Medication Safety PDF Report · $20.00 USD)
 // Product ID: prod_VVcRi24IZtl1QW
 // ============================================================================
 
@@ -1360,7 +1360,7 @@ function resolveSafeAppOrigin(req: ExpressRequest): string {
 
 /**
  * Create Stripe Checkout Session
- * Redirects user to Stripe hosted checkout for $10.00 USD
+ * Redirects user to Stripe hosted checkout for $20.00 USD
  */
 app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res: ExpressResponse) => {
   try {
@@ -1384,7 +1384,7 @@ app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res:
         url: successUrl,
         sessionId: simulatedSessionId,
         isDemo: true,
-        message: 'Stripe simulated sandbox checkout ($10.00 USD). Add STRIPE_SECRET_KEY for live processing.',
+        message: 'Stripe simulated sandbox checkout ($20.00 USD). Add STRIPE_SECRET_KEY for live processing.',
       });
       return;
     }
@@ -1583,7 +1583,7 @@ app.get('/site.webmanifest', (_req: ExpressRequest, res: ExpressResponse) => {
     name: 'Prescription Screen',
     short_name: 'Prescription Screen',
     description:
-      'Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $10.',
+      'Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $20.',
     start_url: '/',
     display: 'standalone',
     background_color: '#f4f9f9',

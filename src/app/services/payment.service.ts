@@ -28,8 +28,8 @@ export class PaymentService {
   // Constants (fallback defaults if /api/stripe/config has not loaded yet)
   readonly PRODUCT_ID = 'prod_VVcRi24IZtl1QW';
   readonly PRICE_ID = '';
-  readonly PRICE_DISPLAY = '$10.00 USD';
-  readonly PRICE_AMOUNT = 10.0;
+  readonly PRICE_DISPLAY = '$20.00 USD';
+  readonly PRICE_AMOUNT = 20.0;
 
   // Reactive state
   readonly isReportUnlocked = signal<boolean>(false);

@@ -19,7 +19,7 @@ describe('PaymentService', () => {
     expect(service).toBeTruthy();
     expect(service.isReportUnlocked()).toBe(false);
     expect(service.showPurchaseModal()).toBe(false);
-    expect(service.PRICE_DISPLAY).toBe('$10.00 USD');
+    expect(service.PRICE_DISPLAY).toBe('$20.00 USD');
   });
 
   it('manages modal visibility and message dismissal', () => {
@@ -53,7 +53,7 @@ describe('PaymentService', () => {
     const mockConfig = {
       productId: 'prod_123',
       priceId: 'price_123',
-      amountCents: 1000,
+      amountCents: 2000,
       currency: 'usd',
       isLiveConfigured: true,
     };
