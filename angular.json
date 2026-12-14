@@ -87,7 +87,8 @@
               "sourceMap": false,
               "externalDependencies": [
                 "@google/genai",
-                "stripe"
+                "stripe",
+                "express"
               ]
             }
           },
@@ -107,7 +108,10 @@
           "options": {
             "port": 3000,
             "host": "0.0.0.0",
-            "allowedHosts": true
+            "allowedHosts": true,
+            "hmr": false,
+            "liveReload": false,
+            "prebundle": false
           }
         }
       }

@@ -1,9 +1,19 @@
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { Routes } from '@angular/router';
+
+@Component({
+  selector: 'app-route-shell',
+  template: '',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+class RouteShellComponent {}
 
 const loadEducationalGuide = () =>
   import('./components/educational-guide').then((m) => m.EducationalGuide);
 
 export const routes: Routes = [
+  { path: '', pathMatch: 'full', component: RouteShellComponent },
+  { path: 'screen', component: RouteShellComponent },
   { path: 'resources', loadComponent: loadEducationalGuide },
   {
     path: 'medication-interaction-checker',
