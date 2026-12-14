@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "ng": "ng",
-    "dev": "ng serve --host 0.0.0.0 --port 3000",
-    "start": "ng serve --host 0.0.0.0 --port 3000",
-    "build": "ng build",
+    "dev": "NODE_OPTIONS=--max-old-space-size=1280 ng serve --host 0.0.0.0 --port 3000",
+    "start": "NODE_OPTIONS=--max-old-space-size=1280 ng serve --host 0.0.0.0 --port 3000",
+    "build": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"${NODE_OPTIONS:---max-old-space-size=1536}\" ng build",
     "watch": "ng build --watch --configuration development",
     "test": "vitest run",
     "lint": "tsc --noEmit"
@@ -37,6 +37,7 @@
     "@angular/compiler-cli": "^21.0.0",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/node": "^22.0.0",
+    "happy-dom": "^21.0.4",
     "postcss": "^8.5.1",
     "tailwindcss": "^4.0.0",
     "typescript": "~5.9.3"

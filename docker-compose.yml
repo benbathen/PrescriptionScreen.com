@@ -10,11 +10,16 @@ services:
       # When deployed behind an Nginx reverse proxy on Linode, keep 127.0.0.1:3000:3000.
       # If you wish to expose port 3000 directly to the internet, change to "3000:3000".
       - "127.0.0.1:3000:3000"
+    env_file:
+      - .env
     environment:
       - NODE_ENV=production
       - PORT=3000
-    env_file:
-      - .env
+      - ENABLE_DEV_SIMULATED_PAYMENTS=false
+      - FULFILLMENT_STORE_PATH=/app/data/fulfillment-store.json
+    volumes:
+      # Persistent Docker volume for anonymous Stripe payment fulfillment records & aggregate funnel counts
+      - fulfillment_data:/app/data
     # Resource management tailored for Linode VPS (e.g. 2GB or 4GB plan)
     deploy:
       resources:
@@ -34,3 +39,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+volumes:
+  fulfillment_data:
+    driver: local

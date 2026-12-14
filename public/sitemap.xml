@@ -8,10 +8,65 @@
     <priority>1.0</priority>
     <video:video>
       <video:thumbnail_loc>https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg</video:thumbnail_loc>
-      <video:title>The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen</video:title>
-      <video:description>Step-by-step walkthrough of how Prescription Screen analyzes your raw DNA test (23andMe, Ancestry, OneOme, GeneSight) and medical records privately in your browser using CPIC guidelines and openFDA FAERS data to generate a printable Physician Discussion Packet.</video:description>
+      <video:title>How Prescription Screen Helps You Review Medications and Pharmacogenomic Factors</video:title>
+      <video:description>Walkthrough showing how Prescription Screen checks prescriptions for drug interactions, openFDA adverse event reports, and optional CYP450 pharmacogenomic guidelines to prepare a Physician Discussion Packet.</video:description>
       <video:player_loc>https://www.youtube.com/embed/z0wZbw0rrCs</video:player_loc>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/resources</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/medication-interaction-checker</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/pharmacogenomic-testing</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/how-to-read-a-pharmacogenomic-report</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/cyp450-medication-metabolism</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/cyp2c19-and-lexapro</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/cyp2d6-medication-metabolism</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/medication-review-checklist</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/how-to-check-prescription-side-effects</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/understanding-fda-adverse-event-reports</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/medication-review-for-caregivers</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
   </url>
 </urlset>

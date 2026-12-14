@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   inject,
   signal,
   computed,
@@ -8,6 +9,7 @@ import {
   PLATFORM_ID,
 } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
+import { Router, NavigationEnd, RouterOutlet, RouterLink } from '@angular/router';
 import { ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { CryptoVault } from './services/crypto.service';
@@ -67,13 +69,35 @@ import { HipaaPrivacyService } from './services/hipaa-privacy.service';
 import { AuditLogService } from './services/audit-log.service';
 import { SessionSecurityService } from './services/session-security.service';
 import { PaymentService } from './services/payment.service';
-import { LandingPage } from './components/landing-page';
+import { AnalyticsService } from './services/analytics.service';
+import { PRICING_CONFIG } from './config/pricing.config';
+import {
+  LandingPage,
+  type LandingMedicationEntry,
+  type DemoScenarioId,
+} from './components/landing-page';
+
+const GUIDE_ROUTE_PREFIXES = [
+  '/resources',
+  '/medication-interaction-checker',
+  '/pharmacogenomic-testing',
+  '/how-to-read-a-pharmacogenomic-report',
+  '/cyp450-medication-metabolism',
+  '/cyp2c19-and-lexapro',
+  '/cyp2d6-medication-metabolism',
+  '/medication-review-checklist',
+  '/how-to-check-prescription-side-effects',
+  '/understanding-fda-adverse-event-reports',
+  '/medication-review-for-caregivers',
+];
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-root',
   imports: [
     CommonModule,
+    RouterOutlet,
+    RouterLink,
     ReactiveFormsModule,
     MatIconModule,
     GeneDrugMatrix,
@@ -90,6 +114,10 @@ export class App implements OnInit {
   private readonly fb = inject(FormBuilder);
   private readonly platformId = inject(PLATFORM_ID);
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly analytics = inject(AnalyticsService);
+  readonly pricing = PRICING_CONFIG;
   readonly crypto = inject(CryptoVault);
   readonly pgx = inject(PharmacogenomicsAdvisor);
   readonly formsIntake = inject(GoogleFormsIntake);
@@ -114,10 +142,106 @@ export class App implements OnInit {
   readonly totalAuditEventsCount = computed(() => this.auditLog.totalEventsCount());
   readonly hipaaDeidentifiedCount = computed(() => this.hipaa.deidentificationCount());
 
+  // Detect server-rendered educational SEO guide routes vs main application
+  readonly isGuideRoute = signal<boolean>(this.matchesGuidePath(this.router.url));
+
   // Landing page initial view toggle
   readonly showLandingPage = signal<boolean>(
-    !(typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('session_id'))
+    !(
+      typeof window !== 'undefined' &&
+      (new URLSearchParams(window.location.search).has('session_id') ||
+        new URLSearchParams(window.location.search).has('payment_status') ||
+        window.location.pathname === '/screen')
+    )
   );
+
+  // Sample report preview modal inside the screening app (distinct from paid dossier)
+  readonly showAppSamplePreviewModal = signal<boolean>(false);
+
+  private matchesGuidePath(url: string): boolean {
+    const clean = (url || '/').split('?')[0].split('#')[0];
+    return GUIDE_ROUTE_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`));
+  }
+
+  /** Medications with known published CPIC / PharmGKB pharmacogenomic guidance */
+  readonly medicationsWithGeneticGuidanceCount = computed<number>(() => {
+    const meds = this.currentMedications();
+    const pgxDrugKeywords = [
+      'escitalopram', 'lexapro', 'citalopram', 'celexa', 'sertraline', 'zoloft',
+      'paroxetine', 'paxil', 'fluoxetine', 'prozac', 'fluvoxamine', 'venlafaxine',
+      'amitriptyline', 'nortriptyline', 'clopidogrel', 'plavix', 'warfarin', 'coumadin',
+      'simvastatin', 'zocor', 'atorvastatin', 'lipitor', 'rosuvastatin', 'pitavastatin',
+      'codeine', 'tramadol', 'tamoxifen', 'metoprolol', 'omeprazole', 'prilosec',
+      'pantoprazole', 'lansoprazole', 'bupropion', 'wellbutrin', 'celecoxib', 'phenytoin',
+      'capecitabine', 'fluorouracil', 'tacrolimus', 'voriconazole', 'efavirenz', 'ondansetron',
+      'amlodipine', 'clomipramine', 'doxepin', 'imipramine',
+    ];
+    return meds.filter((m) => {
+      const hay = `${m.name} ${m.genericName || ''}`.toLowerCase();
+      return pgxDrugKeywords.some((k) => hay.includes(k));
+    }).length;
+  });
+
+  /** Number of entered medications with live openFDA adverse event reports retrieved */
+  readonly reportedAdverseEventsMedsCount = computed<number>(() => {
+    const reports = this.pgx.openFdaReports();
+    const meds = this.currentMedications();
+    let count = 0;
+    for (const m of meds) {
+      const keys = [m.name.toLowerCase(), (m.genericName || '').toLowerCase()].filter(Boolean);
+      const found = keys.map((k) => reports[k]).find((r) => r && ((r.totalReports ?? 0) > 0 || (r.reactions?.length ?? 0) > 0));
+      if (found) count++;
+    }
+    return count;
+  });
+
+  /** Dynamic list of sections included in the $20 Personalized Report based strictly on user inputs */
+  readonly premiumReportPreviewSections = computed(() => {
+    const medCount = this.currentMedications().length;
+    const hasDna = this.hasGeneticProfile();
+    const pgxGuidanceCount = this.medicationsWithGeneticGuidanceCount();
+    const interactionCount = this.patientInteractionFindings().length;
+
+    return [
+      {
+        title: 'Organized Medication & Dosage Summary',
+        included: medCount > 0,
+        detail:
+          medCount > 0
+            ? `Covers all ${medCount} medication${medCount === 1 ? '' : 's'} you entered, formatted cleanly for a clinic chart.`
+            : 'Add at least one medication to populate this section.',
+      },
+      {
+        title: 'Drug-Drug Interaction & Safety Mechanism Breakdown',
+        included: medCount > 0,
+        detail:
+          interactionCount > 0
+            ? `Detailed explanation of ${interactionCount} flagged interaction${interactionCount === 1 ? '' : 's'}, underlying pathways, and monitoring topics.`
+            : 'Documents pairwise screening coverage across your current medication list and cumulative organ-system considerations.',
+      },
+      {
+        title: 'Pharmacogenomic (CYP450) Analysis',
+        included: hasDna,
+        detail: hasDna
+          ? 'Includes your uploaded genetic findings paired with relevant CPIC Level A drug-gene guideline summaries.'
+          : pgxGuidanceCount > 0
+            ? `Genetic testing marked Not Tested (no DNA report uploaded). Notes ${pgxGuidanceCount} medication${pgxGuidanceCount === 1 ? '' : 's'} with published CPIC guidelines you can ask your clinician about testing.`
+            : 'Genetic testing marked Not Tested (no DNA report uploaded). Upload a supported CYP450/PGx report in Step 2 to include personalized gene-drug analysis.',
+      },
+      {
+        title: 'Statistical FDA Adverse Event (FAERS) & Reference Tables',
+        included: medCount > 0,
+        detail:
+          'Organizes openFDA FAERS reporting patterns, disproportionality (PRR) metrics with causation caveats, and authoritative source citations.',
+      },
+      {
+        title: 'Personalized Questions for Your Doctor or Pharmacist',
+        included: medCount > 0,
+        detail:
+          'Printable, plain-English consultation questions tailored to your entered medications so you can make the most of your appointment.',
+      },
+    ];
+  });
 
   // Active view tab (retained for advanced tools navigation)
   readonly activeTab = signal<TabView>('adjustments');
@@ -245,7 +369,6 @@ export class App implements OnInit {
     totalViolenceReports: number;
     lastUpdated: string;
     liveFaersApiKeyActive: boolean;
-    apiKey?: string;
   } | null>(null);
   readonly isFetchingLiveCalc = signal<boolean>(false);
   readonly calcLiveStatusMsg = signal<string | null>(null);
@@ -977,9 +1100,12 @@ export class App implements OnInit {
   setMainTab(tab: 'results' | 'info' | 'advanced') {
     this.activeMainTab.set(tab);
     if (tab === 'results') {
-      this.wizardStep.set(4);
+      if (this.wizardStep() < 3) {
+        this.wizardStep.set(3);
+      }
+      this.trackResultsViewed();
     } else if (tab === 'info') {
-      if (this.wizardStep() === 4) {
+      if (this.wizardStep() >= 3) {
         this.wizardStep.set(1);
       }
     }
@@ -987,8 +1113,14 @@ export class App implements OnInit {
 
   setWizardStep(step: 1 | 2 | 3 | 4) {
     this.wizardStep.set(step);
-    if (step === 4) {
+    if (step === 3 || step === 4) {
       this.activeMainTab.set('results');
+      this.trackResultsViewed();
+      if (step === 4 && isPlatformBrowser(this.platformId)) {
+        setTimeout(() => {
+          document.getElementById('premium-report-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      }
     } else {
       this.activeMainTab.set('info');
     }
@@ -1001,7 +1133,122 @@ export class App implements OnInit {
 
   goToMedicinesStep() {
     this.activeMainTab.set('info');
-    this.wizardStep.set(2);
+    this.wizardStep.set(1);
+  }
+
+  skipOptionalUploadToFreeResults() {
+    this.analytics.track('medication_entry_completed', {
+      hasGeneticData: this.hasGeneticProfile(),
+      medicationCountBucket: this.analytics.bucketMedicationCount(this.currentMedications().length),
+    });
+    this.setWizardStep(3);
+  }
+
+  private trackResultsViewed(): void {
+    const medCount = this.currentMedications().length;
+    if (medCount === 0) return;
+    const meta = {
+      hasGeneticData: this.hasGeneticProfile(),
+      medicationCountBucket: this.analytics.bucketMedicationCount(medCount),
+    };
+    this.analytics.track('screening_completed', meta, `screen_${medCount}_${meta.hasGeneticData}`);
+    this.analytics.track('free_results_viewed', meta, `results_${medCount}_${meta.hasGeneticData}`);
+    if (!this.payment.isReportUnlocked() && !this.pgx.isDemoMode()) {
+      this.analytics.track('premium_preview_viewed', meta, `preview_${medCount}`);
+    }
+  }
+
+  /**
+   * Handoff from homepage hero medication checker -> immediate Free Results without re-entry.
+   */
+  onStartFreeScreeningFromLanding(entries: LandingMedicationEntry[]) {
+    this.pgx.clearPatientProfileAndMedicalRecords();
+    this.payment.setDemoReportAccess(false);
+
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const newMed: UserConfirmedMedication = {
+        id: `med-home-${Date.now()}-${i}`,
+        name: entry.name.trim(),
+        genericName: (entry.genericName || entry.name).trim(),
+        dose: entry.dosage.trim() || 'Not specified',
+        frequency: 'As prescribed',
+        route: 'Oral',
+        indication: 'Entered via free medication checker',
+        form: 'pill',
+        status: 'confirmed',
+        notes: 'Added from homepage medication checker',
+      };
+      this.pgx.addMedication(newMed);
+    }
+
+    this.showLandingPage.set(false);
+    this.syncPatientToAllServices();
+    this.pgx.persistClinicalSessionSnapshotNow();
+
+    this.analytics.track('medication_entry_completed', {
+      hasGeneticData: false,
+      medicationCountBucket: this.analytics.bucketMedicationCount(entries.length),
+    });
+
+    if (entries.length > 0) {
+      this.activeMainTab.set('results');
+      this.wizardStep.set(3);
+      this.trackResultsViewed();
+    } else {
+      this.activeMainTab.set('info');
+      this.wizardStep.set(1);
+    }
+  }
+
+  onStartEmptyScreeningFromLanding() {
+    if (this.pgx.isDemoMode()) {
+      this.pgx.clearPatientProfileAndMedicalRecords();
+      this.payment.setDemoReportAccess(false);
+    }
+    this.showLandingPage.set(false);
+    this.activeMainTab.set('info');
+    this.wizardStep.set(1);
+  }
+
+  /**
+   * Launches one of the 3 clearly labeled fictional demonstration scenarios.
+   * Grants isolated demo report preview/PDF access without unlocking real patient reports.
+   */
+  onStartDemoScenarioFromLanding(scenario: DemoScenarioId) {
+    this.pgx.clearPatientProfileAndMedicalRecords();
+    const demoRecord = this.pgx.loadFictionalDemoScenario(scenario);
+    this.pgx.applyParsedPatientRecord(demoRecord);
+    this.pgx.isDemoMode.set(true);
+    this.pgx.activeDemoScenario.set(scenario);
+    this.payment.setDemoReportAccess(true);
+
+    this.showLandingPage.set(false);
+    this.syncPatientToAllServices();
+    this.activeMainTab.set('results');
+    this.wizardStep.set(3);
+  }
+
+  /**
+   * Clears all fictional demonstration data & demo report access and opens a clean real screening.
+   */
+  startOwnMedicationsFromDemo() {
+    this.pgx.clearPatientProfileAndMedicalRecords();
+    this.payment.setDemoReportAccess(false);
+    this.showLandingPage.set(false);
+    this.activeMainTab.set('info');
+    this.wizardStep.set(1);
+    this.analytics.track('free_screening_started', { medicationCountBucket: '0' });
+    if (isPlatformBrowser(this.platformId)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  returnToLandingHome() {
+    this.showLandingPage.set(true);
+    if (isPlatformBrowser(this.platformId)) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   getMedVisualInfo(med: UserConfirmedMedication | string): MedicationTypeVisualInfo {
@@ -1322,6 +1569,15 @@ export class App implements OnInit {
 
   ngOnInit() {
     this.passphraseInput.set(this.crypto.currentPassphrase());
+    this.isGuideRoute.set(this.matchesGuidePath(this.router.url));
+
+    const navSub = this.router.events.subscribe((ev) => {
+      if (ev instanceof NavigationEnd) {
+        this.isGuideRoute.set(this.matchesGuidePath(ev.urlAfterRedirects || ev.url));
+      }
+    });
+    this.destroyRef.onDestroy(() => navSub.unsubscribe());
+
     if (isPlatformBrowser(this.platformId)) {
       this.initLiveFaersData();
       this.initClinPgxData();
@@ -1333,16 +1589,16 @@ export class App implements OnInit {
   }
 
   /**
-   * Initializes Stripe Checkout state and handles return redirect (session_id)
+   * Initializes Stripe Checkout state and handles return redirect (session_id / payment_status)
    */
   async initStripePaymentFlow() {
     const result = await this.payment.initPaymentState();
     if (result.autoDownload) {
-      // Ensure restored clinical state is synced across interaction & pharmacovigilance services
+      this.showLandingPage.set(false);
       if (this.currentMedications().length > 0) {
         this.syncPatientToAllServices();
       }
-      // Returned from successful Stripe Checkout: navigate to Results
+      // Returned from verified Stripe Checkout: open Download Report step
       this.activeMainTab.set('results');
       this.wizardStep.set(4);
 
@@ -1360,11 +1616,11 @@ export class App implements OnInit {
   }
 
   /**
-   * Handles user click on Download as PDF
-   * Checks if paid/unlocked; if not, triggers the Stripe Checkout modal/flow
+   * Handles user click on Download as PDF.
+   * Permits download for server-verified paid users OR isolated fictional demos.
    */
   handleDownloadPdfClick() {
-    if (this.payment.isReportUnlocked()) {
+    if (this.payment.canAccessFullReport()) {
       this.downloadDiscussionPacketPdf();
     } else {
       this.payment.openPurchaseModal();
@@ -1372,11 +1628,11 @@ export class App implements OnInit {
   }
 
   /**
-   * Handles user click on Report for my doctor
-   * Checks if paid/unlocked; if not, prompts with the Stripe Checkout modal
+   * Handles user click on View Doctor Report.
+   * Permits viewing for server-verified paid users OR isolated fictional demos.
    */
   handleDoctorReportClick() {
-    if (this.payment.isReportUnlocked()) {
+    if (this.payment.canAccessFullReport()) {
       this.openDoctorReportModal();
     } else {
       this.payment.openPurchaseModal();
@@ -1384,17 +1640,36 @@ export class App implements OnInit {
   }
 
   /**
-   * Initiates Stripe Checkout ($20.00 USD)
+   * Computes a non-reversible anonymous hex fingerprint for checkout duplicate protection.
+   * Contains ZERO patient names, medication names, or genetic identifiers.
    */
-  proceedToStripeCheckout() {
-    // Persist de-identified clinical evaluation snapshot before redirecting/opening Stripe tab
-    this.pgx.persistClinicalSessionSnapshotNow();
-    const ptName = this.patient()?.name || 'Patient';
-    this.payment.proceedToCheckout(ptName);
+  private computeAnonymousReportHash(): string {
+    const medCount = this.currentMedications().length;
+    const hasDna = this.hasGeneticProfile() ? 1 : 0;
+    const seed = `ps_v1_${medCount}_${hasDna}_${this.patientInteractionFindings().length}`;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x01000193;
+    for (let i = 0; i < seed.length; i++) {
+      h1 ^= seed.charCodeAt(i);
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= seed.charCodeAt(i) + i;
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
   }
 
   /**
-   * Verifies a pending Stripe Checkout session opened in a new browser tab
+   * Initiates Stripe Checkout ($20.00 USD) using strictly anonymous metadata (ZERO PHI).
+   */
+  proceedToStripeCheckout() {
+    // Persist screening data locally before redirecting to Stripe Checkout
+    this.pgx.persistClinicalSessionSnapshotNow();
+    const anonymousReportHash = this.computeAnonymousReportHash();
+    void this.payment.proceedToCheckout(anonymousReportHash);
+  }
+
+  /**
+   * Verifies a pending Stripe Checkout session opened in a new browser tab or after redirect.
    */
   async verifyPendingStripePayment() {
     const paid = await this.payment.verifyPendingSession(false);
@@ -2532,6 +2807,16 @@ export class App implements OnInit {
       });
 
       this.pdfDownloadSuccess.set(true);
+      if (this.payment.isReportUnlocked() && !this.pgx.isDemoMode()) {
+        this.analytics.track(
+          'report_downloaded',
+          {
+            hasGeneticData: this.hasGeneticProfile(),
+            medicationCountBucket: this.analytics.bucketMedicationCount(meds.length),
+          },
+          `dl_${this.payment.activeSessionId() || 'paid'}`
+        );
+      }
       setTimeout(() => this.pdfDownloadSuccess.set(false), 4500);
     } catch (err) {
       console.error('Failed to generate discussion packet PDF:', err);

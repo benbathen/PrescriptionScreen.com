@@ -11,10 +11,9 @@ tmp/
 out-tsc/
 .angular/
 
-# Environment files with sensitive credentials
+# Environment files with sensitive credentials (loaded at runtime via docker-compose env_file)
 .env
-.env.local
-.env.*.local
+.env.*
 
 # Git & IDE configurations
 .git/
@@ -33,3 +32,11 @@ desktop.ini
 *.md
 *.spec.ts
 tsconfig.spec.json
+
+# Private source documents, personal PDFs & local runtime data (NEVER include in Docker images)
+private-source-docs/
+public/assets/aistudio/
+*.pdf
+public/**/*.pdf
+data/
+

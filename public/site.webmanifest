@@ -1,7 +1,7 @@
 {
   "name": "Prescription Screen",
   "short_name": "Prescription Screen",
-  "description": "Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $20.",
+  "description": "Free medication interaction and FDA adverse-event checker with optional CYP450 pharmacogenomic screening and a $20 printable Physician Discussion Packet.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f9f9",

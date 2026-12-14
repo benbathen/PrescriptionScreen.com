@@ -1013,6 +1013,11 @@ export class PharmacogenomicsAdvisor {
   readonly analysisResult = signal<ClinicalAnalysisResult | null>(null);
   readonly isAnalyzing = signal<boolean>(false);
   readonly analysisError = signal<string | null>(null);
+  readonly liveDatabaseError = signal<string | null>(null);
+
+  // Fictional Demonstration Mode state (strictly isolated from real patient unlocks)
+  readonly isDemoMode = signal<boolean>(false);
+  readonly activeDemoScenario = signal<'polypharmacy' | 'pgx' | 'visit_prep' | null>(null);
 
   // Discussion Packet Summary
   readonly summaryPacket = computed<EvidenceSummaryPacket>(() => {
@@ -1402,6 +1407,9 @@ export class PharmacogenomicsAdvisor {
     this.clearLoadedDocuments();
     this.patientProfile.set(null);
     this.lastPatientSwitchAlert.set(null);
+    this.liveDatabaseError.set(null);
+    this.isDemoMode.set(false);
+    this.activeDemoScenario.set(null);
   }
 
   /**
@@ -2543,6 +2551,283 @@ export class PharmacogenomicsAdvisor {
       isDifferentPatient: isDifferent,
       clearedPreviousData: isDifferent && !!previous,
       message: alertMsg,
+    };
+  }
+
+  /**
+  /**
+   * 3 Clearly Labeled Fictional Demonstration Scenarios for interactive walkthroughs.
+   * All profiles are 100% synthetic fictional data and NEVER unlock real patient reports.
+   */
+  loadFictionalDemoScenario(scenario: 'polypharmacy' | 'pgx' | 'visit_prep'): ParsedPatientDocumentResult {
+    const demoAttribution = 'Fictional Demonstration Record — Synthetic example data only (not a real patient).';
+
+    if (scenario === 'polypharmacy') {
+      return {
+        patientProfile: {
+          name: 'Jordan M. Sample (Fictional Example)',
+          dateOfBirth: '1978-04-12',
+          age: 48,
+          gender: 'Fictional Demo',
+          mrn: 'DEMO-MEDS-01',
+          notes: `${demoAttribution} Multiple-medication screening without a DNA report.`,
+        },
+        medicalHistory: 'Fictional example reviewing multiple common prescriptions and OTC pain medication.',
+        allergies: 'None documented in example',
+        priorTreatments: [],
+        currentMedications: [
+          {
+            id: 'demo-poly-1',
+            name: 'Escitalopram',
+            genericName: 'Escitalopram',
+            dose: '10 mg',
+            frequency: 'Once daily',
+            route: 'Oral',
+            indication: 'Anxiety / mood support (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example medication.',
+          },
+          {
+            id: 'demo-poly-2',
+            name: 'Bupropion',
+            genericName: 'Bupropion',
+            dose: '150 mg',
+            frequency: 'Once daily',
+            route: 'Oral',
+            indication: 'Adjunct mood support (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example medication.',
+          },
+          {
+            id: 'demo-poly-3',
+            name: 'Lisinopril',
+            genericName: 'Lisinopril',
+            dose: '10 mg',
+            frequency: 'Once daily',
+            route: 'Oral',
+            indication: 'Blood pressure management (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example medication.',
+          },
+          {
+            id: 'demo-poly-4',
+            name: 'Ibuprofen',
+            genericName: 'Ibuprofen',
+            dose: '400 mg',
+            frequency: 'As needed',
+            route: 'Oral',
+            indication: 'Joint discomfort (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example OTC medication.',
+          },
+        ],
+        detectedVariants: [],
+        laboratoryFindings: [],
+        identifiedDocuments: ['Fictional Example 1 — Multiple Medications (No DNA Report)'],
+      };
+    }
+
+    if (scenario === 'visit_prep') {
+      return {
+        patientProfile: {
+          name: 'Evelyn T. Sample (Fictional Example)',
+          dateOfBirth: '1956-09-20',
+          age: 70,
+          gender: 'Fictional Demo',
+          mrn: 'DEMO-VISIT-03',
+          notes: `${demoAttribution} Pre-appointment cardiology medication review.`,
+        },
+        medicalHistory: 'Fictional example preparing questions for an upcoming cardiology and pharmacy review.',
+        allergies: 'None documented in example',
+        priorTreatments: [],
+        currentMedications: [
+          {
+            id: 'demo-visit-1',
+            name: 'Warfarin',
+            genericName: 'Warfarin',
+            dose: '5 mg',
+            frequency: 'Once daily',
+            route: 'Oral',
+            indication: 'Anticoagulation (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example medication.',
+          },
+          {
+            id: 'demo-visit-2',
+            name: 'Amiodarone',
+            genericName: 'Amiodarone',
+            dose: '200 mg',
+            frequency: 'Once daily',
+            route: 'Oral',
+            indication: 'Heart rhythm management (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example medication.',
+          },
+          {
+            id: 'demo-visit-3',
+            name: 'Atorvastatin',
+            genericName: 'Atorvastatin',
+            dose: '40 mg',
+            frequency: 'Once daily evening',
+            route: 'Oral',
+            indication: 'Cholesterol management (fictional example)',
+            form: 'pill',
+            status: 'confirmed',
+            notes: 'Fictional example medication.',
+          },
+        ],
+        detectedVariants: [],
+        laboratoryFindings: [],
+        identifiedDocuments: ['Fictional Example 3 — Pre-Appointment Medication Review'],
+      };
+    }
+
+    // Default: 'pgx' (Fictional patient with supported pharmacogenomic test results)
+    return {
+      patientProfile: {
+        name: 'Morgan R. Sample (Fictional Example)',
+        dateOfBirth: '1982-06-14',
+        age: 44,
+        gender: 'Fictional Demo',
+        mrn: 'DEMO-PGX-02',
+        notes: `${demoAttribution} Supported CYP450 & SLCO1B1 pharmacogenomic report review.`,
+      },
+      medicalHistory: 'Fictional example with a supported pharmacogenomic panel reviewing mental health and cholesterol medications.',
+      allergies: 'None documented in example',
+      priorTreatments: [],
+      currentMedications: [
+        {
+          id: 'demo-pgx-1',
+          name: 'Escitalopram',
+          genericName: 'Escitalopram',
+          dose: '10 mg',
+          frequency: 'Once daily',
+          route: 'Oral',
+          indication: 'Anxiety / depression (fictional example)',
+          form: 'pill',
+          status: 'confirmed',
+          notes: 'Fictional example medication with CPIC CYP2C19 guidance.',
+        },
+        {
+          id: 'demo-pgx-2',
+          name: 'Bupropion',
+          genericName: 'Bupropion',
+          dose: '150 mg',
+          frequency: 'Once daily',
+          route: 'Oral',
+          indication: 'Mood support (fictional example)',
+          form: 'pill',
+          status: 'confirmed',
+          notes: 'Fictional example medication with CYP2B6 / CYP2D6 considerations.',
+        },
+        {
+          id: 'demo-pgx-3',
+          name: 'Simvastatin',
+          genericName: 'Simvastatin',
+          dose: '20 mg',
+          frequency: 'Once daily evening',
+          route: 'Oral',
+          indication: 'Lipid management (fictional example)',
+          form: 'pill',
+          status: 'confirmed',
+          notes: 'Fictional example medication with CPIC SLCO1B1 guidance.',
+        },
+      ],
+      detectedVariants: [
+        {
+          ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs4244285'],
+          gene: 'CYP2C19',
+          starAllele: '*1/*2',
+          genotype: 'G/A',
+          phenotype: 'Intermediate Metabolizer',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+        {
+          ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs3892097'],
+          gene: 'CYP2D6',
+          starAllele: '*4/*41',
+          genotype: 'Intermediate to Poor',
+          phenotype: 'Poor to Intermediate Metabolizer',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+        {
+          ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs28399433'],
+          gene: 'CYP2B6',
+          starAllele: '*1/*6',
+          genotype: 'G/T',
+          phenotype: 'Intermediate Metabolizer',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+        {
+          ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs4149056'],
+          gene: 'SLCO1B1',
+          starAllele: '*1/*5',
+          genotype: 'T/C',
+          phenotype: 'Decreased Function',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+      ],
+      laboratoryFindings: [
+        {
+          id: 'demo-lab-1',
+          labName: 'Fictional Reference PGx Laboratory (Synthetic Example)',
+          reportDate: '2025-02-10',
+          gene: 'CYP2C19',
+          reportedGenotype: '*1/*2',
+          reportedPhenotype: 'Intermediate Metabolizer',
+          sourceDocumentName: 'Fictional_PGx_Example_Report.pdf',
+          sourcePage: 1,
+          exactSupportingText: 'CYP2C19 *1/*2: Intermediate Metabolizer (synthetic demo finding).',
+          status: 'confirmed',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+        {
+          id: 'demo-lab-2',
+          labName: 'Fictional Reference PGx Laboratory (Synthetic Example)',
+          reportDate: '2025-02-10',
+          gene: 'CYP2D6',
+          reportedGenotype: '*4/*41',
+          reportedPhenotype: 'Poor to Intermediate Metabolizer',
+          sourceDocumentName: 'Fictional_PGx_Example_Report.pdf',
+          sourcePage: 1,
+          exactSupportingText: 'CYP2D6 *4/*41: Reduced CYP2D6 metabolic activity (synthetic demo finding).',
+          status: 'confirmed',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+        {
+          id: 'demo-lab-3',
+          labName: 'Fictional Reference PGx Laboratory (Synthetic Example)',
+          reportDate: '2025-02-10',
+          gene: 'CYP2B6',
+          reportedGenotype: '*1/*6',
+          reportedPhenotype: 'Intermediate Metabolizer',
+          sourceDocumentName: 'Fictional_PGx_Example_Report.pdf',
+          sourcePage: 1,
+          exactSupportingText: 'CYP2B6 *1/*6: Intermediate Metabolizer (synthetic demo finding).',
+          status: 'confirmed',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+        {
+          id: 'demo-lab-4',
+          labName: 'Fictional Reference PGx Laboratory (Synthetic Example)',
+          reportDate: '2025-02-10',
+          gene: 'SLCO1B1',
+          reportedGenotype: '*1/*5',
+          reportedPhenotype: 'Decreased Function',
+          sourceDocumentName: 'Fictional_PGx_Example_Report.pdf',
+          sourcePage: 1,
+          exactSupportingText: 'SLCO1B1 *1/*5: Decreased hepatic statin uptake transporter function (synthetic demo finding).',
+          status: 'confirmed',
+          attribution: LAB_FINDING_ATTRIBUTION,
+        },
+      ],
+      identifiedDocuments: ['Fictional Example 2 — Supported Pharmacogenomic Report'],
     };
   }
 
@@ -3815,8 +4100,11 @@ export class PharmacogenomicsAdvisor {
     }
 
     this.isQueryingDatabases.set(true);
+    this.liveDatabaseError.set(null);
     const startTime = performance.now();
     const refreshSuffix = forceRefresh ? '&refresh=true' : '';
+    let fdaReactionSucceeded = 0;
+    let fdaReactionFailed = 0;
 
     try {
       for (const med of meds) {
@@ -3832,14 +4120,18 @@ export class PharmacogenomicsAdvisor {
           const res = await fetch(reactionUrl);
           if (res.ok) {
             const report: OpenFdaReport = await res.json();
+            fdaReactionSucceeded++;
             this.openFdaReports.update((curr) => {
               const next = { ...curr, [lowerTerm]: report };
               if (lowerName) next[lowerName] = report;
               if (lowerGeneric) next[lowerGeneric] = report;
               return next;
             });
+          } else {
+            fdaReactionFailed++;
           }
         } catch (e) {
+          fdaReactionFailed++;
           console.warn(`openFDA reactions query note for ${term}:`, e);
         }
 
@@ -3947,6 +4239,15 @@ export class PharmacogenomicsAdvisor {
         liveFaersDatabaseTotal: 20692690,
         liveFaersViolenceTotal: 9287,
       });
+      if (fdaReactionFailed > 0 && fdaReactionSucceeded === 0) {
+        this.liveDatabaseError.set(
+          'Live openFDA adverse event lookups could not be completed right now. Local drug-drug interaction rules remain active, but FDA adverse event summaries are temporarily unavailable.'
+        );
+      } else if (fdaReactionFailed > 0) {
+        this.liveDatabaseError.set(
+          'Some live openFDA adverse event lookups could not be completed. Results below indicate which medications have live data available.'
+        );
+      }
     } finally {
       this.isQueryingDatabases.set(false);
       this.evaluatePrrForCurrentMedications();

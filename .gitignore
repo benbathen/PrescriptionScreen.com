@@ -1,8 +1,16 @@
 # See https://docs.github.com/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
 
-# Env variables
-.env*
+# Env variables (never commit real secrets)
+.env
+.env.*
 !.env.example
+
+# Private source documents, personal PDFs & local fulfillment data (never commit to GitHub)
+/private-source-docs/
+/public/assets/aistudio/
+/*.pdf
+/public/**/*.pdf
+/data/
 
 # Compiled output
 /dist

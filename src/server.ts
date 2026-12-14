@@ -10,9 +10,13 @@ import express, {
   type NextFunction,
 } from 'express';
 import { join } from 'node:path';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import Stripe from 'stripe';
 
+import { PRICING_CONFIG } from './app/config/pricing.config';
 import {
   VERIFIED_HISTORICAL_BENCHMARKS,
   MOORE_2010_DATASET_TOTALS,
@@ -42,16 +46,211 @@ import type {
 } from './app/models/pharmacovigilance-sources.models';
 
 // ============================================================================
-// STRIPE CHECKOUT CONFIGURATION
-// Product ID: prod_VVcRi24IZtl1QW ($20.00 USD)
+// AUTHORITATIVE STRIPE CHECKOUT, ENTITLEMENT & ANALYTICS CONFIGURATION
 // ============================================================================
-const DEFAULT_STRIPE_PRODUCT_ID = 'prod_VVcRi24IZtl1QW';
-const REPORT_PRICE_AMOUNT_CENTS = 2000; // $20.00 USD
+const DEFAULT_STRIPE_PRODUCT_ID = PRICING_CONFIG.defaultStripeProductId;
+const REPORT_PRICE_AMOUNT_CENTS = PRICING_CONFIG.amountCents; // 2000 ($20.00 USD)
+const REPORT_PRICE_CURRENCY = PRICING_CONFIG.currency; // 'usd'
+const IS_PRODUCTION = process.env['NODE_ENV'] === 'production';
+const ALLOW_DEV_SIMULATED_PAYMENTS =
+  !IS_PRODUCTION && process.env['ENABLE_DEV_SIMULATED_PAYMENTS'] === 'true';
+
+const ENTITLEMENT_SECRET = (() => {
+  const configured = process.env['ENTITLEMENT_SIGNING_SECRET']?.trim();
+  if (configured && configured.length >= 16) return configured;
+  if (IS_PRODUCTION) {
+    console.warn(
+      '[PrescriptionScreen] WARNING: ENTITLEMENT_SIGNING_SECRET is not configured. Using an ephemeral signing secret; paid entitlement tokens will require session re-verification after restarts.'
+    );
+  }
+  return randomBytes(32).toString('hex');
+})();
 
 function getStripeClient(): Stripe | null {
   const secretKey = process.env['STRIPE_SECRET_KEY']?.trim();
   if (!secretKey) return null;
   return new Stripe(secretKey);
+}
+
+interface AnonymousFulfillmentRecord {
+  sessionId: string;
+  purchaseRef: string;
+  reportHash: string;
+  status: 'paid' | 'failed' | 'expired';
+  amountTotal: number;
+  currency: string;
+  verifiedVia: 'webhook' | 'session_retrieve' | 'dev_simulation';
+  paidAt: string;
+  webhookEventId?: string;
+}
+
+const ALLOWED_FUNNEL_EVENTS = [
+  'landing_viewed',
+  'free_screening_started',
+  'example_demo_started',
+  'medication_entry_completed',
+  'screening_completed',
+  'free_results_viewed',
+  'premium_preview_viewed',
+  'checkout_started',
+  'checkout_cancelled',
+  'checkout_failed',
+  'purchase_completed',
+  'report_downloaded',
+] as const;
+
+type FunnelEventKey = (typeof ALLOWED_FUNNEL_EVENTS)[number];
+
+interface PersistedServerStore {
+  fulfillments: Record<string, AnonymousFulfillmentRecord>;
+  purchaseRefToSession: Record<string, { sessionId: string; url: string; createdAt: number }>;
+  processedWebhookEvents: string[];
+  funnelCounts: Record<FunnelEventKey, number>;
+  funnelBreakdowns: {
+    withGeneticData: number;
+    withoutGeneticData: number;
+    demoScenarios: Record<string, number>;
+  };
+  verifiedRevenueCents: number;
+  updatedAt: string;
+}
+
+const FULFILLMENT_STORE_PATH =
+  process.env['FULFILLMENT_STORE_PATH']?.trim() || '/tmp/prescriptionscreen-anonymous-store.json';
+
+function createEmptyStore(): PersistedServerStore {
+  const funnelCounts = {} as Record<FunnelEventKey, number>;
+  for (const key of ALLOWED_FUNNEL_EVENTS) {
+    funnelCounts[key] = 0;
+  }
+  return {
+    fulfillments: {},
+    purchaseRefToSession: {},
+    processedWebhookEvents: [],
+    funnelCounts,
+    funnelBreakdowns: {
+      withGeneticData: 0,
+      withoutGeneticData: 0,
+      demoScenarios: {},
+    },
+    verifiedRevenueCents: 0,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function loadPersistedStore(): PersistedServerStore {
+  const fallback = createEmptyStore();
+  try {
+    if (existsSync(FULFILLMENT_STORE_PATH)) {
+      const raw = readFileSync(FULFILLMENT_STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<PersistedServerStore>;
+      return {
+        ...fallback,
+        ...parsed,
+        funnelCounts: {
+          ...fallback.funnelCounts,
+          ...(parsed.funnelCounts || {}),
+        },
+        funnelBreakdowns: {
+          ...fallback.funnelBreakdowns,
+          ...(parsed.funnelBreakdowns || {}),
+          demoScenarios: {
+            ...(parsed.funnelBreakdowns?.demoScenarios || {}),
+          },
+        },
+        fulfillments: parsed.fulfillments || {},
+        purchaseRefToSession: parsed.purchaseRefToSession || {},
+        processedWebhookEvents: Array.isArray(parsed.processedWebhookEvents)
+          ? parsed.processedWebhookEvents.slice(-2000)
+          : [],
+      };
+    }
+  } catch {
+    // Fall back cleanly to in-memory store if disk path is unavailable
+  }
+  return fallback;
+}
+
+const serverStore: PersistedServerStore = loadPersistedStore();
+
+function persistServerStore(): void {
+  try {
+    serverStore.updatedAt = new Date().toISOString();
+    const dir = dirname(FULFILLMENT_STORE_PATH);
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+    }
+    const tmpPath = `${FULFILLMENT_STORE_PATH}.tmp`;
+    writeFileSync(tmpPath, JSON.stringify(serverStore), { encoding: 'utf8', mode: 0o600 });
+    renameSync(tmpPath, FULFILLMENT_STORE_PATH);
+  } catch (err) {
+    if (IS_PRODUCTION) {
+      console.error(
+        '[PrescriptionScreen] Failed to persist anonymous fulfillment store:',
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+}
+
+interface EntitlementPayload {
+  v: 1;
+  sid: string;
+  ref: string;
+  rhash: string;
+  amt: number;
+  cur: string;
+  iat: number;
+}
+
+function signEntitlementToken(payload: EntitlementPayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = createHmac('sha256', ENTITLEMENT_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyEntitlementToken(token: string): EntitlementPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+  const expectedSig = createHmac('sha256', ENTITLEMENT_SECRET).update(encoded).digest('base64url');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as EntitlementPayload;
+    if (
+      parsed.v === 1 &&
+      typeof parsed.sid === 'string' &&
+      typeof parsed.ref === 'string' &&
+      parsed.amt === REPORT_PRICE_AMOUNT_CENTS &&
+      parsed.cur === REPORT_PRICE_CURRENCY
+    ) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function recordVerifiedFulfillment(record: AnonymousFulfillmentRecord): { newlyPaid: boolean } {
+  const existing = serverStore.fulfillments[record.sessionId];
+  const wasAlreadyPaid = existing?.status === 'paid';
+  serverStore.fulfillments[record.sessionId] = record;
+
+  let newlyPaid = false;
+  if (record.status === 'paid' && !wasAlreadyPaid) {
+    newlyPaid = true;
+    serverStore.funnelCounts.purchase_completed += 1;
+    serverStore.verifiedRevenueCents += record.amountTotal;
+  }
+  persistServerStore();
+  return { newlyPaid };
 }
 
 const browserDistFolder = join(import.meta.dirname, '../browser');
@@ -107,7 +306,118 @@ app.use('/api', (_req: ExpressRequest, res: ExpressResponse, next: NextFunction)
   next();
 });
 
-// Body parser
+// Explicitly block any private asset or stray PDF access under public paths
+app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+  const pathLower = req.path.toLowerCase();
+  if (
+    pathLower.startsWith('/assets/aistudio') ||
+    pathLower.startsWith('/private-source-docs') ||
+    (pathLower.startsWith('/assets/') && pathLower.endsWith('.pdf'))
+  ) {
+    res.status(404).send('Not found');
+    return;
+  }
+  // Prevent indexing of Stripe callback query strings or interactive screening URLs
+  if (
+    req.query['session_id'] !== undefined ||
+    req.query['payment_status'] !== undefined ||
+    pathLower === '/screen' ||
+    pathLower.startsWith('/screen/')
+  ) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
+  next();
+});
+
+// Stripe Webhook MUST receive the raw unparsed request body for signature verification
+app.post(
+  '/api/stripe/webhook',
+  express.raw({ type: 'application/json', limit: '2mb' }),
+  (req: ExpressRequest, res: ExpressResponse) => {
+    const stripe = getStripeClient();
+    const webhookSecret = process.env['STRIPE_WEBHOOK_SECRET']?.trim();
+    const signature = req.headers['stripe-signature'];
+
+    if (!stripe || !webhookSecret) {
+      res.status(503).json({ error: 'Stripe webhook processing is not configured on this server.' });
+      return;
+    }
+    if (typeof signature !== 'string' || !signature) {
+      res.status(400).json({ error: 'Missing Stripe-Signature header.' });
+      return;
+    }
+
+    let event: Stripe.Event;
+    try {
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body || ''), 'utf8');
+      event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+    } catch {
+      res.status(400).json({ error: 'Invalid Stripe webhook signature.' });
+      return;
+    }
+
+    // Idempotency guard against duplicate Stripe event deliveries
+    if (serverStore.processedWebhookEvents.includes(event.id)) {
+      res.json({ received: true, duplicate: true });
+      return;
+    }
+    serverStore.processedWebhookEvents.push(event.id);
+    if (serverStore.processedWebhookEvents.length > 2000) {
+      serverStore.processedWebhookEvents.splice(0, serverStore.processedWebhookEvents.length - 2000);
+    }
+
+    if (
+      event.type === 'checkout.session.completed' ||
+      event.type === 'checkout.session.async_payment_succeeded'
+    ) {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const isPaid =
+        session.payment_status === 'paid' &&
+        session.amount_total === REPORT_PRICE_AMOUNT_CENTS &&
+        (session.currency || '').toLowerCase() === REPORT_PRICE_CURRENCY;
+
+      if (isPaid) {
+        recordVerifiedFulfillment({
+          sessionId: session.id,
+          purchaseRef: session.metadata?.['purchaseRef'] || session.client_reference_id || session.id,
+          reportHash: session.metadata?.['reportHash'] || '',
+          status: 'paid',
+          amountTotal: session.amount_total || REPORT_PRICE_AMOUNT_CENTS,
+          currency: (session.currency || REPORT_PRICE_CURRENCY).toLowerCase(),
+          verifiedVia: 'webhook',
+          paidAt: new Date().toISOString(),
+          webhookEventId: event.id,
+        });
+      }
+    } else if (event.type === 'checkout.session.async_payment_failed') {
+      const session = event.data.object as Stripe.Checkout.Session;
+      recordVerifiedFulfillment({
+        sessionId: session.id,
+        purchaseRef: session.metadata?.['purchaseRef'] || session.client_reference_id || session.id,
+        reportHash: session.metadata?.['reportHash'] || '',
+        status: 'failed',
+        amountTotal: session.amount_total || 0,
+        currency: (session.currency || REPORT_PRICE_CURRENCY).toLowerCase(),
+        verifiedVia: 'webhook',
+        paidAt: new Date().toISOString(),
+        webhookEventId: event.id,
+      });
+      serverStore.funnelCounts.checkout_failed += 1;
+      persistServerStore();
+    } else if (event.type === 'checkout.session.expired') {
+      const session = event.data.object as Stripe.Checkout.Session;
+      const ref = session.metadata?.['purchaseRef'] || session.client_reference_id;
+      if (ref && serverStore.purchaseRefToSession[ref]?.sessionId === session.id) {
+        delete serverStore.purchaseRefToSession[ref];
+      }
+      persistServerStore();
+    }
+
+    res.json({ received: true });
+  }
+);
+
+// Body parser for all other routes
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -159,14 +469,20 @@ async function fetchWithRetry(
  * openFDA Config & Helpers
  */
 const FDA_BASE_URL = 'https://api.fda.gov';
-export const OFFICIAL_FDA_AEMS_API_KEY = 'qtUlQb1BFGc4GepRZZLlyd8re29SFjp4QaJr4oix';
+
+function getOpenFdaApiKey(): string | null {
+  const envKey = process.env['OPENFDA_API_KEY']?.trim() || process.env['FDA_API_KEY']?.trim() || '';
+  if (!envKey || envKey.length <= 5 || /^(your[_-]?|placeholder|changeme|replace)/i.test(envKey)) {
+    return null;
+  }
+  return envKey;
+}
 
 function getFdaUrl(pathAndQuery: string): string {
-  const envKey = process.env['OPENFDA_API_KEY']?.trim() || process.env['FDA_API_KEY']?.trim();
-  const apiKey = envKey && envKey.length > 5 ? envKey : OFFICIAL_FDA_AEMS_API_KEY;
+  const apiKey = getOpenFdaApiKey();
   const separator = pathAndQuery.includes('?') ? '&' : '?';
   return apiKey
-    ? `${FDA_BASE_URL}${pathAndQuery}${separator}api_key=${apiKey}`
+    ? `${FDA_BASE_URL}${pathAndQuery}${separator}api_key=${encodeURIComponent(apiKey)}`
     : `${FDA_BASE_URL}${pathAndQuery}`;
 }
 
@@ -1006,7 +1322,7 @@ app.get('/api/openfda/database-stats', async (_req: ExpressRequest, res: Express
     totalReports,
     totalViolenceReports: FAERS_BASELINE_VIOLENCE_REPORTS,
     lastUpdated: new Date().toISOString(),
-    liveFaersApiKeyActive: true,
+    liveFaersApiKeyActive: Boolean(getOpenFdaApiKey()),
   };
   faersPrrCache.set('__db_stats__', { data: payload, timestamp: Date.now() });
   res.json(payload);
@@ -1279,8 +1595,36 @@ app.get('/api/clinpgx/guidelines', (req: ExpressRequest, res: ExpressResponse) =
 
 // ============================================================================
 // STRIPE CHECKOUT INTEGRATION (Medication Safety PDF Report · $20.00 USD)
-// Product ID: prod_VVcRi24IZtl1QW
+// Product ID: prod_VVcRi24IZtl1QW — ZERO PHI in Stripe metadata or logs
 // ============================================================================
+
+/**
+ * Validates an optional configured STRIPE_PRICE_ID so we NEVER silently charge
+ * a mismatched amount or non-USD currency.
+ */
+async function resolveValidatedStripePriceId(stripe: Stripe): Promise<string | null> {
+  const configuredPriceId = process.env['STRIPE_PRICE_ID']?.trim();
+  if (!configuredPriceId || !/^price_[a-zA-Z0-9]+$/.test(configuredPriceId)) {
+    return null;
+  }
+  try {
+    const price = await stripe.prices.retrieve(configuredPriceId);
+    if (
+      price.active &&
+      price.type === 'one_time' &&
+      price.unit_amount === REPORT_PRICE_AMOUNT_CENTS &&
+      (price.currency || '').toLowerCase() === REPORT_PRICE_CURRENCY
+    ) {
+      return price.id;
+    }
+    console.warn(
+      `Configured STRIPE_PRICE_ID does not match authoritative $${PRICING_CONFIG.amountDollars}.00 USD one-time price; falling back to authoritative $20.00 price_data.`
+    );
+  } catch {
+    // Fall back to authoritative price_data
+  }
+  return null;
+}
 
 /**
  * Public Stripe Configuration Status
@@ -1288,12 +1632,15 @@ app.get('/api/clinpgx/guidelines', (req: ExpressRequest, res: ExpressResponse) =
 app.get('/api/stripe/config', (_req: ExpressRequest, res: ExpressResponse) => {
   const stripeKey = process.env['STRIPE_SECRET_KEY']?.trim();
   const productId = process.env['STRIPE_PRODUCT_ID']?.trim() || DEFAULT_STRIPE_PRODUCT_ID;
+  const webhookConfigured = Boolean(process.env['STRIPE_WEBHOOK_SECRET']?.trim());
   res.json({
     productId,
     priceId: '',
     amountCents: REPORT_PRICE_AMOUNT_CENTS,
-    currency: 'usd',
-    isLiveConfigured: !!stripeKey,
+    currency: REPORT_PRICE_CURRENCY,
+    isLiveConfigured: Boolean(stripeKey),
+    webhookConfigured,
+    devSimulationAllowed: ALLOW_DEV_SIMULATED_PAYMENTS && !stripeKey,
   });
 });
 
@@ -1360,98 +1707,186 @@ function resolveSafeAppOrigin(req: ExpressRequest): string {
 
 /**
  * Create Stripe Checkout Session
- * Redirects user to Stripe hosted checkout for $20.00 USD
+ * Redirects user to Stripe hosted checkout for exactly $20.00 USD.
+ * Uses strictly anonymous purchaseRef and reportHash metadata (ZERO PHI).
  */
 app.post('/api/stripe/create-checkout-session', async (req: ExpressRequest, res: ExpressResponse) => {
   try {
     const origin = resolveSafeAppOrigin(req);
-    const rawPatientName = typeof req.body?.patientName === 'string' ? req.body.patientName : 'Patient';
-    const safePatientName =
-      rawPatientName
-        .replace(/[\r\n\t]+/g, ' ')
-        .trim()
-        .slice(0, 100) || 'Patient';
+
+    // Strictly validate anonymous purchase reference & report fingerprint (no names or PHI accepted)
+    const rawPurchaseRef = typeof req.body?.purchaseRef === 'string' ? req.body.purchaseRef.trim() : '';
+    const purchaseRef = /^[a-zA-Z0-9_-]{8,64}$/.test(rawPurchaseRef)
+      ? rawPurchaseRef
+      : `ps_ref_${randomBytes(12).toString('hex')}`;
+
+    const rawReportHash = typeof req.body?.reportHash === 'string' ? req.body.reportHash.trim() : '';
+    const reportHash = /^[a-fA-F0-9]{16,64}$/.test(rawReportHash) ? rawReportHash.toLowerCase() : '';
 
     const productId = process.env['STRIPE_PRODUCT_ID']?.trim() || DEFAULT_STRIPE_PRODUCT_ID;
     const stripe = getStripeClient();
 
-    // If STRIPE_SECRET_KEY is not yet populated in user environment,
-    // simulate checkout return flow seamlessly so verification & download unlock works.
+    // Production safety: NEVER simulate payments when STRIPE_SECRET_KEY is missing in production
     if (!stripe) {
-      const simulatedSessionId = `demo_session_paid_${Date.now()}`;
+      if (!ALLOW_DEV_SIMULATED_PAYMENTS) {
+        res.status(503).json({
+          error:
+            'Online checkout is temporarily unavailable because payment processing is not configured. Your free medication review remains available.',
+          unavailable: true,
+        });
+        return;
+      }
+      const simulatedSessionId = `dev_sim_${randomBytes(10).toString('hex')}`;
       const successUrl = `${origin}/?session_id=${simulatedSessionId}&payment_status=success`;
       res.json({
         url: successUrl,
         sessionId: simulatedSessionId,
+        purchaseRef,
         isDemo: true,
-        message: 'Stripe simulated sandbox checkout ($20.00 USD). Add STRIPE_SECRET_KEY for live processing.',
+        message: 'Development-only simulated checkout ($20.00 USD). Disabled automatically in production.',
       });
       return;
     }
 
+    // Duplicate-charge protection: if this anonymous purchaseRef already completed payment, return recovery signal
+    const alreadyPaid = Object.values(serverStore.fulfillments).find(
+      (f) => f.purchaseRef === purchaseRef && f.status === 'paid'
+    );
+    if (alreadyPaid) {
+      const entitlementToken = signEntitlementToken({
+        v: 1,
+        sid: alreadyPaid.sessionId,
+        ref: alreadyPaid.purchaseRef,
+        rhash: alreadyPaid.reportHash,
+        amt: alreadyPaid.amountTotal,
+        cur: alreadyPaid.currency,
+        iat: Date.now(),
+      });
+      res.json({
+        alreadyPaid: true,
+        sessionId: alreadyPaid.sessionId,
+        purchaseRef: alreadyPaid.purchaseRef,
+        entitlementToken,
+        url: `${origin}/?session_id=${alreadyPaid.sessionId}&payment_status=success`,
+      });
+      return;
+    }
+
+    // Duplicate-charge protection: reuse an open Stripe checkout session created within the last 15 minutes
+    const cachedSession = serverStore.purchaseRefToSession[purchaseRef];
+    if (cachedSession && Date.now() - cachedSession.createdAt < 15 * 60 * 1000) {
+      try {
+        const existing = await stripe.checkout.sessions.retrieve(cachedSession.sessionId);
+        if (existing.status === 'open' && existing.url) {
+          res.json({
+            url: existing.url,
+            sessionId: existing.id,
+            purchaseRef,
+            isLive: true,
+            reused: true,
+          });
+          return;
+        }
+      } catch {
+        delete serverStore.purchaseRefToSession[purchaseRef];
+      }
+    }
+
     const commonSessionParams = {
       mode: 'payment' as const,
+      client_reference_id: purchaseRef,
       success_url: `${origin}/?session_id={CHECKOUT_SESSION_ID}&payment_status=success`,
       cancel_url: `${origin}/?payment_status=cancelled`,
       metadata: {
         productId,
-        productName: 'PrescriptionScreen Doctor Safety PDF Report',
-        patientName: safePatientName,
+        purchaseRef,
+        reportHash: reportHash || 'anonymous',
+        app: 'prescriptionscreen',
       },
     };
 
+    const idempotencyKey = `ps_checkout_${purchaseRef}_${Math.floor(Date.now() / (5 * 60 * 1000))}`;
+    const validatedPriceId = await resolveValidatedStripePriceId(stripe);
+
     let session: Stripe.Checkout.Session;
-    try {
-      session = await stripe.checkout.sessions.create({
-        line_items: [
+    if (validatedPriceId) {
+      session = await stripe.checkout.sessions.create(
+        {
+          line_items: [{ price: validatedPriceId, quantity: 1 }],
+          ...commonSessionParams,
+        },
+        { idempotencyKey }
+      );
+    } else {
+      try {
+        session = await stripe.checkout.sessions.create(
           {
-            price_data: {
-              currency: 'usd',
-              product: productId,
-              unit_amount: REPORT_PRICE_AMOUNT_CENTS,
-            },
-            quantity: 1,
-          },
-        ],
-        ...commonSessionParams,
-      });
-    } catch (productPriceErr: unknown) {
-      console.warn('Product price_data checkout failed, falling back to inline product_data:', productPriceErr);
-      session = await stripe.checkout.sessions.create({
-        line_items: [
-          {
-            price_data: {
-              currency: 'usd',
-              product_data: {
-                name: 'Prescription Screen Physician Discussion Packet',
-                description: 'One-time pharmacogenomic & FDA FAERS medication safety PDF report',
+            line_items: [
+              {
+                price_data: {
+                  currency: REPORT_PRICE_CURRENCY,
+                  product: productId,
+                  unit_amount: REPORT_PRICE_AMOUNT_CENTS,
+                },
+                quantity: 1,
               },
-              unit_amount: REPORT_PRICE_AMOUNT_CENTS,
-            },
-            quantity: 1,
+            ],
+            ...commonSessionParams,
           },
-        ],
-        ...commonSessionParams,
-      });
+          { idempotencyKey }
+        );
+      } catch {
+        session = await stripe.checkout.sessions.create(
+          {
+            line_items: [
+              {
+                price_data: {
+                  currency: REPORT_PRICE_CURRENCY,
+                  product_data: {
+                    name: PRICING_CONFIG.reportProductName,
+                    description: PRICING_CONFIG.reportProductDescription,
+                  },
+                  unit_amount: REPORT_PRICE_AMOUNT_CENTS,
+                },
+                quantity: 1,
+              },
+            ],
+            ...commonSessionParams,
+          },
+          { idempotencyKey: `${idempotencyKey}_fallback` }
+        );
+      }
+    }
+
+    if (session.url) {
+      serverStore.purchaseRefToSession[purchaseRef] = {
+        sessionId: session.id,
+        url: session.url,
+        createdAt: Date.now(),
+      };
+      persistServerStore();
     }
 
     res.json({
       url: session.url,
       sessionId: session.id,
+      purchaseRef,
       isLive: true,
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error('Error creating Stripe checkout session:', errorMsg);
+    console.error('Error creating Stripe checkout session:', errorMsg.slice(0, 200));
+    serverStore.funnelCounts.checkout_failed += 1;
+    persistServerStore();
     res.status(500).json({
-      error: 'Unable to start Stripe Checkout right now. Please try again.',
+      error: 'Unable to start Stripe Checkout right now. Please try again in a moment.',
     });
   }
 });
 
 /**
  * Verify Stripe Checkout Session
- * Called when returning from Stripe Checkout with ?session_id=...
+ * Validates payment status, authoritative $20.00 USD amount, and issues a signed entitlement token.
  */
 app.get('/api/stripe/verify-session', async (req: ExpressRequest, res: ExpressResponse) => {
   const sessionId = typeof req.query['session_id'] === 'string' ? req.query['session_id'].trim() : '';
@@ -1462,20 +1897,45 @@ app.get('/api/stripe/verify-session', async (req: ExpressRequest, res: ExpressRe
 
   const stripe = getStripeClient();
 
-  // Only allow simulated demo sessions when live Stripe is not configured
+  // Only allow explicitly opted-in dev simulations outside production
   if (!stripe) {
-    if (!sessionId.startsWith('demo_session_')) {
-      res.status(400).json({ error: 'Invalid demo session identifier.', paid: false });
+    if (!ALLOW_DEV_SIMULATED_PAYMENTS || !sessionId.startsWith('dev_sim_')) {
+      res.status(503).json({
+        error: 'Payment verification is unavailable because Stripe is not configured.',
+        paid: false,
+      });
       return;
     }
+    const purchaseRef = `dev_ref_${sessionId.slice(8, 20)}`;
+    recordVerifiedFulfillment({
+      sessionId,
+      purchaseRef,
+      reportHash: '',
+      status: 'paid',
+      amountTotal: REPORT_PRICE_AMOUNT_CENTS,
+      currency: REPORT_PRICE_CURRENCY,
+      verifiedVia: 'dev_simulation',
+      paidAt: new Date().toISOString(),
+    });
+    const entitlementToken = signEntitlementToken({
+      v: 1,
+      sid: sessionId,
+      ref: purchaseRef,
+      rhash: '',
+      amt: REPORT_PRICE_AMOUNT_CENTS,
+      cur: REPORT_PRICE_CURRENCY,
+      iat: Date.now(),
+    });
     res.json({
       paid: true,
       status: 'complete',
+      paymentStatus: 'paid',
       sessionId,
+      purchaseRef,
+      entitlementToken,
       isDemo: true,
       amountTotal: REPORT_PRICE_AMOUNT_CENTS,
-      currency: 'usd',
-      customerEmail: 'patient@prescriptionscreen.com',
+      currency: REPORT_PRICE_CURRENCY,
       verifiedAt: new Date().toISOString(),
     });
     return;
@@ -1487,28 +1947,270 @@ app.get('/api/stripe/verify-session', async (req: ExpressRequest, res: ExpressRe
     return;
   }
 
+  // Fast-path: check idempotent webhook fulfillment store first
+  const cachedFulfillment = serverStore.fulfillments[sessionId];
+  if (cachedFulfillment && cachedFulfillment.status === 'paid') {
+    const entitlementToken = signEntitlementToken({
+      v: 1,
+      sid: cachedFulfillment.sessionId,
+      ref: cachedFulfillment.purchaseRef,
+      rhash: cachedFulfillment.reportHash,
+      amt: cachedFulfillment.amountTotal,
+      cur: cachedFulfillment.currency,
+      iat: Date.now(),
+    });
+    res.json({
+      paid: true,
+      status: 'complete',
+      paymentStatus: 'paid',
+      sessionId: cachedFulfillment.sessionId,
+      purchaseRef: cachedFulfillment.purchaseRef,
+      reportHash: cachedFulfillment.reportHash,
+      entitlementToken,
+      amountTotal: cachedFulfillment.amountTotal,
+      currency: cachedFulfillment.currency,
+      verifiedVia: cachedFulfillment.verifiedVia,
+      verifiedAt: cachedFulfillment.paidAt,
+    });
+    return;
+  }
+
   try {
     const session = await stripe.checkout.sessions.retrieve(sessionId);
-    const isPaid =
-      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+    const amountMatches = session.amount_total === REPORT_PRICE_AMOUNT_CENTS;
+    const currencyMatches = (session.currency || '').toLowerCase() === REPORT_PRICE_CURRENCY;
+    const isPaid = session.payment_status === 'paid' && amountMatches && currencyMatches;
+
+    const purchaseRef = session.metadata?.['purchaseRef'] || session.client_reference_id || session.id;
+    const reportHash = session.metadata?.['reportHash'] || '';
+
+    if (isPaid) {
+      recordVerifiedFulfillment({
+        sessionId: session.id,
+        purchaseRef,
+        reportHash,
+        status: 'paid',
+        amountTotal: session.amount_total || REPORT_PRICE_AMOUNT_CENTS,
+        currency: (session.currency || REPORT_PRICE_CURRENCY).toLowerCase(),
+        verifiedVia: 'session_retrieve',
+        paidAt: new Date().toISOString(),
+      });
+    }
+
+    const entitlementToken = isPaid
+      ? signEntitlementToken({
+          v: 1,
+          sid: session.id,
+          ref: purchaseRef,
+          rhash: reportHash,
+          amt: session.amount_total || REPORT_PRICE_AMOUNT_CENTS,
+          cur: (session.currency || REPORT_PRICE_CURRENCY).toLowerCase(),
+          iat: Date.now(),
+        })
+      : undefined;
+
     res.json({
       paid: isPaid,
       status: session.status,
       paymentStatus: session.payment_status,
       sessionId: session.id,
+      purchaseRef,
+      reportHash,
+      entitlementToken,
       amountTotal: session.amount_total,
       currency: session.currency,
-      customerEmail: session.customer_details?.email || null,
       verifiedAt: new Date().toISOString(),
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
-    console.error('Error verifying Stripe checkout session:', errorMsg);
+    console.error('Error verifying Stripe checkout session:', errorMsg.slice(0, 200));
     res.status(500).json({
-      error: 'Unable to verify Stripe checkout session.',
+      error: 'Unable to verify Stripe checkout session right now. Please try again.',
       paid: false,
     });
   }
+});
+
+/**
+ * Verify a previously issued anonymous entitlement token (or recover from sessionId)
+ * Ensures browser localStorage cannot be forged to bypass payment.
+ */
+app.post('/api/stripe/verify-entitlement', async (req: ExpressRequest, res: ExpressResponse) => {
+  const token = typeof req.body?.entitlementToken === 'string' ? req.body.entitlementToken.trim() : '';
+  const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.trim() : '';
+
+  const decoded = verifyEntitlementToken(token);
+  if (decoded) {
+    res.json({
+      valid: true,
+      sessionId: decoded.sid,
+      purchaseRef: decoded.ref,
+      reportHash: decoded.rhash,
+      amountTotal: decoded.amt,
+      currency: decoded.cur,
+    });
+    return;
+  }
+
+  // Recovery path if server rotated in-memory secret: re-verify genuine Stripe sessionId
+  if (sessionId && /^cs_(test|live)_[a-zA-Z0-9]+$/.test(sessionId)) {
+    const cached = serverStore.fulfillments[sessionId];
+    if (cached?.status === 'paid') {
+      const freshToken = signEntitlementToken({
+        v: 1,
+        sid: cached.sessionId,
+        ref: cached.purchaseRef,
+        rhash: cached.reportHash,
+        amt: cached.amountTotal,
+        cur: cached.currency,
+        iat: Date.now(),
+      });
+      res.json({
+        valid: true,
+        sessionId: cached.sessionId,
+        purchaseRef: cached.purchaseRef,
+        reportHash: cached.reportHash,
+        entitlementToken: freshToken,
+        amountTotal: cached.amountTotal,
+        currency: cached.currency,
+      });
+      return;
+    }
+
+    const stripe = getStripeClient();
+    if (stripe) {
+      try {
+        const session = await stripe.checkout.sessions.retrieve(sessionId);
+        const isPaid =
+          session.payment_status === 'paid' &&
+          session.amount_total === REPORT_PRICE_AMOUNT_CENTS &&
+          (session.currency || '').toLowerCase() === REPORT_PRICE_CURRENCY;
+        if (isPaid) {
+          const purchaseRef = session.metadata?.['purchaseRef'] || session.client_reference_id || session.id;
+          const reportHash = session.metadata?.['reportHash'] || '';
+          recordVerifiedFulfillment({
+            sessionId: session.id,
+            purchaseRef,
+            reportHash,
+            status: 'paid',
+            amountTotal: session.amount_total || REPORT_PRICE_AMOUNT_CENTS,
+            currency: REPORT_PRICE_CURRENCY,
+            verifiedVia: 'session_retrieve',
+            paidAt: new Date().toISOString(),
+          });
+          const freshToken = signEntitlementToken({
+            v: 1,
+            sid: session.id,
+            ref: purchaseRef,
+            rhash: reportHash,
+            amt: REPORT_PRICE_AMOUNT_CENTS,
+            cur: REPORT_PRICE_CURRENCY,
+            iat: Date.now(),
+          });
+          res.json({
+            valid: true,
+            sessionId: session.id,
+            purchaseRef,
+            reportHash,
+            entitlementToken: freshToken,
+            amountTotal: REPORT_PRICE_AMOUNT_CENTS,
+            currency: REPORT_PRICE_CURRENCY,
+          });
+          return;
+        }
+      } catch {
+        // Fall through to invalid
+      }
+    }
+  }
+
+  res.status(401).json({ valid: false, error: 'Payment entitlement could not be verified.' });
+});
+
+// ============================================================================
+// PRIVACY-PRESERVING FIRST-PARTY AGGREGATE CONVERSION ANALYTICS (ZERO PHI)
+// ============================================================================
+app.post('/api/analytics/event', (req: ExpressRequest, res: ExpressResponse) => {
+  const eventName = typeof req.body?.event === 'string' ? req.body.event.trim() : '';
+  // purchase_completed is strictly incremented by verified Stripe webhooks / verification
+  if (
+    !eventName ||
+    eventName === 'purchase_completed' ||
+    !(ALLOWED_FUNNEL_EVENTS as readonly string[]).includes(eventName)
+  ) {
+    res.status(400).json({ error: 'Unsupported event type.' });
+    return;
+  }
+
+  const key = eventName as FunnelEventKey;
+  serverStore.funnelCounts[key] = (serverStore.funnelCounts[key] || 0) + 1;
+
+  if (key === 'screening_completed') {
+    if (req.body?.hasGeneticData === true) {
+      serverStore.funnelBreakdowns.withGeneticData += 1;
+    } else if (req.body?.hasGeneticData === false) {
+      serverStore.funnelBreakdowns.withoutGeneticData += 1;
+    }
+  }
+
+  if (key === 'example_demo_started') {
+    const scenario = typeof req.body?.demoScenario === 'string' ? req.body.demoScenario : '';
+    if (scenario === 'polypharmacy' || scenario === 'pgx' || scenario === 'visit_prep') {
+      serverStore.funnelBreakdowns.demoScenarios[scenario] =
+        (serverStore.funnelBreakdowns.demoScenarios[scenario] || 0) + 1;
+    }
+  }
+
+  persistServerStore();
+  res.status(204).end();
+});
+
+app.get('/api/analytics/funnel', (req: ExpressRequest, res: ExpressResponse) => {
+  const configuredKey = process.env['ANALYTICS_ADMIN_KEY']?.trim();
+  const providedKey =
+    (typeof req.headers['x-analytics-key'] === 'string' ? req.headers['x-analytics-key'].trim() : '') ||
+    (typeof req.query['key'] === 'string' ? req.query['key'].trim() : '');
+
+  if (configuredKey) {
+    const a = Buffer.from(configuredKey, 'utf8');
+    const b = Buffer.from(providedKey, 'utf8');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+  } else if (IS_PRODUCTION) {
+    const ip = req.ip || req.socket.remoteAddress || '';
+    const isLocal = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+    if (!isLocal) {
+      res.status(403).json({
+        error: 'Set ANALYTICS_ADMIN_KEY to inspect aggregate funnel metrics remotely.',
+      });
+      return;
+    }
+  }
+
+  const c = serverStore.funnelCounts;
+  const safeRate = (num: number, den: number) => (den > 0 ? Number(((num / den) * 100).toFixed(2)) : 0);
+  const grossRevenueUsd = Number((serverStore.verifiedRevenueCents / 100).toFixed(2));
+
+  res.json({
+    counts: c,
+    breakdowns: serverStore.funnelBreakdowns,
+    verifiedRevenueUsd: grossRevenueUsd,
+    ratesPercent: {
+      visitorToScreening: safeRate(c.free_screening_started, c.landing_viewed),
+      screeningCompletion: safeRate(c.screening_completed, c.free_screening_started),
+      freeToPaid: safeRate(c.purchase_completed, c.free_results_viewed),
+      checkoutAbandonment: safeRate(
+        Math.max(0, c.checkout_started - c.purchase_completed),
+        c.checkout_started
+      ),
+      paidReportDelivery: safeRate(c.report_downloaded, c.purchase_completed),
+    },
+    grossRevenuePerVisitorUsd:
+      c.landing_viewed > 0 ? Number((grossRevenueUsd / c.landing_viewed).toFixed(4)) : 0,
+    updatedAt: serverStore.updatedAt,
+  });
 });
 
 /**
@@ -1537,6 +2239,20 @@ const CANONICAL_SITE_URL = (() => {
   return 'https://prescriptionscreen.com';
 })();
 
+const PUBLIC_SEO_GUIDE_SLUGS = [
+  '/resources',
+  '/medication-interaction-checker',
+  '/pharmacogenomic-testing',
+  '/how-to-read-a-pharmacogenomic-report',
+  '/cyp450-medication-metabolism',
+  '/cyp2c19-and-lexapro',
+  '/cyp2d6-medication-metabolism',
+  '/medication-review-checklist',
+  '/how-to-check-prescription-side-effects',
+  '/understanding-fda-adverse-event-reports',
+  '/medication-review-for-caregivers',
+];
+
 app.get('/robots.txt', (_req: ExpressRequest, res: ExpressResponse) => {
   res.type('text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -1545,6 +2261,7 @@ app.get('/robots.txt', (_req: ExpressRequest, res: ExpressResponse) => {
       'User-agent: *',
       'Allow: /',
       'Disallow: /api/',
+      'Disallow: /screen',
       'Disallow: /*?session_id=',
       'Disallow: /*?payment_status=',
       '',
@@ -1557,6 +2274,14 @@ app.get('/robots.txt', (_req: ExpressRequest, res: ExpressResponse) => {
 app.get('/sitemap.xml', (_req: ExpressRequest, res: ExpressResponse) => {
   res.type('application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
+  const guideEntries = PUBLIC_SEO_GUIDE_SLUGS.map(
+    (slug) => `  <url>
+    <loc>${CANONICAL_SITE_URL}${slug}</loc>
+    <changefreq>monthly</changefreq>
+    <priority>${slug === '/resources' ? '0.9' : '0.8'}</priority>
+  </url>`
+  ).join('\n');
+
   res.send(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset
   xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
@@ -1567,12 +2292,13 @@ app.get('/sitemap.xml', (_req: ExpressRequest, res: ExpressResponse) => {
     <priority>1.0</priority>
     <video:video>
       <video:thumbnail_loc>https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg</video:thumbnail_loc>
-      <video:title>The Information Asymmetry: Decoding the Prescription Trap — Prescription Screen</video:title>
-      <video:description>Step-by-step walkthrough of how Prescription Screen analyzes your raw DNA test (23andMe, Ancestry, OneOme, GeneSight) and medical records privately in your browser using CPIC guidelines and openFDA FAERS data to generate a printable Physician Discussion Packet.</video:description>
+      <video:title>How Prescription Screen Helps You Review Medications and Pharmacogenomic Factors</video:title>
+      <video:description>Walkthrough showing how Prescription Screen checks prescriptions for drug interactions, openFDA adverse event reports, and optional CYP450 pharmacogenomic guidelines to prepare a Physician Discussion Packet.</video:description>
       <video:player_loc>https://www.youtube.com/embed/z0wZbw0rrCs</video:player_loc>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
+${guideEntries}
 </urlset>`);
 });
 
@@ -1583,7 +2309,7 @@ app.get('/site.webmanifest', (_req: ExpressRequest, res: ExpressResponse) => {
     name: 'Prescription Screen',
     short_name: 'Prescription Screen',
     description:
-      'Screen your 23andMe, Ancestry, or GeneSight DNA & medications for CYP450 gene-drug interactions and FDA FAERS risks. 100% private in-browser report for $20.',
+      'Free medication interaction and FDA adverse-event checker with optional CYP450 pharmacogenomic screening and a $20 printable Physician Discussion Packet.',
     start_url: '/',
     display: 'standalone',
     background_color: '#f4f9f9',

@@ -1,42 +1,48 @@
-@if (showLandingPage()) {
-  <app-landing-page (startScreening)="showLandingPage.set(false)"></app-landing-page>
+@if (isGuideRoute()) {
+  <router-outlet />
+} @else if (showLandingPage()) {
+  <app-landing-page
+    (startScreening)="onStartEmptyScreeningFromLanding()"
+    (startFreeScreening)="onStartFreeScreeningFromLanding($event)"
+    (startDemoScenario)="onStartDemoScenarioFromLanding($event)">
+  </app-landing-page>
 } @else {
-<div class="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased">
-  <!-- HIPAA Inactivity Warning Banner (Appears at 2 minutes remaining) -->
+<div class="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans antialiased overflow-x-clip">
+  <!-- Session Auto-Lock Warning Banner (Appears at 2 minutes remaining) -->
   @if (isWarningShown()) {
-    <div class="bg-amber-600 text-white px-4 py-2 text-xs flex items-center justify-between shadow-md sticky top-0 z-50 animate-in slide-in-from-top">
+    <div class="bg-amber-600 text-white px-4 py-2 text-xs sm:text-sm flex items-center justify-between shadow-md sticky top-0 z-50">
       <div class="flex items-center space-x-2">
-        <mat-icon class="text-base text-amber-200 animate-bounce">timer</mat-icon>
+        <mat-icon class="text-base text-amber-200">timer</mat-icon>
         <span>
-          <strong>HIPAA Inactivity Warning:</strong> Workstation will auto-lock in <strong>{{ formattedTimeRemaining() }}</strong> to protect patient privacy (§ 164.312).
+          <strong>Session Auto-Lock Notice:</strong> This browser workspace will lock in <strong>{{ formattedTimeRemaining() }}</strong> due to inactivity.
         </span>
       </div>
       <button
         type="button"
         (click)="keepSessionActive()"
-        class="px-3 py-1 bg-white text-amber-900 font-bold rounded-lg text-xs hover:bg-amber-50 cursor-pointer shadow-2xs">
+        class="px-3 py-1.5 min-h-[36px] bg-white text-amber-900 font-bold rounded-lg text-xs hover:bg-amber-50 cursor-pointer shadow-2xs">
         Keep Session Active
       </button>
     </div>
   }
 
-  <!-- Top Navigation Bar (Mockup Alignment) -->
+  <!-- Top Navigation Bar -->
   <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-xs">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-      <div class="flex items-center justify-between h-16 gap-4">
-        <!-- Logo: Prescription Screen with Teal Medical Cross -->
+      <div class="flex items-center justify-between h-16 gap-3">
+        <!-- Logo: Prescription Screen -->
         <button
           type="button"
-          (click)="setMainTab('results')"
-          class="flex items-center space-x-2.5 text-left cursor-pointer group focus:outline-hidden">
+          (click)="returnToLandingHome()"
+          class="flex items-center space-x-2.5 text-left cursor-pointer group focus:outline-hidden shrink-0">
           <div class="w-9 h-9 rounded-lg bg-teal-700 text-white flex items-center justify-center shadow-xs group-hover:bg-teal-800 transition-colors">
             <mat-icon class="text-xl">local_hospital</mat-icon>
           </div>
-          <span class="font-bold text-xl text-slate-900 tracking-tight">Prescription Screen</span>
+          <span class="font-bold text-lg sm:text-xl text-slate-900 tracking-tight">Prescription Screen</span>
         </button>
 
-        <!-- Main 3 Navigation Tabs (My results · My information · Advanced tools) -->
-        <nav class="flex items-center space-x-1 sm:space-x-8">
+        <!-- Main 3 Navigation Tabs -->
+        <nav class="flex items-center space-x-2 sm:space-x-7 overflow-x-auto" aria-label="Workspace navigation">
           <button
             type="button"
             (click)="setMainTab('results')"
@@ -58,7 +64,7 @@
             [class.border-transparent]="activeMainTab() !== 'info'"
             [class.text-slate-600]="activeMainTab() !== 'info'"
             class="py-5 px-1 border-b-2 font-medium text-sm sm:text-base transition-colors cursor-pointer whitespace-nowrap">
-            <span>My information</span>
+            <span>My medications &amp; uploads</span>
           </button>
 
           <button
@@ -74,134 +80,121 @@
           </button>
         </nav>
 
-        <!-- Right Side: Patient Avatar & E2EE / HIPAA Security Badge -->
-        <div class="flex items-center space-x-2.5">
+        <!-- Right Side: Local Session Controls -->
+        <div class="flex items-center space-x-2 shrink-0">
           <button
             type="button"
             (click)="openSecurityModal()"
-            class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-all cursor-pointer shadow-2xs"
-            title="End-to-End Encryption & HIPAA Safeguards Active. Click to open Security Center.">
-            <span class="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
-            <mat-icon class="text-xs text-emerald-700">shield</mat-icon>
-            <span class="hidden sm:inline">E2EE Secured</span>
-            <span class="text-emerald-700/70 font-mono text-[11px]">&bull; {{ formattedTimeRemaining() }}</span>
+            class="flex items-center space-x-1.5 min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-200 hover:bg-slate-200/70 transition-all cursor-pointer"
+            title="Local browser session lock & privacy controls.">
+            <mat-icon class="text-sm text-teal-700">shield</mat-icon>
+            <span class="hidden md:inline">Local Session</span>
+            <span class="text-slate-600 font-mono text-[11px]">&bull; {{ formattedTimeRemaining() }}</span>
           </button>
 
           <button
             type="button"
             (click)="lockSessionNow()"
-            class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
-            title="Lock session immediately (§ 164.312)">
-            <mat-icon class="text-base">lock_outline</mat-icon>
-          </button>
-
-          <!-- User Circle Avatar -->
-          <button
-            type="button"
-            (click)="setMainTab('info')"
-            class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 font-bold text-xs flex items-center justify-center transition-colors cursor-pointer"
-            [title]="patient()?.name || 'Active Patient Profile'">
-            @if (patient()?.name; as name) {
-              {{ name.slice(0, 2).toUpperCase() }}
-            } @else {
-              <mat-icon class="text-slate-500 text-lg">person</mat-icon>
-            }
+            class="w-10 h-10 inline-flex items-center justify-center text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+            title="Lock browser session immediately"
+            aria-label="Lock browser session">
+            <mat-icon class="text-lg">lock_outline</mat-icon>
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 4-Step Patient Flow Breadcrumb (Matching Mockup) -->
-    <div class="bg-slate-50/80 border-t border-slate-200 py-3">
-      <div class="max-w-4xl mx-auto px-4 sm:px-6">
-        <div class="flex items-center justify-between text-xs sm:text-sm font-medium">
-          <!-- Step 1: Upload records & DNA -->
+    <!-- Simplified 4-Step Freemium Patient Workflow Breadcrumb -->
+    <div class="bg-slate-50/90 border-t border-slate-200 py-3">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6">
+        <div class="grid grid-cols-2 sm:flex sm:items-center sm:justify-between gap-2 text-xs sm:text-sm font-medium">
+          <!-- Step 1: Enter Your Medications -->
           <button
             type="button"
             (click)="setWizardStep(1)"
-            class="flex items-center space-x-2 cursor-pointer group focus:outline-hidden">
+            class="flex items-center space-x-2 min-h-[36px] cursor-pointer group focus:outline-hidden text-left">
             <span
-              [class.bg-teal-700]="displayDnaReportsCount() > 0 || displayMedicalRecordsCount() > 0"
-              [class.text-white]="displayDnaReportsCount() > 0 || displayMedicalRecordsCount() > 0"
-              [class.bg-slate-200]="displayDnaReportsCount() === 0 && displayMedicalRecordsCount() === 0"
-              [class.text-slate-600]="displayDnaReportsCount() === 0 && displayMedicalRecordsCount() === 0"
-              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors">
-              @if (displayDnaReportsCount() > 0 || displayMedicalRecordsCount() > 0) {
+              [class.bg-teal-700]="displayCurrentMedsCount() > 0 || wizardStep() === 1"
+              [class.text-white]="displayCurrentMedsCount() > 0 || wizardStep() === 1"
+              [class.bg-slate-200]="displayCurrentMedsCount() === 0 && wizardStep() !== 1"
+              [class.text-slate-700]="displayCurrentMedsCount() === 0 && wizardStep() !== 1"
+              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0">
+              @if (displayCurrentMedsCount() > 0 && wizardStep() !== 1) {
                 <mat-icon class="text-sm">check</mat-icon>
               } @else {
                 1
               }
             </span>
-            <span [class.font-bold]="wizardStep() === 1" class="text-slate-800 group-hover:text-teal-900 transition-colors">
-              1 Upload records &amp; DNA
+            <span [class.font-bold]="wizardStep() === 1" class="text-slate-800 group-hover:text-teal-900">
+              1. Enter Medications
             </span>
           </button>
 
-          <div class="flex-1 h-0.5 bg-slate-200 mx-3 hidden sm:block"></div>
+          <div class="flex-1 h-0.5 bg-slate-200 mx-2 hidden sm:block"></div>
 
-          <!-- Step 2: Add or review medicines -->
+          <!-- Step 2: Personalize (Optional Upload) -->
           <button
             type="button"
             (click)="setWizardStep(2)"
-            class="flex items-center space-x-2 cursor-pointer group focus:outline-hidden">
+            class="flex items-center space-x-2 min-h-[36px] cursor-pointer group focus:outline-hidden text-left">
             <span
-              [class.bg-teal-700]="displayCurrentMedsCount() > 0"
-              [class.text-white]="displayCurrentMedsCount() > 0"
-              [class.bg-slate-200]="displayCurrentMedsCount() === 0"
-              [class.text-slate-600]="displayCurrentMedsCount() === 0"
-              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors">
-              @if (displayCurrentMedsCount() > 0) {
+              [class.bg-teal-700]="hasGeneticProfile() || loadedDocuments().length > 0 || wizardStep() === 2"
+              [class.text-white]="hasGeneticProfile() || loadedDocuments().length > 0 || wizardStep() === 2"
+              [class.bg-slate-200]="!hasGeneticProfile() && loadedDocuments().length === 0 && wizardStep() !== 2"
+              [class.text-slate-700]="!hasGeneticProfile() && loadedDocuments().length === 0 && wizardStep() !== 2"
+              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0">
+              @if ((hasGeneticProfile() || loadedDocuments().length > 0) && wizardStep() !== 2) {
                 <mat-icon class="text-sm">check</mat-icon>
               } @else {
                 2
               }
             </span>
-            <span [class.font-bold]="wizardStep() === 2" class="text-slate-800 group-hover:text-teal-900 transition-colors">
-              2 Add or review medicines
+            <span [class.font-bold]="wizardStep() === 2" class="text-slate-800 group-hover:text-teal-900">
+              2. Add DNA / Records <span class="text-slate-500 font-normal">(Optional)</span>
             </span>
           </button>
 
-          <div class="flex-1 h-0.5 bg-slate-200 mx-3 hidden sm:block"></div>
+          <div class="flex-1 h-0.5 bg-slate-200 mx-2 hidden sm:block"></div>
 
-          <!-- Step 3: Confirm information -->
+          <!-- Step 3: Free Results -->
           <button
             type="button"
             (click)="setWizardStep(3)"
-            class="flex items-center space-x-2 cursor-pointer group focus:outline-hidden">
+            class="flex items-center space-x-2 min-h-[36px] cursor-pointer group focus:outline-hidden text-left">
             <span
-              [class.bg-teal-700]="wizardStep() === 4"
-              [class.text-white]="wizardStep() === 4"
-              [class.bg-slate-200]="wizardStep() !== 4"
-              [class.text-slate-600]="wizardStep() !== 4"
-              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors">
-              @if (wizardStep() === 4) {
-                <mat-icon class="text-sm">check</mat-icon>
-              } @else {
-                3
-              }
+              [class.bg-teal-700]="wizardStep() === 3"
+              [class.text-white]="wizardStep() === 3"
+              [class.bg-slate-200]="wizardStep() !== 3"
+              [class.text-slate-700]="wizardStep() !== 3"
+              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0">
+              3
             </span>
-            <span [class.font-bold]="wizardStep() === 3" class="text-slate-800 group-hover:text-teal-900 transition-colors">
-              3 Confirm information
+            <span [class.font-bold]="wizardStep() === 3" class="text-slate-900 group-hover:text-teal-900">
+              3. Free Results
             </span>
           </button>
 
-          <div class="flex-1 h-0.5 bg-slate-200 mx-3 hidden sm:block"></div>
+          <div class="flex-1 h-0.5 bg-slate-200 mx-2 hidden sm:block"></div>
 
-          <!-- Step 4: My results -->
+          <!-- Step 4: Download Report ($20) -->
           <button
             type="button"
             (click)="setWizardStep(4)"
-            class="flex items-center space-x-2 cursor-pointer group focus:outline-hidden">
+            class="flex items-center space-x-2 min-h-[36px] cursor-pointer group focus:outline-hidden text-left">
             <span
-              [class.bg-teal-700]="activeMainTab() === 'results'"
-              [class.text-white]="activeMainTab() === 'results'"
-              [class.bg-slate-200]="activeMainTab() !== 'results'"
-              [class.text-slate-700]="activeMainTab() !== 'results'"
-              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors">
-              4
+              [class.bg-teal-700]="wizardStep() === 4 || payment.isReportUnlocked()"
+              [class.text-white]="wizardStep() === 4 || payment.isReportUnlocked()"
+              [class.bg-slate-200]="wizardStep() !== 4 && !payment.isReportUnlocked()"
+              [class.text-slate-700]="wizardStep() !== 4 && !payment.isReportUnlocked()"
+              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0">
+              @if (payment.isReportUnlocked()) {
+                <mat-icon class="text-sm">check</mat-icon>
+              } @else {
+                4
+              }
             </span>
-            <span [class.font-bold]="activeMainTab() === 'results'" class="text-slate-900 group-hover:text-teal-900 transition-colors">
-              My results
+            <span [class.font-bold]="wizardStep() === 4" class="text-slate-900 group-hover:text-teal-900">
+              4. {{ payment.isReportUnlocked() ? 'Download Report' : 'Complete Report ($20)' }}
             </span>
           </button>
         </div>
@@ -211,6 +204,59 @@
 
   <!-- Main Container -->
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <!-- Fictional Demonstration Mode Banner (Clearly Isolated from Real Patient Reports) -->
+    @if (pgx.isDemoMode()) {
+      <div class="mb-5 rounded-2xl border border-blue-300 bg-blue-50 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <mat-icon class="text-blue-700 text-xl">science</mat-icon>
+            <strong class="text-base font-bold text-slate-900">Fictional Demonstration Mode (Synthetic Example Data)</strong>
+          </div>
+          <p class="text-sm text-slate-700 leading-relaxed">
+            You are viewing a fictional example patient so you can explore both the free screening review and the full printable PDF Physician Discussion Packet. Demo access does not unlock real patient reports.
+          </p>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              (click)="onStartDemoScenarioFromLanding('polypharmacy')"
+              [class.bg-slate-900]="pgx.activeDemoScenario() === 'polypharmacy'"
+              [class.text-white]="pgx.activeDemoScenario() === 'polypharmacy'"
+              [class.bg-white]="pgx.activeDemoScenario() !== 'polypharmacy'"
+              [class.text-slate-800]="pgx.activeDemoScenario() !== 'polypharmacy'"
+              class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">
+              Example 1: Multiple Meds
+            </button>
+            <button
+              type="button"
+              (click)="onStartDemoScenarioFromLanding('pgx')"
+              [class.bg-slate-900]="pgx.activeDemoScenario() === 'pgx'"
+              [class.text-white]="pgx.activeDemoScenario() === 'pgx'"
+              [class.bg-white]="pgx.activeDemoScenario() !== 'pgx'"
+              [class.text-slate-800]="pgx.activeDemoScenario() !== 'pgx'"
+              class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">
+              Example 2: With PGx DNA Report
+            </button>
+            <button
+              type="button"
+              (click)="onStartDemoScenarioFromLanding('visit_prep')"
+              [class.bg-slate-900]="pgx.activeDemoScenario() === 'visit_prep'"
+              [class.text-white]="pgx.activeDemoScenario() === 'visit_prep'"
+              [class.bg-white]="pgx.activeDemoScenario() !== 'visit_prep'"
+              [class.text-slate-800]="pgx.activeDemoScenario() !== 'visit_prep'"
+              class="min-h-[36px] px-3 py-1 rounded-lg border border-slate-300 text-xs font-semibold cursor-pointer">
+              Example 3: Pre-Appointment Review
+            </button>
+          </div>
+        </div>
+        <button
+          type="button"
+          (click)="startOwnMedicationsFromDemo()"
+          class="inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm sm:text-base shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer">
+          <mat-icon class="text-lg">arrow_forward</mat-icon>
+          <span>Now Check My Own Medications</span>
+        </button>
+      </div>
+    }
     <!-- Real-Time Patient Switching & Data Cleared Notification Banner -->
     @if (pgx.lastPatientSwitchAlert(); as alert) {
       <div
@@ -294,225 +340,224 @@
     <!-- ========================================================================= -->
     @if (activeMainTab() === 'results') {
       <div class="space-y-6">
-        <!-- Stripe Payment Success Alert / Auto-Download Notification -->
+        <!-- Stripe Payment Success Alert / Verified Unlock Notification -->
         @if (payment.paymentSuccessMessage()) {
-          <div class="p-4 bg-emerald-50 border-2 border-emerald-400 rounded-2xl flex items-start justify-between gap-3 shadow-xs animate-in fade-in duration-200">
+          <div class="p-4 bg-teal-50 border border-teal-300 rounded-2xl flex items-start justify-between gap-3 shadow-xs">
             <div class="flex items-start space-x-3">
-              <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs mt-0.5">
+              <div class="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0 mt-0.5">
                 <mat-icon class="text-xl">verified</mat-icon>
               </div>
-              <div class="text-xs sm:text-sm text-emerald-950">
-                <div class="font-extrabold text-sm sm:text-base flex items-center gap-2">
-                  <span>Stripe Payment Confirmed · Full Report Unlocked</span>
-                  <span class="px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900 text-[10px] uppercase font-bold tracking-wider">
-                    $20.00 USD Paid
-                  </span>
+              <div class="text-sm text-slate-900">
+                <div class="font-bold text-base">
+                  Payment Confirmed ({{ pricing.displayFull }}) &middot; Complete Report Unlocked
                 </div>
-                <p class="mt-1 text-emerald-900 leading-relaxed font-medium">
-                  {{ payment.paymentSuccessMessage() }} Your official doctor discussion packet and high-resolution PDF download are now unlocked.
+                <p class="mt-1 text-slate-700 leading-relaxed">
+                  {{ payment.paymentSuccessMessage() }}
                 </p>
-                @if (payment.verifiedCustomerEmail(); as email) {
-                  <p class="text-[11px] text-emerald-800 mt-1">Receipt sent to: <strong>{{ email }}</strong></p>
-                }
               </div>
             </div>
             <button
               type="button"
               (click)="payment.dismissSuccessMessage()"
-              class="text-emerald-700 hover:text-emerald-900 p-1.5 rounded-lg hover:bg-emerald-100/70 transition-colors cursor-pointer"
-              title="Dismiss notification">
+              class="text-slate-600 hover:text-slate-900 p-1.5 rounded-lg hover:bg-teal-100/70 transition-colors cursor-pointer"
+              aria-label="Dismiss payment confirmation">
               <mat-icon class="text-base">close</mat-icon>
             </button>
           </div>
         }
 
-        <!-- Stripe Payment Error Alert -->
+        <!-- Stripe Payment Error / Recovery Alert -->
         @if (payment.paymentErrorMessage()) {
           <div class="p-4 bg-amber-50 border border-amber-300 rounded-2xl flex items-start justify-between gap-3 shadow-xs">
             <div class="flex items-start space-x-3">
               <mat-icon class="text-amber-700 text-xl shrink-0 mt-0.5">info</mat-icon>
-              <div class="text-xs sm:text-sm text-amber-950 font-medium">
-                {{ payment.paymentErrorMessage() }}
+              <div class="text-sm text-amber-950 font-medium space-y-2">
+                <p>{{ payment.paymentErrorMessage() }}</p>
+                @if (payment.pendingSessionId()) {
+                  <button
+                    type="button"
+                    (click)="verifyPendingStripePayment()"
+                    [disabled]="payment.isVerifyingSession()"
+                    class="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-lg bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold cursor-pointer">
+                    <mat-icon class="text-sm">refresh</mat-icon>
+                    <span>{{ payment.isVerifyingSession() ? 'Verifying...' : 'Retry Payment Verification' }}</span>
+                  </button>
+                }
               </div>
             </div>
             <button
               type="button"
               (click)="payment.dismissErrorMessage()"
               class="text-amber-700 hover:text-amber-900 p-1 rounded hover:bg-amber-100 transition-colors cursor-pointer"
-              title="Dismiss notification">
+              aria-label="Dismiss payment notice">
               <mat-icon class="text-base">close</mat-icon>
             </button>
           </div>
         }
 
-        <!-- Dashboard Top Header Bar: Title, Fictional Example Badge, Subtitle & Action Buttons -->
+        <!-- Live Database Availability Warning (Never hides failed lookups as "0 issues") -->
+        @if (pgx.liveDatabaseError(); as dbErr) {
+          <div role="alert" class="p-4 bg-slate-100 border border-slate-300 rounded-2xl flex items-start gap-3">
+            <mat-icon class="text-slate-700 text-xl shrink-0 mt-0.5">cloud_off</mat-icon>
+            <div class="text-sm text-slate-800 leading-relaxed">
+              <strong class="font-bold text-slate-900">Live FDA Database Notice:</strong> {{ dbErr }}
+            </div>
+          </div>
+        }
+
+        <!-- Dashboard Header Bar: YOUR MEDICATION REVIEW -->
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div class="flex flex-wrap items-center gap-3">
-              <h1 class="text-3xl font-extrabold text-slate-900 tracking-tight">Your medicine check</h1>
-              @if (patient(); as p) {
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200/80 text-slate-700 tracking-wide">
-                  {{ p.name.includes('De-Identified') || p.name.includes('Demo') ? 'CASE STUDY · Sample Clinical Profile' : (p.name || 'Patient Record') }}
-                </span>
-              } @else {
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-500 tracking-wide">
-                  No Patient Record Loaded
-                </span>
-              }
-
-              <!-- Report Payment Status Badge -->
-              @if (payment.isReportUnlocked()) {
-                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 flex items-center space-x-1 shadow-2xs">
-                  <mat-icon class="text-xs">verified</mat-icon>
-                  <span>Report Unlocked · Paid</span>
-                </span>
-              } @else {
-                <button
-                  type="button"
-                  (click)="openStripePurchaseModal()"
-                  class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 flex items-center space-x-1 shadow-2xs cursor-pointer transition-colors"
-                  title="Unlock complete doctor safety PDF dossier for $20.00 USD via Stripe Checkout">
-                  <mat-icon class="text-xs text-amber-700">lock</mat-icon>
-                  <span>$20.00 USD · Unlock Report</span>
-                </button>
-              }
-            </div>
-            <p class="text-slate-600 text-sm mt-1">
-              A clear summary to discuss with your doctor or pharmacist.
+            <p class="text-xs font-bold tracking-wider uppercase text-teal-800">Free Preliminary Screening</p>
+            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mt-0.5">
+              YOUR MEDICATION REVIEW
+            </h1>
+            <p class="text-slate-600 text-sm sm:text-base mt-1">
+              Review potential interactions, FDA adverse event information, and genetic guideline availability below.
             </p>
           </div>
 
-          <div class="flex flex-col sm:flex-row sm:items-center gap-3">
-            <!-- Action Button: Report for my doctor -->
-            <div class="relative group">
-              <button
-                type="button"
-                (click)="handleDoctorReportClick()"
-                class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-teal-800 hover:bg-teal-900 text-white font-semibold text-sm shadow-xs transition-colors flex items-center justify-center space-x-2 cursor-pointer"
-                [title]="payment.isReportUnlocked() ? 'Opens your concise clinical summary and physician dossier.' : 'Opens your clinical briefing report. Unlock complete report for $20.'">
-                @if (payment.isReportUnlocked()) {
-                  <mat-icon class="text-base text-emerald-300">verified</mat-icon>
-                } @else {
-                  <mat-icon class="text-base">description</mat-icon>
-                }
-                <span>Report for my doctor</span>
-              </button>
-              <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center z-50 w-64 text-center animate-in fade-in zoom-in-95 duration-150">
-                <div class="bg-slate-900 text-white text-xs font-medium rounded-lg py-1.5 px-3 shadow-xl leading-snug">
-                  {{ payment.isReportUnlocked() ? 'Opens your concise clinical summary of medications and DNA warnings to share with your doctor.' : 'Opens clinical summary of medications & warnings. (Unlocks full PDF dossier for $20).' }}
-                </div>
-                <div class="w-2 h-2 bg-slate-900 rotate-45 -mt-1"></div>
-              </div>
-            </div>
-
-            <!-- Action Button: Download as PDF (Checks Stripe Payment) -->
-            <div class="relative group">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              (click)="goToMedicinesStep()"
+              class="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm cursor-pointer">
+              <mat-icon class="text-base text-teal-700">edit</mat-icon>
+              <span>Edit Medications</span>
+            </button>
+            <button
+              type="button"
+              (click)="setWizardStep(2)"
+              class="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-sm cursor-pointer">
+              <mat-icon class="text-base text-teal-700">upload_file</mat-icon>
+              <span>{{ hasGeneticProfile() ? 'Manage DNA / Records' : 'Add DNA / Records (Optional)' }}</span>
+            </button>
+            @if (payment.canAccessFullReport()) {
               <button
                 type="button"
                 (click)="handleDownloadPdfClick()"
-                [disabled]="isGeneratingPdf() || payment.isRedirectingToCheckout()"
-                class="w-full sm:w-auto px-4 py-2.5 rounded-xl text-white font-semibold text-sm shadow-xs transition-colors flex items-center justify-center space-x-2 cursor-pointer"
-                [class.bg-emerald-700]="payment.isReportUnlocked()"
-                [class.hover:bg-emerald-800]="payment.isReportUnlocked()"
-                [class.bg-teal-700]="!payment.isReportUnlocked()"
-                [class.hover:bg-teal-800]="!payment.isReportUnlocked()"
-                [title]="payment.isReportUnlocked() ? 'Downloads your printable physician discussion packet as a PDF.' : 'Unlock and download your official doctor discussion packet for $20.00 via Stripe.'">
-                @if (isGeneratingPdf()) {
-                  <mat-icon class="text-base animate-spin">refresh</mat-icon>
-                  <span>Generating PDF...</span>
-                } @else if (payment.isRedirectingToCheckout()) {
-                  <mat-icon class="text-base animate-spin">autorenew</mat-icon>
-                  <span>Connecting to Stripe...</span>
-                } @else if (payment.isReportUnlocked()) {
-                  <mat-icon class="text-base">download</mat-icon>
-                  <span>Download as PDF</span>
-                } @else {
-                  <mat-icon class="text-base text-amber-300">lock</mat-icon>
-                  <span>Unlock &amp; Download PDF ($20)</span>
-                }
+                [disabled]="isGeneratingPdf()"
+                class="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm cursor-pointer">
+                <mat-icon class="text-base">download</mat-icon>
+                <span>{{ isGeneratingPdf() ? 'Generating PDF...' : 'Download Report PDF' }}</span>
               </button>
-              <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center z-50 w-64 text-center animate-in fade-in zoom-in-95 duration-150">
-                <div class="bg-slate-900 text-white text-xs font-medium rounded-lg py-1.5 px-3 shadow-xl leading-snug">
-                  {{ payment.isReportUnlocked() ? 'Saves a complete, printable discussion packet as a PDF file on your device.' : 'Unlocks full printable doctor discussion packet for $20.00 via Stripe Checkout.' }}
-                </div>
-                <div class="w-2 h-2 bg-slate-900 rotate-45 -mt-1"></div>
-              </div>
-            </div>
-
-            <!-- Action Button: Update my medicines with concise tooltip -->
-            <div class="relative group inline-block">
+            } @else {
               <button
                 type="button"
-                (click)="goToMedicinesStep()"
-                class="text-sm font-medium text-teal-800 hover:text-teal-950 underline underline-offset-4 cursor-pointer text-center sm:text-left"
-                title="Opens Step 2 to add, modify, or remove medicines from your active list.">
-                Update my medicines
+                (click)="setWizardStep(4)"
+                class="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm cursor-pointer">
+                <mat-icon class="text-base">description</mat-icon>
+                <span>Get Complete Report ({{ pricing.displayShort }})</span>
               </button>
-              <div class="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:flex flex-col items-center z-50 w-56 text-center animate-in fade-in zoom-in-95 duration-150">
-                <div class="bg-slate-900 text-white text-xs font-medium rounded-lg py-1.5 px-2.5 shadow-xl leading-snug">
-                  Opens Step 2 to add, modify, or remove medicines from your active list.
-                </div>
-                <div class="w-2 h-2 bg-slate-900 rotate-45 -mt-1"></div>
-              </div>
-            </div>
+            }
           </div>
         </div>
 
-        <!-- Alert Cards Row: Findings to Discuss & Checks Completed -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <!-- Findings to Discuss Banner (2 cols) -->
+        <!-- Actual Screening Metrics Row (5 Plain-English Counts — No Green "Safe" Badges) -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div class="rounded-xl bg-white border border-slate-200 p-4">
+            <div class="text-xs font-semibold text-slate-600">Medications Reviewed</div>
+            <div class="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">{{ currentMedications().length }}</div>
+          </div>
           <div
-            [class.bg-amber-50]="totalAttentionCount() > 0"
-            [class.border-amber-200]="totalAttentionCount() > 0"
-            [class.text-amber-950]="totalAttentionCount() > 0"
-            [class.bg-emerald-50]="totalAttentionCount() === 0"
-            [class.border-emerald-200]="totalAttentionCount() === 0"
-            [class.text-emerald-950]="totalAttentionCount() === 0"
-            class="md:col-span-2 rounded-2xl p-4 sm:p-5 border transition-all">
+            [class.border-red-300]="patientInteractionFindings().length > 0"
+            [class.bg-red-50/40]="patientInteractionFindings().length > 0"
+            [class.border-slate-200]="patientInteractionFindings().length === 0"
+            [class.bg-white]="patientInteractionFindings().length === 0"
+            class="rounded-xl border p-4">
+            <div class="text-xs font-semibold text-slate-700">Potential Drug Interactions</div>
+            <div
+              [class.text-red-700]="patientInteractionFindings().length > 0"
+              [class.text-slate-900]="patientInteractionFindings().length === 0"
+              class="mt-1 text-2xl font-extrabold tabular-nums">
+              {{ patientInteractionFindings().length }}
+            </div>
+          </div>
+          <div class="rounded-xl bg-blue-50/50 border border-blue-200 p-4">
+            <div class="text-xs font-semibold text-blue-950">Meds With Genetic Guidance</div>
+            <div class="mt-1 text-2xl font-extrabold text-blue-900 tabular-nums">{{ medicationsWithGeneticGuidanceCount() }}</div>
+            <div class="text-[11px] text-blue-800 mt-0.5">
+              {{ hasGeneticProfile() ? 'DNA results loaded' : 'DNA: Not Tested' }}
+            </div>
+          </div>
+          <div class="rounded-xl bg-white border border-slate-200 p-4">
+            <div class="text-xs font-semibold text-slate-600">FDA Event Summaries</div>
+            <div class="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">
+              @if (pgx.isQueryingDatabases()) {
+                ...
+              } @else if (pgx.liveDatabaseError() && reportedAdverseEventsMedsCount() === 0) {
+                N/A
+              } @else {
+                {{ reportedAdverseEventsMedsCount() }}/{{ currentMedications().length }}
+              }
+            </div>
+            <div class="text-[11px] text-slate-500 mt-0.5">Reporting signals ≠ causation</div>
+          </div>
+          <div class="rounded-xl bg-white border border-slate-200 p-4 col-span-2 sm:col-span-1">
+            <div class="text-xs font-semibold text-slate-600">Clinician Questions</div>
+            <div class="mt-1 text-2xl font-extrabold text-slate-900 tabular-nums">{{ patientDiscussionQuestionsList().length }}</div>
+          </div>
+        </div>
+
+        <!-- Clinical Interpretation Banner (Restrained Clinical Colors — ZERO Green "Safe" Claim) -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div
+            [class.bg-red-50]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
+            [class.border-red-300]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
+            [class.text-red-950]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
+            [class.bg-amber-50]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
+            [class.border-amber-300]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
+            [class.text-amber-950]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
+            [class.bg-slate-100]="totalAttentionCount() === 0"
+            [class.border-slate-300]="totalAttentionCount() === 0"
+            [class.text-slate-900]="totalAttentionCount() === 0"
+            class="md:col-span-2 rounded-2xl p-4 sm:p-5 border">
             <div class="flex items-start space-x-3.5">
               <div
-                [class.bg-amber-500]="totalAttentionCount() > 0"
-                [class.text-white]="totalAttentionCount() > 0"
-                [class.bg-emerald-600]="totalAttentionCount() === 0"
-                [class.text-white]="totalAttentionCount() === 0"
-                class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0">
-                <mat-icon class="text-2xl">{{ totalAttentionCount() > 0 ? 'warning' : 'verified' }}</mat-icon>
+                [class.bg-red-700]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
+                [class.bg-amber-600]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
+                [class.bg-slate-700]="totalAttentionCount() === 0"
+                class="w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0">
+                <mat-icon class="text-2xl">{{ totalAttentionCount() > 0 ? 'warning' : 'info' }}</mat-icon>
               </div>
               <div>
                 <h2 class="text-lg font-bold">
                   @if (totalAttentionCount() > 0) {
-                    {{ totalAttentionCount() }} findings to discuss
+                    {{ totalAttentionCount() }} item{{ totalAttentionCount() === 1 ? '' : 's' }} flagged for clinician discussion
+                  } @else if (currentMedications().length === 0) {
+                    Enter your medications to begin your free review
                   } @else {
-                    All clear — No urgent conflicts found
+                    No major rule conflicts matched in our supported database
                   }
                 </h2>
-                <p class="text-sm mt-0.5 opacity-90">
+                <p class="text-sm mt-1 leading-relaxed">
                   @if (totalAttentionCount() > 0) {
-                    Review the details below with your care team.
+                    Review what was found, why it may matter, its public data source, and questions to discuss with your doctor or pharmacist below. Never stop a prescribed medication abruptly.
+                  } @else if (currentMedications().length === 0) {
+                    Add one or more prescription or over-the-counter medications in Step 1 to screen for interactions and adverse event reports.
                   } @else {
-                    Your medicines match your documented DNA results within expected ranges.
+                    No conflict detected does not guarantee a medication combination is safe for you. Individual lab values, dosages, and untested genetic factors still require review by a licensed clinician.
                   }
                 </p>
               </div>
             </div>
           </div>
 
-          <!-- Checks completed Card (1 col) -->
-          <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-2xs flex items-center space-x-3">
-            <div class="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
-              <mat-icon class="text-2xl">check_circle</mat-icon>
+          <!-- Screening Scope Card -->
+          <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 flex items-start space-x-3">
+            <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-800 flex items-center justify-center shrink-0">
+              <mat-icon class="text-2xl">fact_check</mat-icon>
             </div>
-            <div>
-              <div class="font-bold text-slate-900 text-sm">Checks completed</div>
-              <div class="text-xs text-slate-600 mt-0.5 space-y-0.5">
-                <div class="flex items-center space-x-1">
-                  <span>Medicine interactions</span>
-                  <mat-icon class="text-teal-700 text-xs">check</mat-icon>
-                </div>
-                <div class="flex items-center space-x-1">
-                  <span>DNA results</span>
-                  <mat-icon class="text-teal-700 text-xs">check</mat-icon>
-                </div>
+            <div class="text-xs sm:text-sm space-y-1">
+              <div class="font-bold text-slate-900">Screening Scope</div>
+              <div class="text-slate-700">Drug-drug rules: <strong>Active</strong></div>
+              <div class="text-slate-700">
+                Genetic profile:
+                <strong>{{ hasGeneticProfile() ? 'Uploaded' : 'Not Tested' }}</strong>
+              </div>
+              <div class="text-slate-700">
+                openFDA FAERS:
+                <strong>{{ pgx.liveDatabaseError() ? 'Partially Unavailable' : (pgx.isQueryingDatabases() ? 'Checking...' : 'Queried') }}</strong>
               </div>
             </div>
           </div>
@@ -1051,27 +1096,25 @@
               }
 
               <div class="flex flex-col sm:flex-row gap-2.5">
-                <!-- Preview doctor report -->
+                <!-- View / Preview doctor report -->
                 <div class="relative group flex-1">
                   <button
                     type="button"
                     (click)="handleDoctorReportClick()"
-                    class="w-full py-2.5 px-4 rounded-xl border border-teal-700 bg-white hover:bg-teal-50 text-teal-800 font-semibold text-sm transition-colors cursor-pointer text-center shadow-2xs flex items-center justify-center space-x-1.5"
-                    title="Opens a concise clinical summary of your medications and DNA warnings to share with your doctor.">
+                    class="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-teal-700 bg-white hover:bg-teal-50 text-teal-800 font-semibold text-sm transition-colors cursor-pointer text-center flex items-center justify-center space-x-1.5">
                     <mat-icon class="text-base text-teal-700">visibility</mat-icon>
-                    <span>{{ payment.isReportUnlocked() ? 'View Doctor Report' : 'Preview Doctor Report' }}</span>
+                    <span>{{ payment.canAccessFullReport() ? 'View Doctor Report' : 'Preview Report Details' }}</span>
                   </button>
                 </div>
 
                 <!-- Download / Unlock with Stripe -->
                 <div class="relative group flex-1">
-                  @if (payment.isReportUnlocked()) {
+                  @if (payment.canAccessFullReport()) {
                     <button
                       type="button"
                       (click)="handleDownloadPdfClick()"
                       [disabled]="isGeneratingPdf()"
-                      class="w-full py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-semibold text-sm transition-colors cursor-pointer text-center shadow-2xs flex items-center justify-center space-x-1.5"
-                      title="Saves a printable discussion packet as a PDF on your device for your appointment.">
+                      class="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-semibold text-sm transition-colors cursor-pointer text-center flex items-center justify-center space-x-1.5">
                       @if (isGeneratingPdf()) {
                         <mat-icon class="text-sm animate-spin">refresh</mat-icon>
                         <span>Generating...</span>
@@ -1085,14 +1128,13 @@
                       type="button"
                       (click)="proceedToStripeCheckout()"
                       [disabled]="payment.isRedirectingToCheckout()"
-                      class="w-full py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-bold text-sm transition-colors cursor-pointer text-center shadow-2xs flex items-center justify-center space-x-1.5"
-                      title="Unlock complete printable report for $20.00 via Stripe Checkout">
+                      class="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-teal-800 hover:bg-teal-900 disabled:opacity-50 text-white font-bold text-sm transition-colors cursor-pointer text-center flex items-center justify-center space-x-1.5">
                       @if (payment.isRedirectingToCheckout()) {
                         <mat-icon class="text-sm animate-spin">autorenew</mat-icon>
                         <span>Connecting to Stripe...</span>
                       } @else {
                         <mat-icon class="text-sm text-amber-300">lock</mat-icon>
-                        <span>Unlock for $20 (Stripe)</span>
+                        <span>Get My Complete Report &mdash; {{ pricing.displayShort }}</span>
                       }
                     </button>
                   }
@@ -1102,80 +1144,218 @@
           </div>
         </div>
 
-        <!-- Friendly Patient Safety Notice at Page Bottom -->
-        <div class="pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+        <!-- ========================================================================= -->
+        <!-- DEDICATED PREMIUM REPORT PURCHASE & DOWNLOAD PANEL (STEP 4)               -->
+        <!-- ========================================================================= -->
+        <section
+          id="premium-report-section"
+          class="scroll-mt-24 rounded-2xl bg-slate-900 text-white border border-slate-800 p-6 sm:p-8 shadow-sm">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div class="lg:col-span-7 space-y-4">
+              <div class="text-xs font-bold tracking-wider uppercase text-teal-300">
+                @if (payment.isReportUnlocked()) {
+                  Complete Report Unlocked &middot; Verified Payment
+                } @else if (pgx.isDemoMode()) {
+                  Fictional Example Report Preview (Demo Unlocked)
+                } @else {
+                  Optional Printable Physician Discussion Packet
+                }
+              </div>
+              <h2 class="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                Take Your Medication Review to Your Next Appointment
+              </h2>
+              <p class="text-base text-slate-200 leading-relaxed">
+                Get a personalized, printable report that organizes your medications, relevant research and questions for your doctor or pharmacist.
+              </p>
+
+              <!-- Dynamic Personalized Section Preview (Honest about what user provided) -->
+              <div class="pt-2 space-y-2.5">
+                <div class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Based on what you entered, your report includes:
+                </div>
+                <ul class="space-y-2.5">
+                  @for (sec of premiumReportPreviewSections(); track sec.title) {
+                    <li class="flex items-start gap-3 text-sm sm:text-base">
+                      <mat-icon
+                        [class.text-teal-400]="sec.included"
+                        [class.text-slate-400]="!sec.included"
+                        class="text-lg shrink-0 mt-0.5">
+                        {{ sec.included ? 'check_circle' : 'info' }}
+                      </mat-icon>
+                      <div>
+                        <div class="font-semibold text-white">{{ sec.title }}</div>
+                        <div class="text-xs sm:text-sm text-slate-300 leading-relaxed">{{ sec.detail }}</div>
+                      </div>
+                    </li>
+                  }
+                </ul>
+              </div>
+            </div>
+
+            <!-- Right Pricing & Action Column -->
+            <div class="lg:col-span-5 rounded-2xl bg-white text-slate-900 p-6 space-y-4">
+              @if (payment.isReportUnlocked()) {
+                <div class="space-y-2">
+                  <div class="inline-flex items-center gap-1.5 text-sm font-bold text-teal-800">
+                    <mat-icon class="text-lg">verified</mat-icon>
+                    <span>Paid &amp; Ready to Download</span>
+                  </div>
+                  <p class="text-sm text-slate-700 leading-relaxed">
+                    Your {{ pricing.displayFull }} one-time payment has been verified. Download your printable PDF packet or view it on-screen below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  (click)="downloadDiscussionPacketPdf()"
+                  [disabled]="isGeneratingPdf()"
+                  class="w-full min-h-[52px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-base transition-colors flex items-center justify-center gap-2 cursor-pointer">
+                  <mat-icon class="text-xl">download</mat-icon>
+                  <span>{{ isGeneratingPdf() ? 'Generating PDF...' : 'Download Complete Report (PDF)' }}</span>
+                </button>
+                <button
+                  type="button"
+                  (click)="openDoctorReportModal('full_dossier')"
+                  class="w-full min-h-[46px] px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer">
+                  <mat-icon class="text-lg text-teal-700">visibility</mat-icon>
+                  <span>Open Printable View</span>
+                </button>
+              } @else if (pgx.isDemoMode()) {
+                <div class="space-y-2">
+                  <div class="text-sm font-bold text-blue-900">Fictional Example PDF Ready</div>
+                  <p class="text-sm text-slate-700 leading-relaxed">
+                    Download or inspect this fictional example report to see the exact formatting you receive for your own {{ pricing.displayShort }} report.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  (click)="downloadDiscussionPacketPdf()"
+                  [disabled]="isGeneratingPdf()"
+                  class="w-full min-h-[50px] px-5 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-base transition-colors flex items-center justify-center gap-2 cursor-pointer">
+                  <mat-icon class="text-xl">download</mat-icon>
+                  <span>Download Fictional Demo PDF</span>
+                </button>
+                <button
+                  type="button"
+                  (click)="startOwnMedicationsFromDemo()"
+                  class="w-full min-h-[50px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-base transition-colors flex items-center justify-center gap-2 cursor-pointer">
+                  <mat-icon class="text-xl">arrow_forward</mat-icon>
+                  <span>Now Check My Own Medications</span>
+                </button>
+              } @else {
+                <div class="pb-3 border-b border-slate-200">
+                  <div class="text-2xl sm:text-3xl font-extrabold text-slate-900">
+                    {{ pricing.displayShort }} &mdash; One-Time Purchase
+                  </div>
+                  <p class="mt-1 text-sm font-medium text-slate-600">
+                    No subscription. No recurring charges.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  (click)="proceedToStripeCheckout()"
+                  [disabled]="payment.isRedirectingToCheckout() || currentMedications().length === 0"
+                  class="w-full min-h-[52px] px-5 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-base shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer">
+                  @if (payment.isRedirectingToCheckout()) {
+                    <mat-icon class="text-xl animate-spin">autorenew</mat-icon>
+                    <span>Connecting to Stripe...</span>
+                  } @else {
+                    <mat-icon class="text-xl">lock</mat-icon>
+                    <span>Get My Complete Report &mdash; {{ pricing.displayShort }}</span>
+                  }
+                </button>
+
+                <button
+                  type="button"
+                  (click)="openDoctorReportModal('patient_summary')"
+                  class="w-full min-h-[46px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer">
+                  <mat-icon class="text-lg text-teal-700">description</mat-icon>
+                  <span>Preview a Sample Report</span>
+                </button>
+
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  Secure checkout processed by Stripe. Your entered medications and uploaded findings are preserved in your browser while you complete checkout, and zero health information is sent to Stripe.
+                </p>
+              }
+            </div>
+          </div>
+        </section>
+
+        <!-- Patient Safety Notice at Page Bottom -->
+        <div class="pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs sm:text-sm text-slate-600">
           <div class="flex items-center space-x-1.5">
-            <mat-icon class="text-sm text-slate-400">info</mat-icon>
-            <span>Talk with your prescriber before stopping or changing a medicine.</span>
+            <mat-icon class="text-base text-slate-500">info</mat-icon>
+            <span>Talk with your doctor or pharmacist before starting, stopping, or changing any medication.</span>
           </div>
           <div>
-            <span>No issue identified does not guarantee a medicine is safe.</span>
+            <span>Educational research tool &mdash; not medical advice. Adverse event reports do not prove causation.</span>
           </div>
         </div>
       </div>
     }
 
     <!-- ========================================================================= -->
-    <!-- MAIN TAB 2: MY INFORMATION (SIMPLIFIED 3-STEP INTAKE WORKFLOW)            -->
+    <!-- MAIN TAB 2: MY MEDICATIONS & OPTIONAL UPLOADS (STEPS 1 & 2)               -->
     <!-- ========================================================================= -->
     @if (activeMainTab() === 'info') {
       <div class="max-w-4xl mx-auto space-y-6">
         <!-- Intake Flow Header -->
-        <div class="flex items-center justify-between">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Manage Your Information</h1>
-            <p class="text-sm text-slate-600 mt-0.5">
-              Keep your medicine list and genetic records up to date for accurate safety checking.
+            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Enter Your Medications &amp; Optional Records</h1>
+            <p class="text-sm sm:text-base text-slate-600 mt-0.5">
+              Start by entering your medications. Uploading medical records or a DNA report is completely optional.
             </p>
           </div>
           <button
             type="button"
-            (click)="setWizardStep(4)"
-            class="px-4 py-2 bg-teal-800 hover:bg-teal-900 text-white rounded-xl text-xs sm:text-sm font-semibold flex items-center space-x-1.5 shadow-xs cursor-pointer">
-            <span>View Results</span>
-            <mat-icon class="text-sm">arrow_forward</mat-icon>
+            (click)="skipOptionalUploadToFreeResults()"
+            class="min-h-[44px] px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-sm font-semibold flex items-center justify-center space-x-1.5 shadow-xs cursor-pointer shrink-0">
+            <span>View Free Results</span>
+            <mat-icon class="text-base">arrow_forward</mat-icon>
           </button>
         </div>
 
-        <!-- Sub-Step Navigation Pills -->
-        <div class="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-2xs flex items-center gap-1 text-xs font-semibold">
+        <!-- Sub-Step Navigation Tabs (Step 1: Medications First · Step 2: Optional Upload) -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-1.5 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 text-sm font-semibold">
           <button
             type="button"
             (click)="setWizardStep(1)"
             [class.bg-teal-700]="wizardStep() === 1"
             [class.text-white]="wizardStep() === 1"
-            [class.text-slate-600]="wizardStep() !== 1"
-            class="flex-1 py-2.5 px-3 rounded-xl transition-colors text-center cursor-pointer">
-            Step 1: Upload Records &amp; DNA Profile ({{ loadedDocuments().length }})
+            [class.text-slate-700]="wizardStep() !== 1"
+            class="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl transition-colors text-center cursor-pointer">
+            Step 1: Enter Your Medications ({{ currentMedications().length }})
           </button>
           <button
             type="button"
             (click)="setWizardStep(2)"
             [class.bg-teal-700]="wizardStep() === 2"
             [class.text-white]="wizardStep() === 2"
-            [class.text-slate-600]="wizardStep() !== 2"
-            class="flex-1 py-2.5 px-3 rounded-xl transition-colors text-center cursor-pointer">
-            Step 2: Add or Review Medicines ({{ currentMedications().length }})
-          </button>
-          <button
-            type="button"
-            (click)="setWizardStep(3)"
-            [class.bg-teal-700]="wizardStep() === 3"
-            [class.text-white]="wizardStep() === 3"
-            [class.text-slate-600]="wizardStep() !== 3"
-            class="flex-1 py-2.5 px-3 rounded-xl transition-colors text-center cursor-pointer">
-            Step 3: Confirm &amp; Check
+            [class.text-slate-700]="wizardStep() !== 2"
+            class="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl transition-colors text-center cursor-pointer">
+            Step 2: Personalize With DNA / Records — Optional ({{ loadedDocuments().length }})
           </button>
         </div>
 
-        <!-- STEP 1 CONTENT: UPLOAD RECORDS & DNA PROFILE -->
-        @if (wizardStep() === 1) {
+        <!-- STEP 2 CONTENT: OPTIONAL DNA & MEDICAL RECORD UPLOAD -->
+        @if (wizardStep() === 2) {
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
-            <div>
-              <h2 class="text-lg font-bold text-slate-900">Step 1: Upload Your DNA Reports &amp; Medical Records</h2>
-              <p class="text-xs sm:text-sm text-slate-600 mt-1">
-                Upload your pharmacogenomics DNA test (from OneOme, GeneSight, 23andMe, Ancestry, etc.) or clinic summaries. Any active medications identified in your records will automatically be populated for review in Step 2.
-              </p>
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-100">
+              <div>
+                <div class="text-xs font-bold uppercase tracking-wider text-teal-800">Optional Step</div>
+                <h2 class="text-xl font-bold text-slate-900 mt-0.5">Step 2: Personalize Your Screening (Optional)</h2>
+                <p class="text-sm sm:text-base text-slate-600 mt-1">
+                  If you have a pharmacogenomic DNA test (ClarityX, Sequencing.com, OneOme, GeneSight, 23andMe, Ancestry) or PDF medical record, upload it here. Uploaded files are parsed locally in your browser.
+                </p>
+              </div>
+              <button
+                type="button"
+                (click)="skipOptionalUploadToFreeResults()"
+                class="min-h-[46px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer">
+                <span>Skip This Step &mdash; View Free Results</span>
+                <mat-icon class="text-base">arrow_forward</mat-icon>
+              </button>
             </div>
 
             <!-- Friendly Drag & Drop Zone with Multi-Upload Support -->
@@ -1217,8 +1397,8 @@
                     <span><strong>Multiple uploads:</strong> Additional files append and keep previous records</span>
                   </div>
                   <div class="flex items-center space-x-1">
-                    <mat-icon class="text-xs text-emerald-600">lock</mat-icon>
-                    <span>100% Private in Browser</span>
+                    <mat-icon class="text-xs text-teal-700">lock</mat-icon>
+                    <span>Files parsed locally in your browser</span>
                   </div>
                 </div>
               }
@@ -1396,26 +1576,32 @@
               </div>
             </details>
 
-            <!-- Step 1 Navigation -->
-            <div class="pt-4 border-t border-slate-100 flex justify-end">
+            <!-- Step 2 Navigation -->
+            <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <button
                 type="button"
-                (click)="setWizardStep(2)"
-                class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer">
-                <span>Continue to Step 2: Add or Review Medicines</span>
+                (click)="setWizardStep(1)"
+                class="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer">
+                &larr; Back to Step 1: Medications
+              </button>
+              <button
+                type="button"
+                (click)="skipOptionalUploadToFreeResults()"
+                class="min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs transition-colors flex items-center justify-center space-x-1.5 cursor-pointer">
+                <span>{{ loadedDocuments().length > 0 ? 'Continue to Step 3: View Free Results' : 'Skip This Step — View Free Results' }}</span>
                 <mat-icon class="text-base">arrow_forward</mat-icon>
               </button>
             </div>
           </div>
         }
 
-        <!-- STEP 2 CONTENT: ADD OR REVIEW MEDICINES -->
-        @if (wizardStep() === 2) {
+        <!-- STEP 1 CONTENT: ENTER YOUR MEDICATIONS (IMMEDIATE MANUAL ENTRY) -->
+        @if (wizardStep() === 1) {
           <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
             <div>
-              <h2 class="text-lg font-bold text-slate-900">Step 2: Add or Review Your Medications</h2>
-              <p class="text-xs sm:text-sm text-slate-600 mt-1">
-                Review any medications identified from your uploaded records, and add any additional prescription medicines, over-the-counter medicines, or herbal supplements you take.
+              <h2 class="text-xl font-bold text-slate-900">Step 1: Enter Your Medications</h2>
+              <p class="text-sm sm:text-base text-slate-600 mt-1">
+                Add any prescription medicines, over-the-counter medicines, or supplements you want to review. No DNA report or medical record is required.
               </p>
             </div>
 
@@ -1627,19 +1813,19 @@
               }
             </div>
 
-            <!-- Step 2 Navigation -->
-            <div class="pt-4 border-t border-slate-100 flex items-center justify-between">
+            <!-- Step 1 Navigation -->
+            <div class="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <button
                 type="button"
-                (click)="setWizardStep(1)"
-                class="px-4 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-medium cursor-pointer">
-                ← Back to Upload Records
+                (click)="setWizardStep(2)"
+                class="min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-800 text-sm font-semibold cursor-pointer">
+                Step 2: Add DNA or Medical Records (Optional) &rarr;
               </button>
               <button
                 type="button"
-                (click)="setWizardStep(3)"
-                class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm shadow-xs transition-colors flex items-center space-x-1.5 cursor-pointer">
-                <span>Continue to Step 3: Confirm</span>
+                (click)="skipOptionalUploadToFreeResults()"
+                class="min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm shadow-xs transition-colors flex items-center justify-center space-x-1.5 cursor-pointer">
+                <span>View Free Results Now</span>
                 <mat-icon class="text-base">arrow_forward</mat-icon>
               </button>
             </div>
@@ -2524,7 +2710,7 @@
                 <span>Live FDA FAERS / AEMS Connected</span>
               </span>
               <span class="px-2.5 py-0.5 rounded-full bg-white/15 text-slate-100 text-[11px] font-mono border border-white/20">
-                FDA API Key Active: {{ liveDbStats()?.apiKey || 'qtUlQb1BFGc4GepRZZLlyd8re29SFjp4QaJr4oix' }}
+                {{ liveDbStats()?.liveFaersApiKeyActive ? 'openFDA Authenticated Proxy Active' : 'openFDA Public Proxy Active' }}
               </span>
               <span class="px-2 py-0.5 rounded-full bg-white/10 text-slate-200 text-[11px] font-mono border border-white/10">
                 Moore, Glenmullen &amp; Furberg (PLoS ONE 2010) Algorithm
@@ -6962,39 +7148,36 @@
             </button>
           }
 
-          <!-- Secondary Actions: Preview & Demo Testing -->
+            <!-- Secondary Actions: Preview & Dev-Only Simulation -->
           <div class="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-xs">
             <button
               type="button"
-              (click)="closeStripePurchaseModal(); openDoctorReportModal()"
+              (click)="closeStripePurchaseModal(); openDoctorReportModal('patient_summary')"
               class="text-teal-800 hover:text-teal-950 font-semibold underline underline-offset-2 cursor-pointer py-1">
-              Preview On-Screen Sample First
+              Preview Sample Layout First
             </button>
 
-            <!-- Test Mode Helper for Evaluator Convenience -->
-            <button
-              type="button"
-              (click)="payment.unlockReportForTesting()"
-              class="text-slate-500 hover:text-slate-800 text-[11px] font-medium flex items-center space-x-1 cursor-pointer py-1 px-2 rounded hover:bg-slate-100 transition-colors"
-              title="Instantly simulates a successful checkout for evaluation">
-              <mat-icon class="text-xs text-emerald-600">check_circle</mat-icon>
-              <span>Simulate Test Payment (Demo)</span>
-            </button>
+            <!-- Strictly hidden in production: only shown when backend explicitly enables dev simulation -->
+            @if (payment.stripeConfig()?.devSimulationAllowed) {
+              <button
+                type="button"
+                (click)="payment.unlockReportForTesting()"
+                class="text-slate-500 hover:text-slate-800 text-[11px] font-medium flex items-center space-x-1 cursor-pointer py-1 px-2 rounded hover:bg-slate-100 transition-colors">
+                <mat-icon class="text-xs text-teal-700">build</mat-icon>
+                <span>Dev-Only Simulated Unlock</span>
+              </button>
+            }
           </div>
 
-          <!-- Trust & Security Badges -->
-          <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500">
+          <!-- Trust & Payment Terms -->
+          <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-600">
             <div class="flex items-center space-x-1">
-              <mat-icon class="text-xs text-emerald-600">shield</mat-icon>
-              <span>Encrypted Checkout</span>
+              <mat-icon class="text-sm text-teal-700">credit_card</mat-icon>
+              <span>{{ pricing.displayFull }} One-Time Payment</span>
             </div>
             <div class="flex items-center space-x-1">
-              <mat-icon class="text-xs text-teal-700">credit_card</mat-icon>
-              <span>Powered by Stripe</span>
-            </div>
-            <div class="flex items-center space-x-1">
-              <mat-icon class="text-xs text-slate-400">lock</mat-icon>
-              <span>Stripe Hosted Payment</span>
+              <mat-icon class="text-sm text-slate-500">lock</mat-icon>
+              <span>Stripe Hosted Checkout &middot; No Subscription</span>
             </div>
           </div>
         </div>
