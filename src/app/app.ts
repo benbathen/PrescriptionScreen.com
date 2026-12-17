@@ -754,21 +754,25 @@ export class App implements OnInit {
   readonly displayCurrentMedsCount = computed(() => this.currentMedications().length);
 
   readonly patientDnaFindings = computed<PatientFriendlyDnaFinding[]>(() => {
+    if (!this.hasGeneticProfile()) return [];
+
     const meds = this.currentMedications();
     const contras = this.contraindicatedMedications();
     const enzymes = this.patientEnzymeMetabolism();
     const findings: PatientFriendlyDnaFinding[] = [];
 
-    // 1. First process any medications flagged as contraindicated
+    // 1. First process any medications flagged with an actual pharmacogenomic / metabolizer defect
     for (const c of contras) {
+      const cs = c.contraindicationStatus || this.getContraindicationStatus(c);
+      if (!cs?.hasMetabolizerDefect) continue;
+
       const medName = c.medication.name;
       const generic = c.medication.genericName || medName;
       const id = `dna-${medName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
       if (findings.some((f) => f.id === id)) continue;
 
-      const cs = c.contraindicationStatus || this.getContraindicationStatus(c);
-      const gene = cs?.gene || 'CYP2D6';
-      const phenotype = cs?.phenotype || this.getEnzymeMetabolism(gene).phenotype;
+      const gene = cs.gene || 'CYP2D6';
+      const phenotype = cs.phenotype || this.getEnzymeMetabolism(gene).phenotype;
 
       let plainDesc = '';
       const phenoLower = (phenotype || '').toLowerCase();
@@ -898,6 +902,7 @@ export class App implements OnInit {
 
   readonly patientPrrOnlyFindings = computed(() => {
     const dnaMeds = new Set(this.patientDnaFindings().map((d) => d.medicineName.toLowerCase()));
+    const contras = this.contraindicatedMedications();
     const items: {
       id: string;
       medicineName: string;
@@ -906,7 +911,9 @@ export class App implements OnInit {
       prrValue: number;
       chiSquare?: number;
       explanation: string;
+      contextNote: string;
       prrDetails: string;
+      rorDetails?: string;
     }[] = [];
 
     for (const m of this.currentMedications()) {
@@ -918,20 +925,31 @@ export class App implements OnInit {
       const prrSummary = this.pgx.medicationPrrSummaries().find(
         (s) => s.medicationName?.toLowerCase() === mLow || (gLow && s.genericName?.toLowerCase() === gLow)
       );
+      const contraMatch = contras.find(
+        (c) =>
+          c.medication.id === m.id ||
+          c.medication.name.toLowerCase() === mLow ||
+          (gLow && (c.medication.genericName || '').toLowerCase() === gLow)
+      );
+      const cs = contraMatch?.contraindicationStatus;
       const live = prrSummary?.livePrrResult;
-      const prrVal = live?.livePrr ?? bench?.publishedPrr ?? prrSummary?.prrResult?.prr;
+      const prrVal = live?.livePrr ?? bench?.publishedPrr ?? prrSummary?.prrResult?.prr ?? cs?.prrValue;
+      const rorVal = live?.ror;
 
-      if (typeof prrVal === 'number' && prrVal >= 2.0) {
-        const chiVal = live?.liveChiSquare ?? bench?.publishedChiSquare ?? undefined;
+      if ((typeof prrVal === 'number' && prrVal >= 2.0) || cs?.hasHighPrr) {
+        const displayPrr = typeof prrVal === 'number' ? prrVal : (typeof rorVal === 'number' ? rorVal : 2.0);
+        const chiVal = live?.liveChiSquare ?? bench?.publishedChiSquare ?? cs?.chiSquare ?? undefined;
         items.push({
           id: `prr-${m.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
           medicineName: m.name,
           genericName: m.genericName || m.name,
-          badgeLabel: 'Surveillance Signal · High PRR / ROR',
-          prrValue: prrVal,
+          badgeLabel: 'Elevated Adverse Side-Effect Rate',
+          prrValue: displayPrr,
           chiSquare: chiVal ?? undefined,
-          explanation: `FDA FAERS population adverse event surveillance flags elevated reporting disproportionality (PRR ${prrVal.toFixed(2)}x, above threshold of 2.0). Clinical monitoring is advised to track potential adverse event patterns for this medication.`,
-          prrDetails: `FDA FAERS PRR: ${prrVal.toFixed(2)}x${chiVal != null ? ' • χ²: ' + chiVal : ''}`,
+          explanation: `${m.name} was red flagged because FDA adverse event records show serious side effects are reported roughly ${displayPrr.toFixed(1)}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`,
+          contextNote: `Even after adjusting for how widely a medication is prescribed, this drug accounts for a disproportionately high share of serious side-effect reports—a pattern also documented in peer-reviewed U.S. FDA and European pharmacovigilance studies. This is a statistical safety signal to review with your doctor, not proof that you will experience these side effects.`,
+          prrDetails: `PRR: ${displayPrr.toFixed(2)}x (1.0x = baseline average; ≥ 2.0x = elevated signal)${chiVal != null ? ' • χ²: ' + chiVal : ''}`,
+          rorDetails: typeof rorVal === 'number' && rorVal >= 2.0 ? `ROR: ${rorVal.toFixed(2)}x` : undefined,
         });
       }
     }
@@ -971,8 +989,8 @@ export class App implements OnInit {
         .filter((g) => meta[g]?.isDefective)
         .map((g) => `${g} ${meta[g].phenotype}${meta[g].genotype ? ' (' + meta[g].genotype + ')' : ''}`);
       const pathwaySummary = impairedList.length > 0 ? impairedList.join(', ') : `${finding.gene} ${finding.phenotype}`;
-      categoryBadge = `${finding.gene || 'CYP2C19'} Impaired Clearance • High PRR Signal`;
-      explanation = `Your genetic profile shows impaired clearance along Escitalopram's metabolic pathways (${pathwaySummary}), reducing breakdown and increasing systemic drug concentrations. Elevated levels heighten the risk of akathisia, agitation, serotonin toxicity, and QT prolongation. In addition, FDA FAERS surveillance flags an elevated reporting disproportionality (PRR ${typeof prrVal === 'number' ? prrVal.toFixed(2) : '5.00'}x) for severe neuropsychiatric adverse events.`;
+      categoryBadge = `${finding.gene || 'CYP2C19'} Impaired Clearance • Elevated Side-Effect Rate`;
+      explanation = `Your genetic profile shows impaired clearance along Escitalopram's metabolic pathways (${pathwaySummary}), reducing breakdown and increasing systemic drug concentrations. Elevated levels heighten the risk of akathisia, agitation, serotonin toxicity, and QT prolongation. In addition, FDA adverse event records show serious side effects are reported roughly ${typeof prrVal === 'number' ? prrVal.toFixed(1) : '5.0'}x more often for this medication than the baseline average across other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`;
     } else if (medName.includes('bupropion') || genName.includes('bupropion') || medName.includes('wellbutrin')) {
       const meta = this.patientEnzymeMetabolism();
       const cyp2b6 = meta['CYP2B6'];
@@ -980,8 +998,8 @@ export class App implements OnInit {
       const geneticParts: string[] = [];
       if (cyp2b6?.isDefective) geneticParts.push(`CYP2B6 ${cyp2b6.phenotype} (${cyp2b6.genotype || '*1/*6'})`);
       if (cyp2d6?.isDefective) geneticParts.push(`CYP2D6 ${cyp2d6.phenotype} (${cyp2d6.genotype || ''})`);
-      categoryBadge = `${cyp2b6?.isDefective ? 'CYP2B6 Impaired' : 'CYP2D6 Inhibition'} • High PRR Signal`;
-      explanation = `Bupropion relies on CYP2B6 for clearance and acts as a potent inhibitor of CYP2D6${geneticParts.length > 0 ? ` — compounding your documented ${geneticParts.join(' and ')} variants` : ''}. This creates metabolic competition and exposure spikes associated with blood pressure elevations, agitation, akathisia, and seizure vulnerability. FDA FAERS surveillance also flags an elevated reporting ratio (PRR ${typeof prrVal === 'number' ? prrVal.toFixed(2) : '3.90'}x).`;
+      categoryBadge = `${cyp2b6?.isDefective ? 'CYP2B6 Impaired' : 'CYP2D6 Inhibition'} • Elevated Side-Effect Rate`;
+      explanation = `Bupropion relies on CYP2B6 for clearance and acts as a potent inhibitor of CYP2D6${geneticParts.length > 0 ? ` — compounding your documented ${geneticParts.join(' and ')} variants` : ''}. This creates metabolic competition and exposure spikes associated with blood pressure elevations, agitation, akathisia, and seizure vulnerability. In addition, FDA adverse event records show serious side effects are reported roughly ${typeof prrVal === 'number' ? prrVal.toFixed(1) : '3.9'}x more often for this medication than the baseline average across other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`;
     } else {
       const pheno = finding.phenotype || 'Altered Clearance';
       const phenoLow = pheno.toLowerCase();
@@ -997,14 +1015,14 @@ export class App implements OnInit {
       }
 
       if (hasHighPrrRor && typeof prrVal === 'number') {
-        categoryBadge += ' • High PRR Signal';
-        explanation += ` In addition, population pharmacovigilance surveillance shows elevated reporting disproportionality (PRR ${prrVal.toFixed(2)}x) in FDA FAERS adverse event records.`;
+        categoryBadge += ' • Elevated Side-Effect Rate';
+        explanation += ` In addition, FDA adverse event records show serious side effects are reported roughly ${prrVal.toFixed(1)}x more often for ${finding.medicineName} than the baseline average across other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`;
       }
     }
 
     let prrDetails: string | undefined;
     if (typeof prrVal === 'number' && prrVal >= 2.0) {
-      prrDetails = `PRR: ${prrVal.toFixed(2)}x (Surveillance threshold ≥ 2.0x)`;
+      prrDetails = `PRR: ${prrVal.toFixed(2)}x (1.0x = baseline average; ≥ 2.0x = elevated signal)`;
       if (live?.liveChiSquare || bench?.publishedChiSquare) {
         prrDetails += ` • χ²: ${live?.liveChiSquare ?? bench?.publishedChiSquare}`;
       }

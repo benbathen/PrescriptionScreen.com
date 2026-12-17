@@ -602,7 +602,7 @@
                     @if (flag.hasHighPrrRor) {
                       <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
                         <mat-icon class="text-xs">trending_up</mat-icon>
-                        <span>High PRR / ROR</span>
+                        <span>Elevated Side-Effect Rate</span>
                       </span>
                     }
                   </div>
@@ -643,19 +643,24 @@
                         {{ flag.explanation }}
                       </p>
                       @if (flag.prrDetails) {
-                        <div class="mt-2 pt-2 border-t border-red-200/60 flex flex-wrap items-center gap-2 text-[11px] text-red-800">
-                          <span class="font-semibold flex items-center gap-1">
-                            <mat-icon class="text-xs">query_stats</mat-icon>
-                            Surveillance Signal:
-                          </span>
-                          <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
-                            {{ flag.prrDetails }}
-                          </span>
-                          @if (flag.rorDetails) {
-                            <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
-                              {{ flag.rorDetails }}
+                        <div class="mt-2 pt-2 border-t border-red-200/60 space-y-1 text-[11px] text-red-800">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-semibold flex items-center gap-1">
+                              <mat-icon class="text-xs">query_stats</mat-icon>
+                              FDA Safety Data:
                             </span>
-                          }
+                            <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                              {{ flag.prrDetails }}
+                            </span>
+                            @if (flag.rorDetails) {
+                              <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                                {{ flag.rorDetails }}
+                              </span>
+                            }
+                          </div>
+                          <p class="text-[11px] text-red-800/80 leading-snug">
+                            PRR (Proportional Reporting Ratio) compares this drug&rsquo;s share of serious reports to the baseline average of all other prescription drugs (1.0x = average).
+                          </p>
                         </div>
                       }
                     </div>
@@ -828,8 +833,8 @@
                     <mat-icon class="text-xs text-red-600">flag</mat-icon>
                     <span>RED FLAGGED &bull; {{ prrFinding.badgeLabel }}</span>
                   </span>
-                  <span class="text-xs font-mono font-medium text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
-                    PRR {{ prrFinding.prrValue.toFixed(2) }}x (Threshold ≥ 2.0x)
+                  <span class="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded">
+                    {{ prrFinding.prrValue.toFixed(1) }}x Baseline Average
                   </span>
                 </div>
 
@@ -837,11 +842,11 @@
                   <h3 class="text-xl font-bold text-slate-900 flex items-center gap-2">
                     <span>{{ prrFinding.medicineName }}</span>
                     <span class="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">
-                      Surveillance Alert
+                      Higher Side-Effect Rate
                     </span>
                   </h3>
                   <p class="text-sm text-slate-600 mt-1">
-                    Population surveillance records indicate a disproportionately high adverse event reporting rate.
+                    Serious side effects are reported at a disproportionately higher rate for this medication than the baseline average across other prescription drugs.
                   </p>
                 </div>
 
@@ -849,24 +854,37 @@
                   <div class="w-7 h-7 rounded-lg bg-red-100 text-red-700 flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
                     <mat-icon class="text-base text-red-600">report_problem</mat-icon>
                   </div>
-                  <div class="space-y-1.5 flex-1">
+                  <div class="space-y-2 flex-1">
                     <div class="flex items-center justify-between flex-wrap gap-1.5">
                       <span class="font-bold text-red-900">Why this medication is red flagged:</span>
                       <span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-red-200/80 text-red-900">
-                        High Disproportionality Signal
+                        Disproportionately High Side-Effect Rate
                       </span>
                     </div>
                     <p class="text-red-900/95 font-medium leading-relaxed">
                       {{ prrFinding.explanation }}
                     </p>
-                    <div class="mt-2 pt-2 border-t border-red-200/60 flex items-center gap-2 text-[11px] text-red-800">
-                      <span class="font-semibold flex items-center gap-1">
-                        <mat-icon class="text-xs">query_stats</mat-icon>
-                        Metrics:
-                      </span>
-                      <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
-                        {{ prrFinding.prrDetails }}
-                      </span>
+                    <p class="text-red-900/85 text-xs leading-relaxed">
+                      {{ prrFinding.contextNote }}
+                    </p>
+                    <div class="mt-2 pt-2 border-t border-red-200/60 space-y-1 text-[11px] text-red-800">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold flex items-center gap-1">
+                          <mat-icon class="text-xs">query_stats</mat-icon>
+                          FDA Safety Data:
+                        </span>
+                        <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                          {{ prrFinding.prrDetails }}
+                        </span>
+                        @if (prrFinding.rorDetails) {
+                          <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                            {{ prrFinding.rorDetails }}
+                          </span>
+                        }
+                      </div>
+                      <p class="text-[11px] text-red-800/80 leading-snug">
+                        PRR (Proportional Reporting Ratio) compares this medication&rsquo;s share of serious adverse event reports to the baseline average of all other prescription drugs (1.0x = average).
+                      </p>
                     </div>
                   </div>
                 </div>

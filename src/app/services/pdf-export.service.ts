@@ -1083,22 +1083,25 @@ export class PdfExportService {
       }
 
       const lowerComb = `${m.name} ${m.genericName || ''}`.toLowerCase();
-      let recommendation =
-        'Evaluate dose reduction or alternative therapy utilizing an unimpaired hepatic clearance pathway; do not discontinue abruptly without physician supervision.';
-      if (lowerComb.includes('bupropion') || lowerComb.includes('wellbutrin')) {
-        recommendation =
-          'Review CYP2B6 clearance deficit and potent CYP2D6 phenoconversion risk. Avoid combining with CYP2D6 substrates; evaluate non-CYP2B6/2D6 alternatives with prescriber.';
-      } else if (
-        lowerComb.includes('escitalopram') ||
-        lowerComb.includes('lexapro') ||
-        lowerComb.includes('citalopram') ||
-        lowerComb.includes('fluoxetine') ||
-        lowerComb.includes('prozac') ||
-        lowerComb.includes('paroxetine') ||
-        lowerComb.includes('sertraline')
-      ) {
-        recommendation =
-          'CPIC Level A: Reduce dose by >=50% or switch to an antidepressant not cleared by CYP2C19/CYP2D6 (e.g., Desvenlafaxine) using a gradual physician-supervised taper.';
+      let recommendation = cs?.hasMetabolizerDefect
+        ? 'Evaluate dose reduction or alternative therapy utilizing an unimpaired hepatic clearance pathway; do not discontinue abruptly without physician supervision.'
+        : 'Monitor closely for reported adverse reactions and review risk-benefit profile and symptom history with prescribing physician; do not discontinue abruptly without medical supervision.';
+      if (cs?.hasMetabolizerDefect) {
+        if (lowerComb.includes('bupropion') || lowerComb.includes('wellbutrin')) {
+          recommendation =
+            'Review CYP2B6 clearance deficit and potent CYP2D6 phenoconversion risk. Avoid combining with CYP2D6 substrates; evaluate non-CYP2B6/2D6 alternatives with prescriber.';
+        } else if (
+          lowerComb.includes('escitalopram') ||
+          lowerComb.includes('lexapro') ||
+          lowerComb.includes('citalopram') ||
+          lowerComb.includes('fluoxetine') ||
+          lowerComb.includes('prozac') ||
+          lowerComb.includes('paroxetine') ||
+          lowerComb.includes('sertraline')
+        ) {
+          recommendation =
+            'CPIC Level A: Reduce dose by >=50% or switch to an antidepressant not cleared by CYP2C19/CYP2D6 (e.g., Desvenlafaxine) using a gradual physician-supervised taper.';
+        }
       }
 
       cards.push({
