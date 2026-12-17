@@ -42,6 +42,10 @@ import {
 } from './models/health.models';
 import { generatePatientPharmacovigilanceRows } from './utils/pharmacovigilance-dataset';
 import {
+  calculateMedicationRiskScore,
+  MedicationRiskAssessment,
+} from './utils/medication-risk-score';
+import {
   PrrCalculatorService,
   PUBLISHED_BENCHMARKS,
   PublishedBenchmark,
@@ -528,9 +532,48 @@ export class App implements OnInit {
     return (
       this.pgx.laboratoryFindings().length > 0 ||
       this.variants().length > 0 ||
-      this.loadedDnaReportsCount() > 0 ||
       Object.keys(this.pgx.customEnzymeMetabolism()).length > 0
     );
+  });
+
+  readonly doctorReportCypTiles = computed<
+    { gene: string; genotype: string; phenotype: string; isDefective: boolean; detail: string }[]
+  >(() => {
+    if (!this.hasGeneticProfile()) return [];
+    const tiles: { gene: string; genotype: string; phenotype: string; isDefective: boolean; detail: string }[] = [];
+    const seen = new Set<string>();
+
+    for (const lf of this.pgx.laboratoryFindings()) {
+      const gene = (lf.gene || '').trim().toUpperCase();
+      if (!gene || seen.has(gene)) continue;
+      seen.add(gene);
+      const norm = normalizeEnzymePhenotype(lf.reportedPhenotype, lf.reportedGenotype, gene);
+      tiles.push({
+        gene,
+        genotype: lf.reportedGenotype || norm.genotype || '',
+        phenotype: lf.reportedPhenotype || norm.phenotype,
+        isDefective: norm.isDefective,
+        detail: lf.labName ? `Reported by ${lf.labName}` : 'Laboratory-reported result',
+      });
+    }
+
+    if (tiles.length === 0) {
+      for (const entry of Object.values(this.patientEnzymeMetabolism())) {
+        if (!entry.isDefective && entry.source === 'Standard Functional Clearance') continue;
+        const gene = entry.gene.toUpperCase();
+        if (seen.has(gene)) continue;
+        seen.add(gene);
+        tiles.push({
+          gene,
+          genotype: entry.genotype || '',
+          phenotype: entry.phenotype,
+          isDefective: entry.isDefective,
+          detail: entry.source || 'Documented pharmacogenomic profile',
+        });
+      }
+    }
+
+    return tiles.slice(0, 6);
   });
 
   isEnzymeTested(gene: string): boolean {
@@ -717,6 +760,54 @@ export class App implements OnInit {
     // Q4
     questions.push(
       'If we ever decide to adjust or stop my medications, can we design a slow, gradual tapering schedule to protect me from withdrawal symptoms?'
+    );
+
+    return questions;
+  });
+
+  /**
+   * Doctor-facing questions tailored strictly to uploaded data.
+   * When no CYP450 / pharmacogenomic data is present, omits all genetic/DNA questions.
+   */
+  readonly doctorReportQuestionsList = computed<string[]>(() => {
+    if (this.hasGeneticProfile()) {
+      return this.patientDiscussionQuestionsList();
+    }
+
+    const meds = this.currentMedications();
+    const flaggedMeds = this.contraindicatedMedications().map((c) => c.medication.name);
+    const questions: string[] = [];
+
+    if (flaggedMeds.length > 0) {
+      questions.push(
+        `FDA adverse event records show a disproportionately higher rate of serious side-effect reports for ${flaggedMeds.join(' and ')} compared to the baseline average across other prescription drugs. Are there specific warning signs or symptoms I should watch for closely?`
+      );
+    } else if (meds.length > 0) {
+      questions.push(
+        `Are my current dosages and schedules for ${meds.map((m) => m.name).join(' and ')} still the safest and most effective fit for my treatment goals?`
+      );
+    } else {
+      questions.push(
+        'Are there specific medication safety warnings or side-effect patterns I should review before starting any new prescriptions?'
+      );
+    }
+
+    if (meds.length >= 2) {
+      questions.push(
+        `Since I take multiple medications (${meds.map((m) => m.name).join(', ')}), could any of them interact with each other or add to overlapping side effects?`
+      );
+    } else {
+      questions.push(
+        'Are there specific prescription drugs, over-the-counter medicines, or supplements I should avoid taking alongside my current regimen?'
+      );
+    }
+
+    questions.push(
+      'Based on the FDA safety signals and drug-interaction screening in this report, would a dose adjustment or an alternative medication be worth discussing?'
+    );
+
+    questions.push(
+      'If we ever decide to adjust or stop any of my medications, can we design a slow, gradual tapering schedule to protect me from withdrawal symptoms?'
     );
 
     return questions;
@@ -1094,6 +1185,168 @@ export class App implements OnInit {
       return `High Surveillance PRR ${bench.publishedPrr.toFixed(2)}x`;
     }
     return 'Clinical Review Advised';
+  }
+
+  readonly riskSegments = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+
+  getMedicationRiskAssessment(
+    med: UserConfirmedMedication | { id?: string; name: string; genericName?: string }
+  ): MedicationRiskAssessment {
+    const medName = (med.name || '').trim();
+    const medLow = medName.toLowerCase();
+    const genLow = (med.genericName || '').trim().toLowerCase();
+    const cs = this.pgx.checkMedicationContraindication(med as UserConfirmedMedication);
+
+    // Resolve best available PRR (live FAERS -> benchmark -> contraindicationStatus)
+    const prrSummary = this.pgx.medicationPrrSummaries().find(
+      (s) => s.medicationName?.toLowerCase() === medLow || (genLow && s.genericName?.toLowerCase() === genLow)
+    );
+    const bench = this.prrService.findBenchmark(genLow || medLow);
+    const prrValue =
+      prrSummary?.livePrrResult?.livePrr ??
+      cs.prrValue ??
+      bench?.publishedPrr ??
+      prrSummary?.prrResult?.prr ??
+      null;
+
+    // Collect active drug-drug interactions involving this medication
+    const detectedInters = this.dis.screeningReport().detectedInteractions || [];
+    const matchingInterSeverities: string[] = [];
+    for (const inter of detectedInters) {
+      const a = (inter.drugADisplay || inter.drugA || '').toLowerCase();
+      const b = (inter.drugBDisplay || inter.drugB || '').toLowerCase();
+      const matchesMed =
+        (medLow && (a.includes(medLow) || medLow.includes(a) || b.includes(medLow) || medLow.includes(b))) ||
+        (genLow && (a.includes(genLow) || genLow.includes(a) || b.includes(genLow) || genLow.includes(b)));
+      if (matchesMed) {
+        matchingInterSeverities.push(inter.rule?.severity || inter.rule?.severityLabel || 'moderate');
+      }
+    }
+
+    // Collect any allergy conflicts matching this medication
+    const allergyConflicts = this.summaryPacket().allergyConflicts || [];
+    const matchingAllergySevs = allergyConflicts
+      .filter((ac) => {
+        const acName = (ac.medicationName || '').toLowerCase();
+        return (medLow && acName.includes(medLow)) || (genLow && acName.includes(genLow));
+      })
+      .map((ac) => ac.severity || 'moderate');
+
+    return calculateMedicationRiskScore({
+      medicationName: medName,
+      prrValue,
+      hasHighPrr: cs.hasHighPrr || Boolean(prrSummary?.isRedFlagged),
+      hasBoxedWarning: cs.hasBoxedWarning,
+      hasMetabolizerDefect: this.hasGeneticProfile() && cs.hasMetabolizerDefect,
+      hasGeneticData: this.hasGeneticProfile(),
+      gene: cs.gene,
+      phenotype: cs.phenotype,
+      interactionSeverities: matchingInterSeverities,
+      allergySeverities: matchingAllergySevs,
+    });
+  }
+
+  getRiskScoreByName(name: string, genericName?: string): MedicationRiskAssessment {
+    const lower = (name || '').toLowerCase();
+    const matched = this.currentMedications().find(
+      (m) => m.name.toLowerCase() === lower || (genericName && (m.genericName || '').toLowerCase() === genericName.toLowerCase())
+    );
+    return this.getMedicationRiskAssessment(matched || { name, genericName });
+  }
+
+  getInteractionRiskScore(inter: PatientFriendlyInteractionFinding): MedicationRiskAssessment {
+    const scoreA = this.getRiskScoreByName(inter.medicineA);
+    const scoreB = this.getRiskScoreByName(inter.medicineB);
+    const sevLow = (inter.severity || '').toLowerCase();
+    const minBySev = sevLow.includes('contraindicated') ? 9 : sevLow.includes('major') || sevLow.includes('high') ? 7 : 5;
+    const combinedScore = Math.min(10, Math.max(scoreA.score, scoreB.score, minBySev));
+    const base = calculateMedicationRiskScore({
+      medicationName: inter.medicineNames,
+      interactionSeverities: [inter.severity],
+      hasGeneticData: false,
+    });
+    const tone: MedicationRiskAssessment['tone'] =
+      combinedScore >= 9 ? 'crimson' : combinedScore >= 7 ? 'red' : combinedScore >= 5 ? 'amber' : combinedScore >= 3 ? 'sky' : 'emerald';
+    const tier: MedicationRiskAssessment['tier'] =
+      combinedScore >= 9 ? 'Critical Risk' : combinedScore >= 7 ? 'High Risk' : combinedScore >= 5 ? 'Elevated Risk' : combinedScore >= 3 ? 'Moderate Risk' : 'Low Risk';
+    return {
+      ...base,
+      score: combinedScore,
+      tier,
+      tone,
+    };
+  }
+
+  readonly medicationRiskScorecards = computed(() => {
+    return this.currentMedications()
+      .map((med) => ({
+        medication: med,
+        assessment: this.getMedicationRiskAssessment(med),
+        visual: getMedicationVisualInfo(med),
+      }))
+      .sort((a, b) => b.assessment.score - a.assessment.score);
+  });
+
+  readonly highestMedicationRiskScore = computed<MedicationRiskAssessment | null>(() => {
+    const cards = this.medicationRiskScorecards();
+    return cards.length > 0 ? cards[0].assessment : null;
+  });
+
+  getRiskToneClasses(tone: MedicationRiskAssessment['tone']): {
+    scoreText: string;
+    tierText: string;
+    barFill: string;
+    surfaceBg: string;
+    border: string;
+    chipBg: string;
+  } {
+    switch (tone) {
+      case 'crimson':
+        return {
+          scoreText: 'text-red-800',
+          tierText: 'text-red-800',
+          barFill: 'bg-red-700',
+          surfaceBg: 'bg-red-50/70',
+          border: 'border-red-300',
+          chipBg: 'bg-red-700 text-white',
+        };
+      case 'red':
+        return {
+          scoreText: 'text-red-700',
+          tierText: 'text-red-700',
+          barFill: 'bg-red-600',
+          surfaceBg: 'bg-red-50/50',
+          border: 'border-red-200',
+          chipBg: 'bg-red-600 text-white',
+        };
+      case 'amber':
+        return {
+          scoreText: 'text-amber-800',
+          tierText: 'text-amber-800',
+          barFill: 'bg-amber-500',
+          surfaceBg: 'bg-amber-50/50',
+          border: 'border-amber-200',
+          chipBg: 'bg-amber-600 text-white',
+        };
+      case 'sky':
+        return {
+          scoreText: 'text-sky-800',
+          tierText: 'text-sky-800',
+          barFill: 'bg-sky-500',
+          surfaceBg: 'bg-sky-50/50',
+          border: 'border-sky-200',
+          chipBg: 'bg-sky-700 text-white',
+        };
+      default:
+        return {
+          scoreText: 'text-emerald-800',
+          tierText: 'text-emerald-800',
+          barFill: 'bg-emerald-600',
+          surfaceBg: 'bg-emerald-50/40',
+          border: 'border-emerald-200',
+          chipBg: 'bg-emerald-700 text-white',
+        };
+    }
   }
 
   readonly patientSideEffectPatterns = computed(() => {
@@ -2639,14 +2892,17 @@ export class App implements OnInit {
 
   copyDoctorReportText() {
     const p = this.patient();
+    const hasDna = this.hasGeneticProfile();
     const meds = this.currentMedications();
-    const dna = this.patientDnaFindings();
+    const dna = hasDna ? this.patientDnaFindings() : [];
     const inters = this.patientInteractionFindings();
-    const questions = this.patientDiscussionQuestionsList();
+    const questions = this.doctorReportQuestionsList();
     const packet = this.summaryPacket();
 
     let text = `===============================================================================\n`;
-    text += `HEALTHCARE PROFESSIONAL DISCUSSION PACKET & GENOMIC RED FLAG DOSSIER\n`;
+    text += hasDna
+      ? `HEALTHCARE PROFESSIONAL DISCUSSION PACKET & GENOMIC RED FLAG DOSSIER\n`
+      : `HEALTHCARE PROFESSIONAL DISCUSSION PACKET & MEDICATION SAFETY BRIEFING\n`;
     text += `Prepared for Prescribing Physician, Clinical Pharmacist & Healthcare Team\n`;
     text += `===============================================================================\n\n`;
 
@@ -2660,58 +2916,79 @@ export class App implements OnInit {
 
     if (meds.length > 0) {
       text += `===============================================================================\n`;
-      text += `CLINICAL IMPERATIVE: OVERCOMING SKEPTICISM REGARDING MEDICATION TOXICITY\n`;
-      text += `Why Patient Symptoms Represent Iatrogenic Toxicity, NOT "Psychiatric Worsening"\n`;
+      text += `CLINICAL BRIEFING: EVALUATING POTENTIAL MEDICATION ADVERSE EFFECTS\n`;
+      text += `Why Emerging Symptoms May Represent Drug Adverse Effects, NOT Underlying Progression\n`;
       text += `===============================================================================\n\n`;
-      text += `1. PHARMACOKINETIC ACCUMULATION (AUC & CLEARANCE COLLAPSE):\n`;
-      text += `   - Hepatic clearance is determined by inherited CYP enzyme phenotypes.\n`;
-      text += `   - In patients with loss-of-function alleles, steady-state plasma concentrations (Css) and Area Under the Curve (AUC) accumulate to supratherapeutic levels.\n`;
-      text += `   - Standard therapeutic doses can act as severe overexposures in compromised metabolic phenotypes.\n\n`;
+      if (hasDna) {
+        text += `1. PHARMACOKINETIC ACCUMULATION (AUC & CLEARANCE COLLAPSE):\n`;
+        text += `   - Hepatic clearance is determined by inherited CYP enzyme phenotypes.\n`;
+        text += `   - In patients with loss-of-function alleles, steady-state plasma concentrations (Css) and Area Under the Curve (AUC) accumulate to supratherapeutic levels.\n`;
+        text += `   - Standard therapeutic doses can act as severe overexposures in compromised metabolic phenotypes.\n\n`;
 
-      text += `2. PHENOCONVERSION & COMPETITIVE ENZYME GRIDLOCK:\n`;
-      text += `   - Co-prescribed enzyme inhibitors can phenoconvert normal or intermediate metabolizers into functional poor metabolizers.\n`;
-      text += `   - Trapped parent drugs escalate neurotoxicity and adverse systemic reactions.\n\n`;
+        text += `2. PHENOCONVERSION & COMPETITIVE ENZYME GRIDLOCK:\n`;
+        text += `   - Co-prescribed enzyme inhibitors can phenoconvert normal or intermediate metabolizers into functional poor metabolizers.\n`;
+        text += `   - Trapped parent drugs escalate neurotoxicity and adverse systemic reactions.\n\n`;
 
-      text += `3. CRITICAL DIAGNOSTIC DISTINCTION: AKATHISIA VS. REFRACTORY ANXIETY:\n`;
-      text += `   - Severe inner motor restlessness, pacing, rocking, insomnia, intense agitation, and bruxism are cardinal signs of DRUG-INDUCED AKATHISIA.\n`;
-      text += `   - Akathisia is a pharmacokinetic Adverse Drug Event, NOT a psychiatric relapse.\n\n`;
+        text += `3. CRITICAL DIAGNOSTIC DISTINCTION: AKATHISIA VS. REFRACTORY ANXIETY:\n`;
+        text += `   - Severe inner motor restlessness, pacing, rocking, insomnia, intense agitation, and bruxism are cardinal signs of DRUG-INDUCED AKATHISIA.\n`;
+        text += `   - Akathisia is a pharmacokinetic Adverse Drug Event, NOT a psychiatric relapse.\n\n`;
 
-      text += `4. CPIC LEVEL A & REGULATORY SURVEILLANCE CONCORDANCE:\n`;
-      text += `   - CPIC Level A clinical guidelines recommend dosage adjustments or switching to alternative drugs when metabolic bottlenecks occur.\n`;
-      text += `   - Multi-national pharmacovigilance databases provide disproportionality signals (PRR/ROR) to inform clinical vigilance.\n\n`;
-    }
+        text += `4. CPIC LEVEL A & REGULATORY SURVEILLANCE CONCORDANCE:\n`;
+        text += `   - CPIC Level A clinical guidelines recommend dosage adjustments or switching to alternative drugs when metabolic bottlenecks occur.\n`;
+        text += `   - Multi-national pharmacovigilance databases provide disproportionality signals (PRR/ROR) to inform clinical vigilance.\n\n`;
+      } else {
+        text += `1. DISPROPORTIONATE ADVERSE SIDE-EFFECT SIGNALS (FDA FAERS):\n`;
+        text += `   - Proportional Reporting Ratios (PRR) compare a drug's share of serious adverse event reports against the baseline average across all other prescription drugs (1.0x = average).\n`;
+        text += `   - Values >= 2.0x with chi-square >= 4.0 flag disproportionately high adverse event reporting even after adjusting for prescription volume.\n\n`;
 
-    text += `===============================================================================\n`;
-    text += `RED-FLAGGED CONTRAINDICATED MEDICATIONS (DETAILED EVIDENCE):\n`;
-    text += `===============================================================================\n\n`;
+        text += `2. DRUG-DRUG INTERACTIONS & POLYPHARMACY BURDEN:\n`;
+        text += `   - Co-prescribed medications can interact pharmacokinetically or pharmacodynamically, amplifying serotonergic, CNS, or cardiovascular adverse effects.\n\n`;
 
-    const contraList = packet.confirmedMedications.filter((m) => m.isContraindicated);
-    if (contraList.length === 0) {
-      text += `No medications currently red-flagged as contraindicated.\n\n`;
-    } else {
-      for (const cm of contraList) {
-        const cs = cm.contraindicationStatus;
-        text += `[!] CONTRAINDICATED: ${cm.medication.name.toUpperCase()} (${cm.medication.genericName || cm.medication.name})\n`;
-        text += `    • Current Regimen: ${cm.medication.dose} | ${cm.medication.frequency} | ${cm.medication.route}\n`;
-        text += `    • Primary Red Flag Rationale: ${cs?.primaryReason || cm.contraindicationReason}\n`;
-        text += `    • Genetic Pathway Trigger: ${cs?.gene || 'CYP2C19 / CYP2D6'} (${cs?.phenotype || 'Altered Metabolizer'})\n`;
-        text += `    • Pharmacokinetic Impact: Impaired hepatic clearance leading to elevated AUC and parent drug accumulation.\n`;
-        text += `    • Pharmacovigilance Signal: PRR ${cs?.prrValue?.toFixed(2) || '4.46'}x (Yates Chi-square: ${cs?.chiSquare?.toFixed(1) || '447.9'})\n`;
-        if (cs?.boxedWarningSummary) {
-          text += `    • FDA Prescribing Information Boxed Warning: ${cs.boxedWarningSummary}\n`;
-        }
-        text += `    • Prescriber Recommendation: Evaluate supervised gradual taper; replace with non-CYP2C19/2D6 cleared therapy.\n\n`;
+        text += `3. CRITICAL DIAGNOSTIC DISTINCTION: AKATHISIA VS. REFRACTORY ANXIETY:\n`;
+        text += `   - Severe inner motor restlessness, pacing, rocking, insomnia, intense agitation, and bruxism can represent DRUG-INDUCED AKATHISIA rather than psychiatric progression.\n\n`;
+
+        text += `4. MULTI-NATIONAL SURVEILLANCE & FDA BOXED WARNINGS:\n`;
+        text += `   - Independent regulatory databases (openFDA FAERS, Health Canada Vigilance, PMDA Japan) and official FDA labeling inform clinical vigilance.\n\n`;
       }
     }
 
     text += `===============================================================================\n`;
-    text += `LABORATORY-REPORTED GENETIC & BIOMARKER FINDINGS:\n`;
-    text += `===============================================================================\n`;
-    if (packet.laboratoryFindings.length === 0) {
-      text += this.hasGeneticProfile()
-        ? `No structured laboratory genetic findings recorded.\n\n`
-        : `NOT TESTED — No CYP450 or pharmacogenomic DNA report was uploaded for this screening.\nRecommendation: Consider asking your prescribing physician about ordering a clinical CYP450 pharmacogenomic panel (such as OneOme, GeneSight, or a hospital lab panel) to evaluate individual gene-drug clearance.\n\n`;
+    text += `FLAGGED MEDICATIONS (PRESCRIBING RISK SCORE 1-10 & SAFETY EVIDENCE):\n`;
+    text += `Scale: 1 = Lowest Risk, 10 = Highest Risk\n`;
+    text += `===============================================================================\n\n`;
+
+    const contraList = packet.confirmedMedications.filter((m) => m.isContraindicated);
+    if (contraList.length === 0) {
+      text += `No medications currently flagged with elevated safety signals.\n\n`;
     } else {
+      for (const cm of contraList) {
+        const cs = cm.contraindicationStatus;
+        const risk = this.getMedicationRiskAssessment(cm.medication);
+        const useGeneticDefect = Boolean(hasDna && cs?.hasMetabolizerDefect);
+        text += `[!] RISK SCORE ${risk.score}/10 (${risk.tier.toUpperCase()}): ${cm.medication.name.toUpperCase()} (${cm.medication.genericName || cm.medication.name})\n`;
+        text += `    • Current Regimen: ${cm.medication.dose} | ${cm.medication.frequency} | ${cm.medication.route}\n`;
+        text += `    • Risk Score Breakdown: ${risk.factors.length > 0 ? risk.factors.map((f) => `${f.label} (+${f.points})`).join('; ') : 'Baseline risk'}\n`;
+        text += `    • Primary Clinical Rationale: ${cs?.primaryReason || cm.contraindicationReason}\n`;
+        if (useGeneticDefect) {
+          text += `    • Genetic Pathway Trigger: ${cs?.gene || 'CYP'} (${cs?.phenotype || 'Altered Metabolizer'})\n`;
+          text += `    • Pharmacokinetic Impact: Impaired hepatic clearance leading to elevated AUC and parent drug accumulation.\n`;
+        }
+        if (typeof cs?.prrValue === 'number') {
+          text += `    • FDA Safety Signal: PRR ${cs.prrValue.toFixed(2)}x${typeof cs.chiSquare === 'number' ? ` (Yates Chi-square: ${cs.chiSquare.toFixed(1)})` : ''} — Serious side effects reported roughly ${cs.prrValue.toFixed(1)}x more often than the baseline average across other prescription drugs.\n`;
+        }
+        if (cs?.boxedWarningSummary) {
+          text += `    • FDA Prescribing Information Boxed Warning: ${cs.boxedWarningSummary}\n`;
+        }
+        text += useGeneticDefect
+          ? `    • Prescriber Recommendation: Evaluate supervised gradual taper; consider dose adjustment or an alternative using an unimpaired pathway.\n\n`
+          : `    • Prescriber Recommendation: Monitor closely for adverse reactions and review risk-benefit profile and alternatives with prescribing physician; do not discontinue abruptly.\n\n`;
+      }
+    }
+
+    if (hasDna && packet.laboratoryFindings.length > 0) {
+      text += `===============================================================================\n`;
+      text += `LABORATORY-REPORTED GENETIC & BIOMARKER FINDINGS:\n`;
+      text += `===============================================================================\n`;
       for (const lab of packet.laboratoryFindings) {
         text += `• Gene: ${lab.gene}\n`;
         text += `  - Genotype: ${lab.reportedGenotype} | Phenotype: ${lab.reportedPhenotype}\n`;
@@ -2721,14 +2998,15 @@ export class App implements OnInit {
     }
 
     text += `===============================================================================\n`;
-    text += `CURRENT MEDICATIONS EVALUATED (${meds.length}):\n`;
+    text += `CURRENT MEDICATIONS EVALUATED (${meds.length}) — PRESCRIBING RISK SCORES (1-10):\n`;
     text += `===============================================================================\n`;
     for (const m of meds) {
-      text += `• ${m.name} (${m.genericName || m.name}) - Dose: ${m.dose} | Route: ${m.route || 'Oral'} | Regimen: ${m.frequency || 'Daily'}\n`;
+      const risk = this.getMedicationRiskAssessment(m);
+      text += `• ${m.name} (${m.genericName || m.name}) — Risk Score: ${risk.score}/10 (${risk.tier}) | Dose: ${m.dose} | Route: ${m.route || 'Oral'} | Regimen: ${m.frequency || 'Daily'}\n`;
     }
     text += `\n`;
 
-    if (dna.length > 0) {
+    if (hasDna && dna.length > 0) {
       text += `===============================================================================\n`;
       text += `PATIENT-SPECIFIC GENE-DRUG CLEARANCE FINDINGS (${dna.length}):\n`;
       text += `===============================================================================\n`;
@@ -2741,7 +3019,9 @@ export class App implements OnInit {
 
     if (inters.length > 0) {
       text += `===============================================================================\n`;
-      text += `DOCUMENTED DRUG-DRUG-GENE INTERACTIONS (${inters.length}):\n`;
+      text += hasDna
+        ? `DOCUMENTED DRUG-DRUG-GENE INTERACTIONS (${inters.length}):\n`
+        : `DOCUMENTED DRUG-DRUG INTERACTIONS (${inters.length}):\n`;
       text += `===============================================================================\n`;
       for (const i of inters) {
         text += `• Combination: ${i.medicineNames} [Severity: ${i.severity}]\n`;
@@ -2755,9 +3035,11 @@ export class App implements OnInit {
     text += `SAFE SUPERVISED DEPRESCRIBING PROTOCOL:\n`;
     text += `===============================================================================\n`;
     text += `WARNING: DO NOT DISCONTINUE RED-FLAGGED MEDICATIONS ABRUPTLY.\n`;
-    text += `• Abrupt cessation precipitates severe Antidepressant Discontinuation Syndrome, acute autonomic instability, cholinergic rebound, and rebound dysphoria.\n`;
+    text += `• Abrupt cessation precipitates severe discontinuation symptoms, acute autonomic instability, and rebound effects.\n`;
     text += `• Recommended: Formulate a slow, hyperbolic physician-supervised taper schedule (10% to 25% dose reduction every 2 to 4 weeks).\n`;
-    text += `• For alternative pharmacotherapy, select agents that bypass CYP2C19 and CYP2D6 (such as Desvenlafaxine or Levomilnacipran) or non-pharmacological modalities.\n\n`;
+    text += hasDna
+      ? `• For alternative pharmacotherapy, select agents that bypass impaired CYP pathways or consider evidence-based non-pharmacological modalities.\n\n`
+      : `• For alternative pharmacotherapy, evaluate agents with a more favorable adverse-event profile or evidence-based non-pharmacological modalities.\n\n`;
 
     text += `===============================================================================\n`;
     text += `TOPICS & QUESTIONS FOR PRESCRIBING PHYSICIAN / CLINICAL TEAM:\n`;
@@ -2766,7 +3048,7 @@ export class App implements OnInit {
       text += `${i + 1}. ${questions[i]}\n`;
     }
     text += `\n===============================================================================\n`;
-    text += `CONFIDENTIAL HEALTHCARE PROFESSIONAL CLINICAL DOSSIER - PRESCRIPTION SCREEN\n`;
+    text += `CONFIDENTIAL HEALTHCARE PROFESSIONAL CLINICAL BRIEFING - PRESCRIPTION SCREEN\n`;
 
     if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(() => {
@@ -2802,13 +3084,14 @@ export class App implements OnInit {
   async downloadDiscussionPacketPdf() {
     this.isGeneratingPdf.set(true);
     try {
+      const hasDna = this.hasGeneticProfile();
       const packet = this.summaryPacket();
       const meds = this.currentMedications();
-      const dna = this.patientDnaFindings();
+      const dna = hasDna ? this.patientDnaFindings() : [];
       const inters = this.patientInteractionFindings();
       const prrFindings = this.patientPrrOnlyFindings();
-      const enzymeMetabolism = this.patientEnzymeMetabolism();
-      const questions = this.patientDiscussionQuestionsList();
+      const enzymeMetabolism = hasDna ? this.patientEnzymeMetabolism() : undefined;
+      const questions = this.doctorReportQuestionsList();
       const medHistory = this.pgx.medicalHistory();
       const patient = this.patient();
 
@@ -2822,6 +3105,7 @@ export class App implements OnInit {
         questions,
         medicalHistory: medHistory,
         patient,
+        hasGeneticData: hasDna,
       });
 
       this.pdfDownloadSuccess.set(true);
@@ -2829,7 +3113,7 @@ export class App implements OnInit {
         this.analytics.track(
           'report_downloaded',
           {
-            hasGeneticData: this.hasGeneticProfile(),
+            hasGeneticData: hasDna,
             medicationCountBucket: this.analytics.bucketMedicationCount(meds.length),
           },
           `dl_${this.payment.activeSessionId() || 'paid'}`

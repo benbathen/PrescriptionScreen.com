@@ -6,6 +6,7 @@ import {
   MedicationReferenceInfo,
   PatientProfile,
 } from '../models/health.models';
+import { calculateMedicationRiskScore } from '../utils/medication-risk-score';
 
 export interface DiscussionPacketExportData {
   packet: EvidenceSummaryPacket;
@@ -20,6 +21,7 @@ export interface DiscussionPacketExportData {
     string,
     { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }
   >;
+  hasGeneticData?: boolean;
 }
 
 interface NormalizedRedFlagCard {
@@ -39,6 +41,8 @@ interface NormalizedRedFlagCard {
   chiSquare?: number;
   boxedWarningSummary?: string;
   recommendation: string;
+  riskScore: number;
+  riskTier: string;
 }
 
 @Injectable({
@@ -81,20 +85,32 @@ export class PdfExportService {
     } = data;
 
     const safeMeds = Array.isArray(medications) ? medications : [];
-    const safeDnaFindings = Array.isArray(dnaFindings) ? dnaFindings : [];
+    const safeLabFindings = Array.isArray(packet.laboratoryFindings) ? packet.laboratoryFindings : [];
+    const rawDnaFindings = Array.isArray(dnaFindings) ? dnaFindings : [];
     const safeInteractions = Array.isArray(interactions) ? interactions : [];
     const safeQuestions = Array.isArray(questions) ? questions : [];
-    const safeLabFindings = Array.isArray(packet.laboratoryFindings) ? packet.laboratoryFindings : [];
     const safeConfirmedMeds = Array.isArray(packet.confirmedMedications)
       ? packet.confirmedMedications
       : [];
+
+    const cypTiles =
+      data.hasGeneticData === false
+        ? []
+        : this.buildCypHeaderTiles(safeLabFindings, enzymeMetabolism, rawDnaFindings);
+    const hasGeneticData =
+      typeof data.hasGeneticData === 'boolean'
+        ? data.hasGeneticData && (cypTiles.length > 0 || safeLabFindings.length > 0 || rawDnaFindings.length > 0)
+        : cypTiles.length > 0 || safeLabFindings.length > 0 || rawDnaFindings.length > 0;
+    const safeDnaFindings = hasGeneticData ? rawDnaFindings : [];
 
     // Consolidate ALL red-flagged / contraindicated medications from packet, medications, DNA findings, and PRR signals
     const redFlagCards = this.collectRedFlaggedMedications(
       safeConfirmedMeds,
       safeMeds,
       safeDnaFindings,
-      prrFindings
+      prrFindings,
+      hasGeneticData,
+      safeInteractions
     );
 
     const redFlagKeySet = new Set<string>();
@@ -126,7 +142,9 @@ export class PdfExportService {
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
       doc.text(
-        'PRESCRIPTION SCREEN | HEALTHCARE PROFESSIONAL DISCUSSION PACKET & GENOMIC DOSSIER',
+        hasGeneticData
+          ? 'PRESCRIPTION SCREEN | HEALTHCARE PROFESSIONAL DISCUSSION PACKET & GENOMIC DOSSIER'
+          : 'PRESCRIPTION SCREEN | HEALTHCARE PROFESSIONAL DISCUSSION PACKET & SAFETY BRIEFING',
         margin,
         9
       );
@@ -217,11 +235,14 @@ export class PdfExportService {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
     doc.setTextColor(255, 255, 255);
-    doc.text(
-      packet.title || 'PHYSICIAN DISCUSSION PACKET & GENOMIC RED FLAG DOSSIER',
-      margin + 5,
-      y + 15
-    );
+    const defaultTitle = hasGeneticData
+      ? 'PHYSICIAN DISCUSSION PACKET & GENOMIC RED FLAG DOSSIER'
+      : 'PHYSICIAN DISCUSSION PACKET & MEDICATION SAFETY BRIEFING';
+    const resolvedTitle =
+      packet.title && (hasGeneticData || !/genomic|dna|pharmacogenom/i.test(packet.title))
+        ? packet.title
+        : defaultTitle;
+    doc.text(resolvedTitle, margin + 5, y + 15);
 
     // Meta right column
     doc.setFont('helvetica', 'normal');
@@ -243,7 +264,9 @@ export class PdfExportService {
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      'Prescription Screen Pharmacogenomic Decision Support Matrix • Level A Clinical Consensus',
+      hasGeneticData
+        ? 'Prescription Screen Pharmacogenomic Decision Support Matrix • Level A Clinical Consensus'
+        : 'Prescription Screen Medication Safety Briefing • FDA FAERS & Drug Interaction Review',
       margin + 5,
       y + 21
     );
@@ -251,11 +274,11 @@ export class PdfExportService {
     y += 29;
 
     // =========================================================================
-    // 2. PATIENT DEMOGRAPHICS & HEPATIC METABOLISM PROFILE
+    // 2. PATIENT DEMOGRAPHICS (& HEPATIC METABOLISM PROFILE WHEN DNA PROVIDED)
     // =========================================================================
-    const cypTiles = this.buildCypHeaderTiles(safeLabFindings, enzymeMetabolism, safeDnaFindings);
+    const showCypStrip = hasGeneticData && cypTiles.length > 0;
     const tileRows = cypTiles.length > 3 ? 2 : 1;
-    const summaryBoxHeight = cypTiles.length === 0 ? 35 : tileRows === 2 ? 42 : 31;
+    const summaryBoxHeight = !showCypStrip ? 14 : tileRows === 2 ? 42 : 31;
 
     ensureSpace(summaryBoxHeight + 4);
     doc.setFillColor(248, 250, 252);
@@ -307,17 +330,17 @@ export class PdfExportService {
     }
     doc.text(doc.splitTextToSize(regimenSummary, 42)[0] || regimenSummary, margin + 144, y + 9.2);
 
-    // Row 2: Hepatic CYP Metabolism Summary Strip
-    doc.setDrawColor(226, 232, 240);
-    doc.line(margin + 4, y + 13, pageWidth - margin - 4, y + 13);
+    // Row 2: Hepatic CYP Metabolism Summary Strip (ONLY when pharmacogenomic data is present)
+    if (showCypStrip) {
+      doc.setDrawColor(226, 232, 240);
+      doc.line(margin + 4, y + 13, pageWidth - margin - 4, y + 13);
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(15, 118, 110);
-    doc.text('HEPATIC CYP METABOLISM PROFILE (DNA GENOTYPING):', margin + 4, y + 17);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.setTextColor(15, 118, 110);
+      doc.text('HEPATIC CYP METABOLISM PROFILE (DNA GENOTYPING):', margin + 4, y + 17);
 
-    const colW = (contentWidth - 8) / 3;
-    if (cypTiles.length > 0) {
+      const colW = (contentWidth - 8) / 3;
       const visibleTiles = cypTiles.slice(0, 6);
       visibleTiles.forEach((tile, idx) => {
         const row = Math.floor(idx / 3);
@@ -350,23 +373,6 @@ export class PdfExportService {
           tileY + 7.6
         );
       });
-    } else {
-      doc.setFillColor(255, 251, 235);
-      doc.setDrawColor(252, 211, 77);
-      doc.setLineWidth(0.25);
-      doc.roundedRect(margin + 4, y + 19, contentWidth - 8, 13, 1.2, 1.2, 'FD');
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.2);
-      doc.setTextColor(146, 64, 14);
-      doc.text('NOT TESTED (No CYP450 / Pharmacogenomic DNA Report Uploaded)', margin + 6.5, y + 23.3);
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.6);
-      doc.setTextColor(120, 53, 15);
-      const untestedNote = doc.splitTextToSize(
-        'Individual liver-enzyme clearance was not evaluated. This packet screens FDA FAERS adverse-event signals & drug-drug interactions; consider asking your physician about ordering a clinical CYP450 pharmacogenomic panel.',
-        contentWidth - 13
-      );
-      doc.text(untestedNote.slice(0, 2), margin + 6.5, y + 26.8);
     }
 
     y += summaryBoxHeight + 4;
@@ -408,8 +414,9 @@ export class PdfExportService {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(146, 64, 14);
-    const briefingText =
-      "Clinicians routinely assume that emerging motor restlessness, nocturnal pacing, agitation, and severe bruxism represent an escalation of a patient's underlying disorder. In patients taking interacting or genetically contraindicated medications, pharmacogenetic testing and multi-national pharmacovigilance data demonstrate an objective, pharmacokinetic mechanism of drug accumulation.";
+    const briefingText = hasGeneticData
+      ? "Clinicians routinely assume that emerging motor restlessness, nocturnal pacing, agitation, and severe bruxism represent an escalation of a patient's underlying disorder. In patients taking interacting or genetically contraindicated medications, pharmacogenetic testing and multi-national pharmacovigilance data demonstrate an objective, pharmacokinetic mechanism of drug accumulation."
+      : "Clinicians routinely assume that emerging motor restlessness, agitation, insomnia, or behavioral changes represent worsening of an underlying condition. Multi-national FDA adverse-event surveillance and drug-interaction screening provide objective safety context to evaluate whether symptoms may be medication-related adverse effects.";
     const bLines = doc.splitTextToSize(briefingText, contentWidth - 8);
     doc.text(bLines, margin + 4, y + 14);
 
@@ -417,7 +424,7 @@ export class PdfExportService {
     const pillarW = (contentWidth - 12) / 2;
     const pY = y + 21;
 
-    // Pillar 1: AUC Surge
+    // Pillar 1
     doc.setFillColor(255, 255, 255);
     doc.setDrawColor(251, 191, 36);
     doc.setLineWidth(0.2);
@@ -425,29 +432,43 @@ export class PdfExportService {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('1. Pharmacokinetic Accumulation (AUC Surge)', margin + 6, pY + 4);
+    doc.text(
+      hasGeneticData
+        ? '1. Pharmacokinetic Accumulation (AUC Surge)'
+        : '1. Disproportionate Side-Effect Signals (FDA FAERS)',
+      margin + 6,
+      pY + 4
+    );
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(71, 85, 105);
-    const p1 =
-      'Loss-of-function alleles in drug metabolizing enzymes reduce intrinsic clearance. Standard medication doses can yield steady-state AUC and plasma concentrations 2x to 4x normal population exposure, acting physiologically as supratherapeutic exposure.';
+    const p1 = hasGeneticData
+      ? 'Loss-of-function alleles in drug metabolizing enzymes reduce intrinsic clearance. Standard medication doses can yield steady-state AUC and plasma concentrations 2x to 4x normal population exposure, acting physiologically as supratherapeutic exposure.'
+      : 'Proportional Reporting Ratios (PRR) compare a drug\'s share of serious adverse event reports against the baseline average of all other prescription drugs (1.0x = average). Ratios >= 2.0x with chi-square >= 4.0 flag disproportionately high reporting rates even after adjusting for prescription volume.';
     doc.text(doc.splitTextToSize(p1, pillarW - 4), margin + 6, pY + 7.5);
 
-    // Pillar 2: Phenoconversion
+    // Pillar 2
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(margin + 8 + pillarW, pY, pillarW, 20, 1.5, 1.5, 'FD');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('2. Phenoconversion & Pathway Collapse', margin + 10 + pillarW, pY + 4);
+    doc.text(
+      hasGeneticData
+        ? '2. Phenoconversion & Pathway Collapse'
+        : '2. Drug-Drug Interactions & Polypharmacy Burden',
+      margin + 10 + pillarW,
+      pY + 4
+    );
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(71, 85, 105);
-    const p2 =
-      'When strong enzyme inhibitors are co-prescribed with substrates of compromised pathways, phenoconversion can completely shut down backup elimination routes, trapping parent drugs in circulation.';
+    const p2 = hasGeneticData
+      ? 'When strong enzyme inhibitors are co-prescribed with substrates of compromised pathways, phenoconversion can completely shut down backup elimination routes, trapping parent drugs in circulation.'
+      : 'Co-prescribed medications can interact pharmacokinetically or pharmacodynamically, compounding serotonergic, central nervous system, or cardiovascular adverse effects. Reviewing the complete active regimen helps distinguish additive drug burden from disease progression.';
     doc.text(doc.splitTextToSize(p2, pillarW - 4), margin + 10 + pillarW, pY + 7.5);
 
-    // Pillar 3: Akathisia vs. Anxiety
+    // Pillar 3
     const pY2 = pY + 22;
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(margin + 4, pY2, pillarW, 20, 1.5, 1.5, 'FD');
@@ -459,21 +480,28 @@ export class PdfExportService {
     doc.setFontSize(6.5);
     doc.setTextColor(71, 85, 105);
     const p3 =
-      'Severe inner motor restlessness, pacing, insomnia, and bruxism represent drug-induced akathisia and serotonergic toxicity. Mistaking akathisia for refractory anxiety and INCREASING dosage is a dangerous clinical trap precipitating severe adverse events.';
+      'Severe inner motor restlessness, pacing, insomnia, and bruxism can represent drug-induced akathisia or adverse neuropsychiatric reactions. Mistaking akathisia for refractory anxiety and INCREASING dosage is a dangerous clinical trap precipitating severe adverse events.';
     doc.text(doc.splitTextToSize(p3, pillarW - 4), margin + 6, pY2 + 7.5);
 
-    // Pillar 4: CPIC Level A & Disproportionality
+    // Pillar 4
     doc.setFillColor(255, 255, 255);
     doc.roundedRect(margin + 8 + pillarW, pY2, pillarW, 20, 1.5, 1.5, 'FD');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(15, 23, 42);
-    doc.text('4. CPIC Level A & Surveillance PRR Signals', margin + 10 + pillarW, pY2 + 4);
+    doc.text(
+      hasGeneticData
+        ? '4. CPIC Level A & Surveillance PRR Signals'
+        : '4. Multi-National Surveillance & FDA Boxed Warnings',
+      margin + 10 + pillarW,
+      pY2 + 4
+    );
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(71, 85, 105);
-    const p4 =
-      'CPIC Level A guidelines explicitly mandate dose reductions or switching to alternative drugs when metabolic bottlenecks occur. Regulatory databases (openFDA FAERS, Health Canada, PMDA) provide objective disproportionality metrics to inform safety decisions.';
+    const p4 = hasGeneticData
+      ? 'CPIC Level A guidelines explicitly mandate dose reductions or switching to alternative drugs when metabolic bottlenecks occur. Regulatory databases (openFDA FAERS, Health Canada, PMDA) provide objective disproportionality metrics to inform safety decisions.'
+      : 'Independent regulatory databases (openFDA FAERS, Health Canada Vigilance, PMDA Japan) alongside official FDA prescribing information boxed warnings provide objective safety signals to support informed risk-benefit conversations with patients.';
     doc.text(doc.splitTextToSize(p4, pillarW - 4), margin + 10 + pillarW, pY2 + 7.5);
 
     y += 72;
@@ -482,8 +510,8 @@ export class PdfExportService {
     // 4. RED-FLAGGED CONTRAINDICATED PRESCRIPTIONS (DYNAMIC HEIGHT CARDS)
     // =========================================================================
     drawSectionHeader(
-      `RED-FLAGGED CONTRAINDICATED MEDICATIONS (${redFlagCards.length}): DETAILED CLINICAL EVIDENCE`,
-      'High-risk active and documented prior prescriptions requiring immediate physician review'
+      `ELEVATED-RISK PRESCRIPTIONS (${redFlagCards.length}): RISK SCORES (1-10) & CLINICAL EVIDENCE`,
+      'Prescribing risk scale: 1 = Lowest Risk, 10 = Highest Risk — review elevated scores with prescribing physician'
     );
 
     if (redFlagCards.length === 0) {
@@ -493,22 +521,23 @@ export class PdfExportService {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
       doc.setTextColor(22, 101, 52);
-      doc.text('No current medications are red-flagged as contraindicated for this patient.', margin + 4, y + 6);
+      doc.text('No current medications carry an elevated prescribing risk flag for this patient.', margin + 4, y + 6);
       y += 14;
     } else {
       for (const rf of redFlagCards) {
         const innerW = contentWidth - 8;
+        const scoreBadgeText = `RISK ${rf.riskScore}/10 • ${rf.riskTier.toUpperCase()}`;
 
         // Pre-compute badge width
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.2);
-        const badgeW = Math.min(doc.getTextWidth(rf.badgeText) + 5, 58);
+        const badgeW = Math.min(doc.getTextWidth(scoreBadgeText) + 6, 62);
 
         // Pre-compute wrapped text lines for dynamic card sizing
         const titleBase =
           rf.genericName && rf.genericName.toLowerCase() !== rf.name.toLowerCase()
-            ? `[!] RED-FLAGGED: ${rf.name.toUpperCase()} (${rf.genericName})`
-            : `[!] RED-FLAGGED: ${rf.name.toUpperCase()}`;
+            ? `[!] ${rf.name.toUpperCase()} (${rf.genericName})`
+            : `[!] ${rf.name.toUpperCase()}`;
         const titleWithStatus = rf.isDiscontinued ? `${titleBase} [PRIOR / DISCONTINUED]` : titleBase;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(8.8);
@@ -540,9 +569,9 @@ export class PdfExportService {
 
         let prrLines: string[] = [];
         if (typeof rf.prrValue === 'number' && !Number.isNaN(rf.prrValue)) {
-          const prrText = `Surveillance Signal: PRR ${rf.prrValue.toFixed(2)}x${
+          const prrText = `FDA Safety Signal: PRR ${rf.prrValue.toFixed(2)}x${
             typeof rf.chiSquare === 'number' ? ` (Yates Chi-square: ${rf.chiSquare.toFixed(1)})` : ''
-          } — Exceeds FDA disproportionality threshold (PRR >= 2.0, Chi-sq >= 4.0).`;
+          } — Serious side effects are reported roughly ${rf.prrValue.toFixed(1)}x more often than the baseline average of all other prescription drugs (1.0x = average; >= 2.0x = elevated signal).`;
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(6.9);
           prrLines = doc.splitTextToSize(prrText, innerW);
@@ -596,7 +625,7 @@ export class PdfExportService {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.0);
         doc.setTextColor(255, 255, 255);
-        doc.text(rf.badgeText, badgeX + badgeW / 2, y + 5.3, { align: 'center' });
+        doc.text(scoreBadgeText, badgeX + badgeW / 2, y + 5.3, { align: 'center' });
 
         // Card Body
         let cy = y + headerH + 3.8;
@@ -653,17 +682,14 @@ export class PdfExportService {
     }
 
     // =========================================================================
-    // 5. LABORATORY-REPORTED GENETIC & BIOMARKER FINDINGS TABLE
+    // 5. LABORATORY-REPORTED GENETIC & BIOMARKER FINDINGS TABLE (ONLY WHEN DNA PRESENT)
     // =========================================================================
-    drawSectionHeader(
-      'LABORATORY-REPORTED GENETIC FINDINGS (ACCORDANCE EVIDENCE)',
-      'Verified molecular testing results from accredited reference laboratories'
-    );
+    if (hasGeneticData && safeLabFindings.length > 0) {
+      drawSectionHeader(
+        'LABORATORY-REPORTED GENETIC FINDINGS (ACCORDANCE EVIDENCE)',
+        'Verified molecular testing results from accredited reference laboratories'
+      );
 
-    if (safeLabFindings.length === 0) {
-      ensureSpace(12);
-      printWrapped('No laboratory genetic findings recorded.', 7.5, 'normal', [100, 116, 139], contentWidth, 4);
-    } else {
       ensureSpace(12);
       // Table Header
       doc.setFillColor(241, 245, 249);
@@ -732,7 +758,9 @@ export class PdfExportService {
     // =========================================================================
     drawSectionHeader(
       'PRESCRIPTIONS EVALUATED (ACTIVE & DOCUMENTED PRIOR MEDICATIONS)',
-      'Verified medications, dosages, clearance pathways, and safety stratification'
+      hasGeneticData
+        ? 'Verified medications, dosages, clearance pathways, and safety stratification'
+        : 'Verified medications, dosages, indications, and safety stratification'
     );
 
     if (safeMeds.length === 0) {
@@ -747,16 +775,35 @@ export class PdfExportService {
       doc.setTextColor(15, 23, 42);
       doc.text('MEDICATION & GENERIC', margin + 2.5, y + 4.2);
       doc.text('DOSAGE & STATUS', margin + 62, y + 4.2);
-      doc.text('CLEARANCE PATHWAY', margin + 110, y + 4.2);
-      doc.text('SAFETY STRATIFICATION', margin + 150, y + 4.2);
+      doc.text(hasGeneticData ? 'CLEARANCE PATHWAY' : 'INDICATION / USE', margin + 110, y + 4.2);
+      doc.text('RISK SCORE (1-10)', margin + 150, y + 4.2);
       y += 7;
 
       for (const m of safeMeds) {
-        const isContra =
-          Boolean(m.isContraindicated) ||
-          redFlagKeySet.has(m.name.trim().toLowerCase()) ||
-          Boolean(m.genericName && redFlagKeySet.has(m.genericName.trim().toLowerCase())) ||
-          safeConfirmedMeds.some((cm) => cm.medication.id === m.id && cm.isContraindicated);
+        const matchedCm = safeConfirmedMeds.find(
+          (cm) =>
+            cm.medication.id === m.id ||
+            cm.medication.name.trim().toLowerCase() === m.name.trim().toLowerCase()
+        );
+        const cs = matchedCm?.contraindicationStatus;
+        const matchedCard = redFlagCards.find(
+          (rc) =>
+            rc.name.trim().toLowerCase() === m.name.trim().toLowerCase() ||
+            (m.genericName && rc.genericName.trim().toLowerCase() === m.genericName.trim().toLowerCase())
+        );
+        const interSevs = this.getMatchingInteractionSeverities(m.name, m.genericName, safeInteractions);
+        const computedRisk = calculateMedicationRiskScore({
+          medicationName: m.name,
+          prrValue: matchedCard?.prrValue ?? cs?.prrValue ?? null,
+          hasHighPrr: Boolean(cs?.hasHighPrr || matchedCard?.prrValue),
+          hasBoxedWarning: Boolean(cs?.hasBoxedWarning || matchedCm?.fdaLabel?.boxedWarning),
+          hasMetabolizerDefect: Boolean(hasGeneticData && cs?.hasMetabolizerDefect),
+          hasGeneticData,
+          gene: cs?.gene,
+          phenotype: cs?.phenotype,
+          interactionSeverities: interSevs,
+        });
+        const isElevated = computedRisk.score >= 5 || Boolean(m.isContraindicated) || Boolean(matchedCm?.isContraindicated);
         const isDiscontinued = (m as any).status === 'discontinued';
 
         const medLabel =
@@ -766,14 +813,10 @@ export class PdfExportService {
         const doseLabel = `${m.dose || 'As documented'} • ${m.route || 'Oral'} • ${
           isDiscontinued ? 'Prior / Discontinued' : m.frequency || 'As directed'
         }`;
-        const pathway = this.resolveMetabolicPathwayLabel(m);
-        const statusText = isContra
-          ? isDiscontinued
-            ? 'RED-FLAGGED (PRIOR)'
-            : 'CONTRAINDICATED'
-          : isDiscontinued
-            ? 'Prior / Monitored'
-            : 'Monitored';
+        const pathway = hasGeneticData
+          ? this.resolveMetabolicPathwayLabel(m)
+          : m.indication || 'As documented';
+        const statusText = `${computedRisk.score}/10 (${computedRisk.tier})${isDiscontinued ? ' [Prior]' : ''}`;
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.8);
@@ -789,7 +832,7 @@ export class PdfExportService {
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.9);
-        doc.setTextColor(isContra ? 185 : 15, isContra ? 28 : 23, isContra ? 28 : 42);
+        doc.setTextColor(isElevated ? 185 : 15, isElevated ? 28 : 23, isElevated ? 28 : 42);
         doc.text(medLines, margin + 2.5, y + 3.8);
 
         doc.setFont('helvetica', 'normal');
@@ -798,8 +841,12 @@ export class PdfExportService {
         doc.text(doseLines, margin + 62, y + 3.8);
         doc.text(pathLines, margin + 110, y + 3.8);
 
-        doc.setFont('helvetica', isContra ? 'bold' : 'normal');
-        doc.setTextColor(isContra ? 185 : 22, isContra ? 28 : 101, isContra ? 28 : 52);
+        doc.setFont('helvetica', isElevated ? 'bold' : 'normal');
+        doc.setTextColor(
+          computedRisk.score >= 7 ? 185 : computedRisk.score >= 5 ? 180 : 22,
+          computedRisk.score >= 7 ? 28 : computedRisk.score >= 5 ? 83 : 101,
+          computedRisk.score >= 7 ? 28 : computedRisk.score >= 5 ? 9 : 52
+        );
         doc.text(statLines, margin + 150, y + 3.8);
 
         doc.setDrawColor(241, 245, 249);
@@ -877,12 +924,16 @@ export class PdfExportService {
     }
 
     // =========================================================================
-    // 7. HIGH-RISK DRUG-DRUG-GENE INTERACTIONS (DYNAMIC CARD HEIGHT)
+    // 7. HIGH-RISK DRUG-DRUG INTERACTIONS (DYNAMIC CARD HEIGHT)
     // =========================================================================
     if (safeInteractions.length > 0) {
       drawSectionHeader(
-        'HIGH-RISK DRUG-DRUG-GENE MULTI-PATHWAY INTERACTIONS',
-        'Co-prescription interaction mechanisms and competitive enzyme inhibition'
+        hasGeneticData
+          ? 'HIGH-RISK DRUG-DRUG-GENE MULTI-PATHWAY INTERACTIONS'
+          : 'HIGH-RISK DRUG-DRUG INTERACTIONS',
+        hasGeneticData
+          ? 'Co-prescription interaction mechanisms and competitive enzyme inhibition'
+          : 'Co-prescription interaction mechanisms and clinical management guidance'
       );
 
       for (const inter of safeInteractions) {
@@ -974,8 +1025,9 @@ export class PdfExportService {
       '• Recommended Taper Protocol: Formulate a slow, hyperbolic physician-supervised taper schedule (10% to 25% dose reduction every 2 to 4 weeks using liquid titration or compounding if necessary) while monitoring autonomic signs.';
     doc.text(doc.splitTextToSize(taper2, contentWidth - 8), margin + 4, y + 17);
 
-    const taper3 =
-      '• Recommended Alternatives: If ongoing pharmacotherapy is clinically indicated, select agents that bypass CYP2C19 and CYP2D6 (such as Desvenlafaxine or Levomilnacipran) or non-pharmacological modalities (e.g. CBT, neuromodulation).';
+    const taper3 = hasGeneticData
+      ? '• Recommended Alternatives: If ongoing pharmacotherapy is clinically indicated, select agents that bypass impaired CYP pathways (such as Desvenlafaxine or Levomilnacipran) or non-pharmacological modalities (e.g. CBT, neuromodulation).'
+      : '• Clinical Alternatives: If ongoing pharmacotherapy is clinically indicated, evaluate alternative agents with a more favorable adverse-event profile or evidence-based non-pharmacological modalities (e.g., CBT) under physician supervision.';
     doc.text(doc.splitTextToSize(taper3, contentWidth - 8), margin + 4, y + 24);
 
     y += 36;
@@ -1016,8 +1068,9 @@ export class PdfExportService {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    const citations =
-      'Sources Consulted: Clinical Pharmacogenetics Implementation Consortium (CPIC Level A Guidelines), PharmGKB Knowledgebase, FDA FAERS Adverse Event Reporting System (US), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), DPWG Dutch Pharmacogenetics Working Group.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.';
+    const citations = hasGeneticData
+      ? 'Sources Consulted: Clinical Pharmacogenetics Implementation Consortium (CPIC Level A Guidelines), PharmGKB Knowledgebase, FDA FAERS Adverse Event Reporting System (US), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), DPWG Dutch Pharmacogenetics Working Group.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.'
+      : 'Sources Consulted: FDA FAERS Adverse Event Reporting System (US), openFDA Drug Product Labeling (SPL), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), and peer-reviewed pharmacovigilance disproportionality literature.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.';
     const cLines = doc.splitTextToSize(citations, contentWidth);
     doc.text(cLines, margin, y + 4);
     y += cLines.length * 3.5 + 4;
@@ -1052,11 +1105,30 @@ export class PdfExportService {
     return doc;
   }
 
+  private getMatchingInteractionSeverities(
+    medName: string,
+    genericName: string | undefined,
+    interactions: any[]
+  ): string[] {
+    const mLow = (medName || '').trim().toLowerCase();
+    const gLow = (genericName || '').trim().toLowerCase();
+    const result: string[] = [];
+    for (const inter of interactions || []) {
+      const names = `${inter.medicineNames || ''} ${inter.medicineA || ''} ${inter.medicineB || ''}`.toLowerCase();
+      if ((mLow && names.includes(mLow)) || (gLow && names.includes(gLow))) {
+        result.push(inter.severity || 'moderate');
+      }
+    }
+    return result;
+  }
+
   private collectRedFlaggedMedications(
     confirmedMeds: MedicationReferenceInfo[],
     medications: Medication[],
     dnaFindings: any[],
-    prrFindings: any[]
+    prrFindings: any[],
+    hasGeneticData: boolean = true,
+    interactions: any[] = []
   ): NormalizedRedFlagCard[] {
     const cards: NormalizedRedFlagCard[] = [];
     const seen = new Set<string>();
@@ -1073,20 +1145,22 @@ export class PdfExportService {
       if (!k || seen.has(k)) continue;
       seen.add(k);
 
-      let badgeText = 'CONTRAINDICATED';
-      if (cs?.hasMetabolizerDefect && cs?.hasHighPrr) {
+      const useGeneticDefect = Boolean(hasGeneticData && cs?.hasMetabolizerDefect);
+
+      let badgeText = 'SAFETY ALERT';
+      if (useGeneticDefect && cs?.hasHighPrr) {
         badgeText = 'DUAL RISK: DNA + PRR';
-      } else if (cs?.hasMetabolizerDefect) {
+      } else if (useGeneticDefect) {
         badgeText = 'IMPAIRED METABOLISM';
       } else if (cs?.hasHighPrr) {
-        badgeText = 'HIGH PRR SIGNAL';
+        badgeText = 'ELEVATED SIDE-EFFECT RATE';
       }
 
       const lowerComb = `${m.name} ${m.genericName || ''}`.toLowerCase();
-      let recommendation = cs?.hasMetabolizerDefect
+      let recommendation = useGeneticDefect
         ? 'Evaluate dose reduction or alternative therapy utilizing an unimpaired hepatic clearance pathway; do not discontinue abruptly without physician supervision.'
         : 'Monitor closely for reported adverse reactions and review risk-benefit profile and symptom history with prescribing physician; do not discontinue abruptly without medical supervision.';
-      if (cs?.hasMetabolizerDefect) {
+      if (useGeneticDefect) {
         if (lowerComb.includes('bupropion') || lowerComb.includes('wellbutrin')) {
           recommendation =
             'Review CYP2B6 clearance deficit and potent CYP2D6 phenoconversion risk. Avoid combining with CYP2D6 substrates; evaluate non-CYP2B6/2D6 alternatives with prescriber.';
@@ -1104,6 +1178,39 @@ export class PdfExportService {
         }
       }
 
+      const geneticPattern = /cyp|cpic|clinpgx|metabolizer|genotype|allele|pharmacogenom|genetic test|dna result/i;
+      const filteredReasons = (Array.isArray(cs?.reasons) ? cs.reasons : []).filter((r: string) =>
+        hasGeneticData ? true : !geneticPattern.test(r)
+      );
+
+      const rawPrimaryReason = cs?.primaryReason || cm.contraindicationReason || '';
+      const safePrimaryReason =
+        rawPrimaryReason && (hasGeneticData || !geneticPattern.test(rawPrimaryReason))
+          ? rawPrimaryReason
+          : useGeneticDefect
+            ? 'Red-flagged due to impaired metabolic clearance and/or adverse event disproportionality.'
+            : 'Red-flagged due to a disproportionately high rate of serious adverse side-effect reports compared to the baseline average.';
+
+      const rawFullExplanation = cs?.fullExplanation || '';
+      const safeFullExplanation =
+        rawFullExplanation && (hasGeneticData || !geneticPattern.test(rawFullExplanation))
+          ? rawFullExplanation
+          : useGeneticDefect
+            ? `Documented metabolic or surveillance safety risk for ${m.name}.`
+            : `${m.name} shows a disproportionately high rate of serious adverse side-effect reports in FDA pharmacovigilance records compared to the baseline average of all other prescription drugs.`;
+
+      const risk = calculateMedicationRiskScore({
+        medicationName: m.name,
+        prrValue: typeof cs?.prrValue === 'number' ? cs.prrValue : null,
+        hasHighPrr: Boolean(cs?.hasHighPrr),
+        hasBoxedWarning: Boolean(cs?.hasBoxedWarning || cm.fdaLabel?.boxedWarning),
+        hasMetabolizerDefect: useGeneticDefect,
+        hasGeneticData,
+        gene: useGeneticDefect ? cs?.gene : undefined,
+        phenotype: useGeneticDefect ? cs?.phenotype : undefined,
+        interactionSeverities: this.getMatchingInteractionSeverities(m.name, m.genericName, interactions),
+      });
+
       cards.push({
         name: m.name,
         genericName: m.genericName || m.name,
@@ -1112,54 +1219,63 @@ export class PdfExportService {
         frequency: m.frequency || 'As directed',
         isDiscontinued: m.status === 'discontinued',
         badgeText,
-        primaryReason:
-          cs?.primaryReason ||
-          cm.contraindicationReason ||
-          'Red-flagged due to impaired metabolic clearance and/or adverse event disproportionality.',
-        gene: cs?.gene,
-        phenotype: cs?.phenotype,
-        fullExplanation:
-          cs?.fullExplanation ||
-          `Documented metabolic or surveillance safety risk for ${m.name}.`,
-        reasons: Array.isArray(cs?.reasons) ? cs.reasons : [],
+        primaryReason: safePrimaryReason,
+        gene: useGeneticDefect ? cs?.gene : undefined,
+        phenotype: useGeneticDefect ? cs?.phenotype : undefined,
+        fullExplanation: safeFullExplanation,
+        reasons: filteredReasons,
         prrValue: typeof cs?.prrValue === 'number' ? cs.prrValue : undefined,
         chiSquare: typeof cs?.chiSquare === 'number' ? cs.chiSquare : undefined,
         boxedWarningSummary: cs?.boxedWarningSummary,
         recommendation,
+        riskScore: risk.score,
+        riskTier: risk.tier,
       });
     }
 
-    // 2. Fallback: Any medication in dnaFindings not already captured
-    for (const df of dnaFindings) {
-      const medName = df.medicineName || df.name;
-      const generic = df.genericName || medName;
-      const k = keyFor(medName, generic);
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
+    // 2. Fallback: Any medication in dnaFindings not already captured (ONLY when genetic data is present)
+    if (hasGeneticData) {
+      for (const df of dnaFindings) {
+        const medName = df.medicineName || df.name;
+        const generic = df.genericName || medName;
+        const k = keyFor(medName, generic);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
 
-      const matchedMed = medications.find(
-        (m) => keyFor(m.name, m.genericName) === k || m.name.toLowerCase() === (medName || '').toLowerCase()
-      );
-      cards.push({
-        name: medName,
-        genericName: generic,
-        dose: matchedMed?.dose || 'As documented',
-        route: matchedMed?.route || 'Oral',
-        frequency: matchedMed?.frequency || 'As directed',
-        isDiscontinued: (matchedMed as any)?.status === 'discontinued',
-        badgeText: 'DNA CLEARANCE ALERT',
-        primaryReason: `Altered ${df.gene || 'CYP'} Clearance (${df.phenotype || 'Altered Metabolizer'})`,
-        gene: df.gene,
-        phenotype: df.phenotype,
-        fullExplanation:
-          df.plainPhenotypeDescription ||
-          df.whatItMeans ||
-          'Pharmacogenomic variant alters clearance of this medication.',
-        reasons: [],
-        recommendation:
-          df.clinicalGuidance ||
-          'Review dosage or alternative medication using an unimpaired metabolic pathway.',
-      });
+        const matchedMed = medications.find(
+          (m) => keyFor(m.name, m.genericName) === k || m.name.toLowerCase() === (medName || '').toLowerCase()
+        );
+        const risk = calculateMedicationRiskScore({
+          medicationName: medName,
+          hasMetabolizerDefect: true,
+          hasGeneticData: true,
+          gene: df.gene,
+          phenotype: df.phenotype,
+          interactionSeverities: this.getMatchingInteractionSeverities(medName, generic, interactions),
+        });
+        cards.push({
+          name: medName,
+          genericName: generic,
+          dose: matchedMed?.dose || 'As documented',
+          route: matchedMed?.route || 'Oral',
+          frequency: matchedMed?.frequency || 'As directed',
+          isDiscontinued: (matchedMed as any)?.status === 'discontinued',
+          badgeText: 'DNA CLEARANCE ALERT',
+          primaryReason: `Altered ${df.gene || 'CYP'} Clearance (${df.phenotype || 'Altered Metabolizer'})`,
+          gene: df.gene,
+          phenotype: df.phenotype,
+          fullExplanation:
+            df.plainPhenotypeDescription ||
+            df.whatItMeans ||
+            'Pharmacogenomic variant alters clearance of this medication.',
+          reasons: [],
+          recommendation:
+            df.clinicalGuidance ||
+            'Review dosage or alternative medication using an unimpaired metabolic pathway.',
+          riskScore: risk.score,
+          riskTier: risk.tier,
+        });
+      }
     }
 
     // 3. Fallback: High PRR surveillance-only findings
@@ -1173,6 +1289,13 @@ export class PdfExportService {
       const matchedMed = medications.find(
         (m) => keyFor(m.name, m.genericName) === k || m.name.toLowerCase() === (medName || '').toLowerCase()
       );
+      const risk = calculateMedicationRiskScore({
+        medicationName: medName,
+        prrValue: typeof pf.prrValue === 'number' ? pf.prrValue : null,
+        hasHighPrr: true,
+        hasGeneticData,
+        interactionSeverities: this.getMatchingInteractionSeverities(medName, generic, interactions),
+      });
       cards.push({
         name: medName,
         genericName: generic,
@@ -1180,21 +1303,24 @@ export class PdfExportService {
         route: matchedMed?.route || 'Oral',
         frequency: matchedMed?.frequency || 'As directed',
         isDiscontinued: (matchedMed as any)?.status === 'discontinued',
-        badgeText: 'HIGH PRR SIGNAL',
-        primaryReason: `Elevated FDA FAERS Disproportionality Signal (PRR ${
-          typeof pf.prrValue === 'number' ? pf.prrValue.toFixed(2) : pf.prrValue
-        }x)`,
+        badgeText: 'ELEVATED SIDE-EFFECT RATE',
+        primaryReason: `Disproportionately High Adverse Side-Effect Rate (${
+          typeof pf.prrValue === 'number' ? pf.prrValue.toFixed(1) : pf.prrValue
+        }x baseline average)`,
         fullExplanation:
-          pf.explanation || 'Elevated adverse event reporting disproportionality identified.',
+          pf.explanation ||
+          'FDA adverse event records show a disproportionately high rate of serious side effects compared to the baseline average across other prescription drugs.',
         reasons: [],
         prrValue: typeof pf.prrValue === 'number' ? pf.prrValue : undefined,
         chiSquare: typeof pf.chiSquare === 'number' ? pf.chiSquare : undefined,
         recommendation:
-          'Monitor closely for adverse drug reactions and review risk-benefit profile with prescribing physician.',
+          'Monitor closely for adverse drug reactions and review risk-benefit profile with prescribing physician; do not discontinue abruptly without medical supervision.',
+        riskScore: risk.score,
+        riskTier: risk.tier,
       });
     }
 
-    return cards;
+    return cards.sort((a, b) => b.riskScore - a.riskScore);
   }
 
   private buildCypHeaderTiles(

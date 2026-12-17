@@ -326,6 +326,11 @@ export interface MedicationContraindicationStatus {
   prrValue?: number;
   chiSquare?: number;
   boxedWarningSummary?: any;
+  riskScore?: number;
+  riskTier?: string;
+  riskSummary?: string;
+  riskTone?: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson';
+  riskFactors?: { category: string; label: string; points: number; detail: string }[];
   [key: string]: any;
 }
 

@@ -567,13 +567,73 @@
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <!-- Left Column: What needs attention (2 cols) -->
           <div class="lg:col-span-2 space-y-5">
+            <!-- Medication Risk Scores (1-10) Overview -->
+            @if (medicationRiskScorecards().length > 0) {
+              <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-3 border-b border-slate-200">
+                  <div>
+                    <h2 class="text-xl font-bold text-slate-900 tracking-tight">Medication Risk Scores</h2>
+                    <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
+                      Prescribing risk rating for each medication based on FDA adverse-event rates, interactions{{ hasGeneticProfile() ? ', and your DNA results' : '' }}.
+                    </p>
+                  </div>
+                  <div class="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
+                    1 = Lowest Risk <span aria-hidden="true">&middot;</span> 10 = Highest Risk
+                  </div>
+                </div>
+
+                <div class="divide-y divide-slate-200">
+                  @for (card of medicationRiskScorecards(); track card.medication.id) {
+                    @let tone = getRiskToneClasses(card.assessment.tone);
+                    <div class="py-3.5 first:pt-1 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div class="min-w-0 flex-1 space-y-1">
+                        <div class="flex items-baseline gap-2 flex-wrap">
+                          <span class="text-base font-bold text-slate-900">{{ card.medication.name }}</span>
+                          @if (card.medication.genericName && card.medication.genericName.toLowerCase() !== card.medication.name.toLowerCase()) {
+                            <span class="text-xs font-mono text-slate-500">{{ card.medication.genericName }}</span>
+                          }
+                          <span class="text-xs font-semibold" [class]="tone.tierText">
+                            &middot; {{ card.assessment.tier }}
+                          </span>
+                        </div>
+                        @if (card.assessment.factors.length > 0) {
+                          <div class="text-xs text-slate-600 leading-relaxed">
+                            @for (factor of card.assessment.factors; track factor.label; let last = $last) {
+                              <span>{{ factor.label }}</span>@if (!last) {<span aria-hidden="true" class="mx-1.5 text-slate-300">&middot;</span>}
+                            }
+                          </div>
+                        } @else {
+                          <p class="text-xs text-slate-500">{{ card.assessment.summary }}</p>
+                        }
+                      </div>
+
+                      <div class="flex items-center gap-3.5 shrink-0">
+                        <div class="flex items-center gap-0.5" [attr.aria-label]="'Risk meter ' + card.assessment.score + ' out of 10'">
+                          @for (seg of riskSegments; track seg) {
+                            <span
+                              class="w-2.5 h-3.5 rounded-[2px] transition-colors"
+                              [class]="seg <= card.assessment.score ? tone.barFill : 'bg-slate-200'"></span>
+                          }
+                        </div>
+                        <div class="text-right min-w-[46px] tabular-nums">
+                          <span class="text-lg font-extrabold" [class]="tone.scoreText">{{ card.assessment.score }}</span><span class="text-xs font-semibold text-slate-400">/10</span>
+                        </div>
+                      </div>
+                    </div>
+                  }
+                </div>
+              </section>
+            }
+
             <div>
-              <h2 class="text-2xl font-bold text-slate-900 tracking-tight">What needs attention</h2>
+              <h2 class="text-2xl font-bold text-slate-900 tracking-tight">Detailed Safety Findings</h2>
             </div>
 
             <!-- DNA Finding Cards -->
             @for (finding of patientDnaFindings(); track finding.id) {
               @let flag = getDnaFindingRedFlag(finding);
+              @let risk = getRiskScoreByName(finding.medicineName, finding.genericName);
+              @let riskTone = getRiskToneClasses(risk.tone);
               <div
                 class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white"
                 [class.border-2]="flag.isRedFlag"
@@ -586,38 +646,37 @@
                 [class.border-slate-200]="!flag.isRedFlag"
                 [class.shadow-xs]="!flag.isRedFlag">
                 
-                <!-- Badge: DNA finding · Clinical review -->
-                <div class="flex items-center justify-between flex-wrap gap-2">
-                  <div class="flex items-center gap-2">
-                    @if (flag.isRedFlag) {
-                      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-300 shadow-2xs">
-                        <mat-icon class="text-xs text-red-600">flag</mat-icon>
-                        <span>RED FLAGGED &bull; {{ finding.badgeLabel }}</span>
-                      </span>
-                    } @else {
-                      <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-300">
-                        {{ finding.badgeLabel }}
-                      </span>
-                    }
+                <!-- Header Metadata & Numeric Risk Score -->
+                <div class="flex items-center justify-between flex-wrap gap-3">
+                  <div class="flex items-center gap-2 flex-wrap text-xs font-semibold text-slate-600">
+                    <span class="font-bold" [class]="riskTone.tierText">
+                      {{ risk.tier }}
+                    </span>
+                    <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    <span>{{ finding.badgeLabel }}</span>
                     @if (flag.hasHighPrrRor) {
-                      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                        <mat-icon class="text-xs">trending_up</mat-icon>
-                        <span>Elevated Side-Effect Rate</span>
-                      </span>
+                      <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                      <span class="text-rose-800">Elevated Side-Effect Rate</span>
                     }
+                    <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    <span class="font-mono text-slate-500">Enzyme: {{ finding.gene }}</span>
                   </div>
-                  <span class="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">Enzyme: {{ finding.gene }}</span>
+                  <div class="flex items-center gap-2.5 shrink-0">
+                    <div class="hidden sm:flex items-center gap-0.5" [attr.aria-label]="'Risk score ' + risk.score + ' out of 10'">
+                      @for (seg of riskSegments; track seg) {
+                        <span class="w-2 h-3 rounded-[2px]" [class]="seg <= risk.score ? riskTone.barFill : 'bg-slate-200'"></span>
+                      }
+                    </div>
+                    <span class="text-sm font-extrabold tabular-nums" [class]="riskTone.scoreText">
+                      Risk {{ risk.score }}/10
+                    </span>
+                  </div>
                 </div>
 
                 <!-- Medicine Name & Plain Headline -->
                 <div>
                   <h3 class="text-xl font-bold text-slate-900 flex items-center gap-2">
                     <span>{{ finding.medicineName }}</span>
-                    @if (flag.isRedFlag) {
-                      <span class="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">
-                        Review Advised
-                      </span>
-                    }
                   </h3>
                   <p class="text-sm text-slate-600 mt-1">
                     {{ finding.simpleHeadline }}
@@ -716,6 +775,8 @@
             <!-- Medicine Interaction Cards -->
             @for (inter of patientInteractionFindings(); track inter.id) {
               @let isSevereInter = inter.severity.toLowerCase().includes('contraindicated') || inter.severity.toLowerCase().includes('major') || inter.severity.toLowerCase().includes('high');
+              @let interRisk = getInteractionRiskScore(inter);
+              @let interTone = getRiskToneClasses(interRisk.tone);
               <div
                 class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white"
                 [class.border-2]="isSevereInter"
@@ -728,32 +789,31 @@
                 [class.border-slate-200]="!isSevereInter"
                 [class.shadow-xs]="!isSevereInter">
                 
-                <!-- Badge: Medicine interaction · Clinical review -->
-                <div class="flex items-center justify-between flex-wrap gap-2">
-                  <div class="flex items-center gap-2">
-                    @if (isSevereInter) {
-                      <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-300 shadow-2xs">
-                        <mat-icon class="text-xs text-red-600">flag</mat-icon>
-                        <span>RED FLAGGED &bull; {{ inter.badgeLabel }}</span>
-                      </span>
-                    } @else {
-                      <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-900 border border-amber-300">
-                        {{ inter.badgeLabel }}
-                      </span>
-                    }
+                <!-- Header Metadata & Numeric Risk Score -->
+                <div class="flex items-center justify-between flex-wrap gap-3">
+                  <div class="flex items-center gap-2 flex-wrap text-xs font-semibold text-slate-600">
+                    <span class="font-bold" [class]="interTone.tierText">{{ interRisk.tier }}</span>
+                    <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    <span>{{ inter.badgeLabel }}</span>
+                    <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    <span class="font-mono text-slate-500">{{ inter.severity }}</span>
                   </div>
-                  <span class="text-xs font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">{{ inter.severity }}</span>
+                  <div class="flex items-center gap-2.5 shrink-0">
+                    <div class="hidden sm:flex items-center gap-0.5" [attr.aria-label]="'Combination risk score ' + interRisk.score + ' out of 10'">
+                      @for (seg of riskSegments; track seg) {
+                        <span class="w-2 h-3 rounded-[2px]" [class]="seg <= interRisk.score ? interTone.barFill : 'bg-slate-200'"></span>
+                      }
+                    </div>
+                    <span class="text-sm font-extrabold tabular-nums" [class]="interTone.scoreText">
+                      Risk {{ interRisk.score }}/10
+                    </span>
+                  </div>
                 </div>
 
                 <!-- Medicine Names & Headline -->
                 <div>
-                  <h3 class="text-xl font-bold text-slate-900 flex items-center gap-2">
-                    <span>{{ inter.medicineNames }}</span>
-                    @if (isSevereInter) {
-                      <span class="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">
-                        Review Advised
-                      </span>
-                    }
+                  <h3 class="text-xl font-bold text-slate-900">
+                    {{ inter.medicineNames }}
                   </h3>
                   <p class="text-sm text-slate-600 mt-1">
                     {{ inter.simpleHeadline }}
@@ -827,23 +887,32 @@
 
             <!-- Standalone High PRR / ROR Surveillance Signal Cards -->
             @for (prrFinding of patientPrrOnlyFindings(); track prrFinding.id) {
+              @let prrRisk = getRiskScoreByName(prrFinding.medicineName, prrFinding.genericName);
+              @let prrTone = getRiskToneClasses(prrRisk.tone);
               <div class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white border-2 border-red-500 ring-2 ring-red-100 shadow-md shadow-red-50">
-                <div class="flex items-center justify-between flex-wrap gap-2">
-                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-red-50 text-red-700 border border-red-300 shadow-2xs">
-                    <mat-icon class="text-xs text-red-600">flag</mat-icon>
-                    <span>RED FLAGGED &bull; {{ prrFinding.badgeLabel }}</span>
-                  </span>
-                  <span class="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded">
-                    {{ prrFinding.prrValue.toFixed(1) }}x Baseline Average
-                  </span>
+                <div class="flex items-center justify-between flex-wrap gap-3">
+                  <div class="flex items-center gap-2 flex-wrap text-xs font-semibold text-slate-600">
+                    <span class="font-bold" [class]="prrTone.tierText">{{ prrRisk.tier }}</span>
+                    <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    <span>{{ prrFinding.badgeLabel }}</span>
+                    <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    <span class="font-mono text-rose-800 tabular-nums">{{ prrFinding.prrValue.toFixed(1) }}x Baseline Average</span>
+                  </div>
+                  <div class="flex items-center gap-2.5 shrink-0">
+                    <div class="hidden sm:flex items-center gap-0.5" [attr.aria-label]="'Risk score ' + prrRisk.score + ' out of 10'">
+                      @for (seg of riskSegments; track seg) {
+                        <span class="w-2 h-3 rounded-[2px]" [class]="seg <= prrRisk.score ? prrTone.barFill : 'bg-slate-200'"></span>
+                      }
+                    </div>
+                    <span class="text-sm font-extrabold tabular-nums" [class]="prrTone.scoreText">
+                      Risk {{ prrRisk.score }}/10
+                    </span>
+                  </div>
                 </div>
 
                 <div>
-                  <h3 class="text-xl font-bold text-slate-900 flex items-center gap-2">
-                    <span>{{ prrFinding.medicineName }}</span>
-                    <span class="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-md">
-                      Higher Side-Effect Rate
-                    </span>
+                  <h3 class="text-xl font-bold text-slate-900">
+                    {{ prrFinding.medicineName }}
                   </h3>
                   <p class="text-sm text-slate-600 mt-1">
                     Serious side effects are reported at a disproportionately higher rate for this medication than the baseline average across other prescription drugs.
@@ -856,8 +925,8 @@
                   </div>
                   <div class="space-y-2 flex-1">
                     <div class="flex items-center justify-between flex-wrap gap-1.5">
-                      <span class="font-bold text-red-900">Why this medication is red flagged:</span>
-                      <span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-red-200/80 text-red-900">
+                      <span class="font-bold text-red-900">Why this medication received a {{ prrRisk.score }}/10 risk score:</span>
+                      <span class="text-xs font-semibold text-red-900">
                         Disproportionately High Side-Effect Rate
                       </span>
                     </div>
@@ -1009,28 +1078,18 @@
                     <span class="font-semibold">{{ displayCurrentMedsCount() }} current medicines</span>
                   </div>
                   @if (currentMedications().length > 0) {
-                    <div class="flex flex-wrap gap-1.5 pt-0.5 pl-11">
+                    <div class="space-y-1.5 pt-1 pl-11">
                       @for (med of currentMedications(); track med.id) {
-                        @let v = getMedVisualInfo(med);
-                        @let isFlagged = isMedicationRedFlagged(med);
-                        <span
-                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-all"
-                          [class.border-2]="isFlagged"
-                          [class.border-red-500]="isFlagged"
-                          [class.bg-red-50]="isFlagged"
-                          [class.text-red-900]="isFlagged"
-                          [class.font-bold]="isFlagged"
-                          [class.shadow-2xs]="isFlagged"
-                          [class.border]="!isFlagged"
-                          [class]="!isFlagged ? (v.badgeBgClass + ' ' + v.badgeTextClass + ' ' + v.badgeBorderClass + ' font-medium') : ''"
-                          [title]="isFlagged ? ('Red Flag Alert: ' + getMedicationRedFlagBrief(med)) : (med.name + ' (' + v.label + ')')">
-                          @if (isFlagged) {
-                            <mat-icon class="text-xs text-red-600">flag</mat-icon>
-                          } @else {
-                            <mat-icon class="text-xs">{{ v.icon }}</mat-icon>
-                          }
-                          <span class="truncate max-w-[120px]">{{ med.name }}</span>
-                        </span>
+                        @let medRisk = getMedicationRiskAssessment(med);
+                        @let medTone = getRiskToneClasses(medRisk.tone);
+                        <div
+                          class="flex items-center justify-between gap-2 text-xs py-1 border-b border-slate-100 last:border-b-0"
+                          [title]="med.name + ' — Risk Score ' + medRisk.score + '/10 (' + medRisk.tier + ')'">
+                          <span class="font-medium text-slate-800 truncate">{{ med.name }}</span>
+                          <span class="font-bold tabular-nums whitespace-nowrap shrink-0" [class]="medTone.scoreText">
+                            {{ medRisk.score }}/10 <span class="font-normal text-slate-400">&middot;</span> {{ medRisk.tier }}
+                          </span>
+                        </div>
                       }
                     </div>
                   }
@@ -4575,12 +4634,17 @@
               <span class="text-xs text-slate-300">Written for Patients, Caregivers &amp; Families</span>
             </div>
             <h2 class="text-lg font-black tracking-tight text-white">
-              Your Medication Safety &amp; DNA Breakdown Guide
+              {{ hasGeneticProfile() ? 'Your Medication Safety & DNA Breakdown Guide' : 'Your Medication Safety & Screening Guide' }}
             </h2>
             <p class="text-xs text-slate-300 leading-relaxed max-w-3xl mt-1">
-              This section translates complex laboratory and statistical data into straightforward, everyday language.
-              It explains how your inherited DNA affects how your liver breaks down your medicines,
-              what side effect reporting statistics actually mean, and key questions to discuss with your doctor.
+              @if (hasGeneticProfile()) {
+                This section translates complex laboratory and statistical data into straightforward, everyday language.
+                It explains how your inherited DNA affects how your liver breaks down your medicines,
+                what side effect reporting statistics actually mean, and key questions to discuss with your doctor.
+              } @else {
+                This section translates FDA adverse-event records and drug-interaction data into straightforward, everyday language.
+                It explains what side effect reporting statistics actually mean and lists key questions to discuss with your doctor.
+              }
             </p>
           </div>
 
@@ -4591,14 +4655,18 @@
               <span>Key Takeaways at a Glance</span>
             </h3>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-              <!-- Takeaway 1: Slow Breakdown -->
+              <!-- Takeaway 1 -->
               <div class="p-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1.5 print-card">
                 <div class="flex items-center space-x-2 text-rose-900 font-bold">
-                  <mat-icon class="text-rose-600 text-base">hourglass_top</mat-icon>
-                  <span>1. Your Body Clears Certain Meds Differently</span>
+                  <mat-icon class="text-rose-600 text-base">{{ hasGeneticProfile() ? 'hourglass_top' : 'shield' }}</mat-icon>
+                  <span>{{ hasGeneticProfile() ? '1. Your Body Clears Certain Meds Differently' : '1. Medication Safety & Adverse-Event Screening' }}</span>
                 </div>
                 <p class="text-slate-700 leading-relaxed text-[11px]">
-                  {{ patientPlainLanguageTakeaway1() }}
+                  @if (hasGeneticProfile()) {
+                    {{ patientPlainLanguageTakeaway1() }}
+                  } @else {
+                    Your medication list has been screened against FDA FAERS adverse-event surveillance records, official FDA prescribing warnings, and known drug-drug interaction rules to highlight topics worth reviewing with your doctor or pharmacist.
+                  }
                 </p>
               </div>
 
@@ -4606,10 +4674,14 @@
               <div class="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5 print-card">
                 <div class="flex items-center space-x-2 text-amber-900 font-bold">
                   <mat-icon class="text-amber-600 text-base">traffic</mat-icon>
-                  <span>2. Medication Pathway Competition</span>
+                  <span>{{ hasGeneticProfile() ? '2. Medication Pathway Competition' : '2. Checking for Drug-Drug Interactions' }}</span>
                 </div>
                 <p class="text-slate-700 leading-relaxed text-[11px]">
-                  {{ patientPlainLanguageTakeaway2() }}
+                  @if (hasGeneticProfile()) {
+                    {{ patientPlainLanguageTakeaway2() }}
+                  } @else {
+                    When multiple prescriptions, over-the-counter drugs, or supplements are taken together, they can interact or add overlapping side effects. Keeping a complete list helps your doctor and pharmacist review safety as a whole.
+                  }
                 </p>
               </div>
 
@@ -4633,18 +4705,18 @@
                 <p class="text-slate-700 leading-relaxed text-[11px]">
                   The numbers in this report come from official health agency databases (such as the US FDA, Health Canada, and PMDA Japan).
                   A &ldquo;PRR of 14x&rdquo; does <strong>not</strong> mean you have a 14% chance of getting a side effect.
-                  It simply means that among people who submitted side effect reports, this symptom was reported 14 times more frequently for this drug than for other medications.
+                  It simply means that among people who submitted side effect reports, serious symptoms were reported 14 times more frequently for this drug than the baseline average across all other prescription drugs.
                   It is an early warning clue for your doctor, not a diagnosis.
                 </p>
               </div>
             </div>
           </div>
 
-          <!-- Visual Breakdown Diagram: How Your Liver Processes Medicine (Semiotics, Page 66-68) -->
+          <!-- Visual Breakdown Diagram -->
           <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 print-card">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center space-x-1.5">
               <mat-icon class="text-slate-700 text-sm">alt_route</mat-icon>
-              <span>Visual Breakdown: How Your Body Handles Your Prescriptions</span>
+              <span>{{ hasGeneticProfile() ? 'Visual Breakdown: How Your Body Handles Your Prescriptions' : 'Visual Breakdown: How Your Medications Were Screened' }}</span>
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
@@ -4660,24 +4732,40 @@
               </div>
 
               <!-- Step 2 -->
-              <div class="p-3 bg-rose-50 rounded-lg border border-rose-200 text-center space-y-1">
-                <div class="w-8 h-8 rounded-full bg-rose-100 text-rose-800 flex items-center justify-center mx-auto font-bold text-xs">
-                  2
+              @if (hasGeneticProfile()) {
+                <div class="p-3 bg-rose-50 rounded-lg border border-rose-200 text-center space-y-1">
+                  <div class="w-8 h-8 rounded-full bg-rose-100 text-rose-800 flex items-center justify-center mx-auto font-bold text-xs">
+                    2
+                  </div>
+                  <strong class="block text-rose-950 font-bold">Your Liver Enzymes</strong>
+                  <p class="text-[11px] text-rose-800">
+                    {{ visualStep2Enzymes() }}
+                  </p>
                 </div>
-                <strong class="block text-rose-950 font-bold">Your Liver Enzymes</strong>
-                <p class="text-[11px] text-rose-800">
-                  {{ visualStep2Enzymes() }}
-                </p>
-              </div>
+              } @else {
+                <div class="p-3 bg-teal-50 rounded-lg border border-teal-200 text-center space-y-1">
+                  <div class="w-8 h-8 rounded-full bg-teal-100 text-teal-800 flex items-center justify-center mx-auto font-bold text-xs">
+                    2
+                  </div>
+                  <strong class="block text-teal-950 font-bold">FDA Safety &amp; Interaction Check</strong>
+                  <p class="text-[11px] text-teal-900">
+                    Screened against openFDA FAERS adverse-event benchmarks and drug-drug interaction rules
+                  </p>
+                </div>
+              }
 
               <!-- Step 3 -->
               <div class="p-3 bg-white rounded-lg border border-slate-200 text-center space-y-1">
                 <div class="w-8 h-8 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center mx-auto font-bold text-xs">
                   3
                 </div>
-                <strong class="block text-slate-900 font-bold">Result in Your Body</strong>
+                <strong class="block text-slate-900 font-bold">{{ hasGeneticProfile() ? 'Result in Your Body' : 'Summary for Your Visit' }}</strong>
                 <p class="text-[11px] text-slate-600">
-                  {{ visualStep3Outcome() }}
+                  @if (hasGeneticProfile()) {
+                    {{ visualStep3Outcome() }}
+                  } @else {
+                    Organized safety signals, FDA warnings, and tailored questions ready to review with your doctor
+                  }
                 </p>
               </div>
             </div>
@@ -4698,21 +4786,23 @@
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-200 text-[11px]">
-                  <tr>
-                    <td class="p-2.5 font-bold text-slate-900 font-mono">Pharmacogenomics (PGx)</td>
-                    <td class="p-2.5 text-slate-700">How your natural inherited genes influence the way your body responds to and clears medications.</td>
-                  </tr>
-                  <tr class="bg-slate-50/50">
-                    <td class="p-2.5 font-bold text-slate-900 font-mono">CYP Enzymes (e.g. CYP3A4, CYP2C19, CYP2D6)</td>
-                    <td class="p-2.5 text-slate-700">Special proteins in your liver that act like recycling centers to break down medicines so they can safely leave your body.</td>
-                  </tr>
-                  <tr>
-                    <td class="p-2.5 font-bold text-slate-900 font-mono">Intermediate / Poor Metabolizer</td>
-                    <td class="p-2.5 text-slate-700">A person whose liver breaks down a medicine slower than average. Regular doses can linger longer in the blood.</td>
-                  </tr>
+                  @if (hasGeneticProfile()) {
+                    <tr>
+                      <td class="p-2.5 font-bold text-slate-900 font-mono">Pharmacogenomics (PGx)</td>
+                      <td class="p-2.5 text-slate-700">How your natural inherited genes influence the way your body responds to and clears medications.</td>
+                    </tr>
+                    <tr class="bg-slate-50/50">
+                      <td class="p-2.5 font-bold text-slate-900 font-mono">CYP Enzymes (e.g. CYP3A4, CYP2C19, CYP2D6)</td>
+                      <td class="p-2.5 text-slate-700">Special proteins in your liver that act like recycling centers to break down medicines so they can safely leave your body.</td>
+                    </tr>
+                    <tr>
+                      <td class="p-2.5 font-bold text-slate-900 font-mono">Intermediate / Poor Metabolizer</td>
+                      <td class="p-2.5 text-slate-700">A person whose liver breaks down a medicine slower than average. Regular doses can linger longer in the blood.</td>
+                    </tr>
+                  }
                   <tr class="bg-slate-50/50">
                     <td class="p-2.5 font-bold text-slate-900 font-mono">Proportional Reporting Ratio (PRR)</td>
-                    <td class="p-2.5 text-slate-700">A comparison showing how much more frequently a side effect is reported for this medication compared to all other medicines combined.</td>
+                    <td class="p-2.5 text-slate-700">A comparison showing how much more frequently a side effect is reported for this medication compared to the baseline average of all other medicines combined (1.0x = average).</td>
                   </tr>
                   <tr>
                     <td class="p-2.5 font-bold text-slate-900 font-mono">Bruxism</td>
@@ -4739,7 +4829,7 @@
               Take this list to your next appointment. You can check off each topic as you discuss it with your doctor or pharmacist:
             </p>
             <div class="space-y-2 text-xs text-slate-800">
-              @for (q of patientDiscussionQuestionsList(); track q; let idx = $index) {
+              @for (q of doctorReportQuestionsList(); track q; let idx = $index) {
                 <div class="flex items-start space-x-2.5 p-2 bg-white rounded border border-indigo-100">
                   <span class="font-mono text-base font-bold text-indigo-700 shrink-0 select-none">&#9633;</span>
                   <span class="text-[11px] leading-relaxed">
@@ -4754,17 +4844,18 @@
 
         <!-- ========================================================================= -->
         <!-- PART II: CLINICAL & EPIDEMIOLOGICAL DATA FOR HEALTHCARE PROFESSIONALS     -->
-        <!-- Formal medical data, CPIC evidence, lab findings & multi-source metrics   -->
         <!-- ========================================================================= -->
         <div class="pt-6 border-t-2 border-slate-900 space-y-2 print-break-inside-avoid">
           <div class="flex items-center space-x-2">
             <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white">
               Part II &bull; Clinical Reference Data
             </span>
-            <span class="text-xs text-slate-500">For Prescribing Physician, Pharmacist &amp; Clinical Geneticist</span>
+            <span class="text-xs text-slate-500">
+              {{ hasGeneticProfile() ? 'For Prescribing Physician, Pharmacist & Clinical Geneticist' : 'For Prescribing Physician & Clinical Pharmacist' }}
+            </span>
           </div>
           <h2 class="text-base font-bold text-slate-900">
-            Laboratory-Reported Findings, CPIC Guidelines &amp; Multi-Source Surveillance Data
+            {{ hasGeneticProfile() ? 'Laboratory-Reported Findings, CPIC Guidelines & Multi-Source Surveillance Data' : 'Evaluated Medications, Drug Interactions & Multi-Source Surveillance Data' }}
           </h2>
         </div>
 
@@ -4778,30 +4869,21 @@
               <thead class="bg-slate-100 font-bold text-slate-700">
                 <tr>
                   <th class="p-2.5">Medication (Generic)</th>
+                  <th class="p-2.5">Risk Score (1&ndash;10)</th>
                   <th class="p-2.5">Dosage / Regimen</th>
                   <th class="p-2.5">Indication</th>
                   <th class="p-2.5">Factual Status</th>
-                  <th class="p-2.5">Published FDA / CPIC Reference</th>
+                  <th class="p-2.5">{{ hasGeneticProfile() ? 'Published FDA / CPIC Reference' : 'Published FDA Safety Reference' }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-200">
                 @for (m of packet.confirmedMedications; track m.medication.id) {
+                  @let rowRisk = getMedicationRiskAssessment(m.medication);
+                  @let rowTone = getRiskToneClasses(rowRisk.tone);
                   <tr
-                    [class.bg-red-50/70]="m.isContraindicated"
-                    [class.border-l-4]="m.isContraindicated"
-                    [class.border-l-red-600]="m.isContraindicated">
+                    [class.bg-red-50/70]="m.isContraindicated">
                     <td class="p-2.5 font-bold text-slate-900">
-                      @if (m.isContraindicated) {
-                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border-2 border-red-600 bg-red-100 text-red-950 font-black shadow-2xs">
-                          <mat-icon class="text-xs text-red-600">flag</mat-icon>
-                          <span>{{ m.medication.name }}</span>
-                          <span class="px-1 py-0.2 rounded bg-red-600 text-white text-[9px] uppercase font-black">
-                            Contraindicated
-                          </span>
-                        </span>
-                      } @else {
-                        <span>{{ m.medication.name }}</span>
-                      }
+                      <span>{{ m.medication.name }}</span>
                       @if (m.medication.genericName && m.medication.genericName !== m.medication.name) {
                         <span class="font-normal font-mono text-[11px]" [class.text-red-800]="m.isContraindicated" [class.text-slate-500]="!m.isContraindicated">
                           ({{ m.medication.genericName }})
@@ -4809,21 +4891,23 @@
                       }
                       @if (m.isContraindicated && m.contraindicationStatus; as cs) {
                         <div class="mt-1 text-[10px] text-red-900 font-semibold bg-red-100/90 p-1.5 rounded border border-red-300">
-                          <strong>Red Flag Rationale:</strong> {{ cs.primaryReason }}
+                          <strong>Risk Rationale:</strong> {{ cs.primaryReason }}
                         </div>
                       }
+                    </td>
+                    <td class="p-2.5 whitespace-nowrap tabular-nums">
+                      <div class="font-extrabold text-xs" [class]="rowTone.scoreText">
+                        {{ rowRisk.score }}/10
+                      </div>
+                      <div class="text-[10px] font-semibold" [class]="rowTone.tierText">
+                        {{ rowRisk.tier }}
+                      </div>
                     </td>
                     <td class="p-2.5 font-mono text-[11px]" [class.text-red-900]="m.isContraindicated" [class.text-slate-700]="!m.isContraindicated">
                       {{ m.medication.dose }} &bull; {{ m.medication.route }} &bull; {{ m.medication.frequency }}
                     </td>
                     <td class="p-2.5 text-slate-700">{{ m.medication.indication || 'User documented' }}</td>
                     <td class="p-2.5">
-                      @if (m.isContraindicated) {
-                        <span class="px-2 py-0.5 rounded text-[10px] font-black bg-red-600 text-white flex items-center space-x-1 shadow-2xs mb-1">
-                          <mat-icon class="text-xs">crisis_alert</mat-icon>
-                          <span>Contraindicated</span>
-                        </span>
-                      }
                       <span class="px-2 py-0.5 rounded text-[10px] font-semibold"
                         [class.bg-teal-50]="m.factualStatus === 'source_available'"
                         [class.text-teal-800]="m.factualStatus === 'source_available'"
@@ -4841,9 +4925,9 @@
                       @if (m.fdaLabel?.boxedWarning) {
                         <div class="text-amber-800 font-semibold mb-0.5">FDA Boxed Warning Excerpt Available</div>
                       }
-                      @if (m.generalCpicGuidelineLinks.length > 0) {
+                      @if (hasGeneticProfile() && m.generalCpicGuidelineLinks.length > 0) {
                         <div>CPIC Guideline: {{ m.generalCpicGuidelineLinks[0].gene }} ({{ m.generalCpicGuidelineLinks[0].evidenceLevel }})</div>
-                      } @else {
+                      } @else if (!m.fdaLabel?.boxedWarning && !m.isContraindicated) {
                         <span class="text-slate-400">See standard prescribing references</span>
                       }
                     </td>
@@ -4854,19 +4938,17 @@
           }
         </div>
 
-        <!-- Section 2: Laboratory-Reported Genetic & Biomarker Findings -->
-        <div>
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">2. Laboratory-Reported Genetic & Biomarker Findings</h3>
-          @if (packet.laboratoryFindings.length === 0) {
-            <p class="text-xs text-slate-500 italic p-3 bg-slate-50 rounded border border-slate-200">No laboratory genetic findings recorded.</p>
-          } @else {
+        <!-- Section 2: Laboratory-Reported Genetic & Biomarker Findings (ONLY when DNA data is present) -->
+        @if (hasGeneticProfile() && packet.laboratoryFindings.length > 0) {
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">2. Laboratory-Reported Genetic &amp; Biomarker Findings</h3>
             <table class="min-w-full divide-y divide-slate-200 text-left text-xs border border-slate-200">
               <thead class="bg-slate-100 font-bold text-slate-700">
                 <tr>
                   <th class="p-2.5">Gene</th>
                   <th class="p-2.5">Reported Genotype</th>
                   <th class="p-2.5">Reported Phenotype</th>
-                  <th class="p-2.5">Reporting Laboratory & Date</th>
+                  <th class="p-2.5">Reporting Laboratory &amp; Date</th>
                   <th class="p-2.5">Source Text</th>
                 </tr>
               </thead>
@@ -4885,12 +4967,12 @@
             <p class="text-[10px] text-slate-500 font-semibold mt-1">
               Reported by the laboratory; not independently interpreted by this application.
             </p>
-          }
-        </div>
+          </div>
+        }
 
         <!-- Section 3: Missing Information & Unresolved Discrepancies -->
         <div>
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">3. Missing Information & Unresolved Discrepancies</h3>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">{{ hasGeneticProfile() && packet.laboratoryFindings.length > 0 ? '3.' : '2.' }} Missing Information &amp; Unresolved Discrepancies</h3>
           <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 space-y-1">
             @if (!packet.missingInformation || packet.missingInformation.length === 0) {
               <p>No missing confirmation flags detected in active entries.</p>
@@ -4907,7 +4989,7 @@
 
         <!-- Section 4: General Questions for Discussion with Prescribing Physician -->
         <div>
-          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">4. Topics for Discussion with Healthcare Professional</h3>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">{{ hasGeneticProfile() && packet.laboratoryFindings.length > 0 ? '4.' : '3.' }} Topics for Discussion with Healthcare Professional</h3>
           <ul class="space-y-1.5 text-xs text-slate-700 p-3 bg-indigo-50/50 rounded-lg border border-indigo-100">
             @for (q of packet.generalDiscussionQuestions; track q) {
               <li class="flex items-start space-x-2">
@@ -4922,7 +5004,7 @@
         <div class="space-y-3">
           <div class="flex items-center justify-between pb-1 border-b border-slate-200">
             <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900">
-              5. Multi-Source Pharmacovigilance &amp; Disproportionality Surveillance
+              {{ hasGeneticProfile() && packet.laboratoryFindings.length > 0 ? '5.' : '4.' }} Multi-Source Pharmacovigilance &amp; Disproportionality Surveillance
             </h3>
             <span class="text-[10px] font-mono text-slate-500">
               openFDA &bull; Health Canada Vigilance &bull; PMDA Japan &bull; Moore 2010
@@ -5059,14 +5141,16 @@
               <div class="flex flex-wrap items-center gap-2">
                 <h3 class="text-xl font-black text-slate-900 tracking-tight">Report for Your Doctor</h3>
                 <span class="px-2.5 py-0.5 rounded-full bg-red-100 text-red-950 text-[10px] font-black uppercase tracking-wider border border-red-300">
-                  Genomic Red Flag Dossier
+                  {{ hasGeneticProfile() ? 'Genomic Red Flag Dossier' : 'Medication Safety Briefing' }}
                 </span>
                 <span class="px-2.5 py-0.5 rounded-full bg-teal-50 text-teal-800 text-[10px] font-bold uppercase tracking-wider border border-teal-200">
                   Appointment Ready
                 </span>
               </div>
               <p class="text-xs text-slate-600 mt-0.5">
-                Comprehensive clinical &amp; pharmacokinetic briefing prepared for healthcare consultation, prescribing review, and deprescribing safety.
+                {{ hasGeneticProfile()
+                  ? 'Comprehensive clinical & pharmacokinetic briefing prepared for healthcare consultation, prescribing review, and deprescribing safety.'
+                  : 'Comprehensive medication safety & FDA pharmacovigilance briefing prepared for healthcare consultation, prescribing review, and deprescribing safety.' }}
               </p>
             </div>
           </div>
@@ -5198,7 +5282,7 @@
             <div class="flex items-start sm:items-center space-x-2">
               <mat-icon class="text-amber-700 text-base shrink-0 mt-0.5 sm:mt-0">lock</mat-icon>
               <span>
-                <strong>Preview Mode:</strong> You are viewing an on-screen preview. Unlock the official printable PDF dossier with gene-drug &amp; drug-drug contraindication screenings for <strong>$20.00 USD</strong>.
+                <strong>Preview Mode:</strong> You are viewing an on-screen preview. Unlock the official printable PDF {{ hasGeneticProfile() ? 'dossier with gene-drug & drug-drug contraindication screenings' : 'briefing with FDA adverse-event & drug-drug interaction screenings' }} for <strong>$20.00 USD</strong>.
               </span>
             </div>
             <button
@@ -5265,7 +5349,7 @@
                   </div>
                   <div>
                     <span class="text-slate-400 block text-[10px] uppercase font-bold">Primary Diagnoses</span>
-                    <span class="text-slate-200 truncate block">{{ pgx.medicalHistory() || 'GAD, Hypertension' }}</span>
+                    <span class="text-slate-200 truncate block">{{ pgx.medicalHistory() || 'None documented' }}</span>
                   </div>
                   <div>
                     <span class="text-slate-400 block text-[10px] uppercase font-bold">Active Prescriptions</span>
@@ -5273,35 +5357,30 @@
                   </div>
                 </div>
 
-                <!-- Patient Genetic Metabolism Summary Strip -->
-                <div class="pt-3 border-t border-slate-800/80">
-                  <div class="text-[10px] uppercase font-bold tracking-wider text-teal-300 mb-1.5 flex items-center space-x-1">
-                    <mat-icon class="text-xs">biotech</mat-icon>
-                    <span>Patient Hepatic CYP Metabolism Genotype Summary:</span>
-                  </div>
-                  <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <div class="p-2.5 rounded-lg bg-white/10 border border-white/15">
-                      <div class="font-mono font-bold text-amber-300 text-xs">CYP2C19: *1/*3</div>
-                      <div class="text-white font-semibold text-[11px] mt-0.5">Intermediate Metabolizer</div>
-                      <div class="text-[10px] text-slate-300 mt-0.5">~50% clearance reduction for Escitalopram</div>
+                <!-- Patient Genetic Metabolism Summary Strip (ONLY when pharmacogenomic data is present) -->
+                @if (hasGeneticProfile() && doctorReportCypTiles().length > 0) {
+                  <div class="pt-3 border-t border-slate-800/80">
+                    <div class="text-[10px] uppercase font-bold tracking-wider text-teal-300 mb-1.5 flex items-center space-x-1">
+                      <mat-icon class="text-xs">biotech</mat-icon>
+                      <span>Patient Hepatic CYP Metabolism Genotype Summary:</span>
                     </div>
-                    <div class="p-2.5 rounded-lg bg-white/10 border border-white/15">
-                      <div class="font-mono font-bold text-rose-300 text-xs">CYP2D6: *4/*41</div>
-                      <div class="text-white font-semibold text-[11px] mt-0.5">Poor Metabolizer</div>
-                      <div class="text-[10px] text-slate-300 mt-0.5">Severely compromised secondary clearance</div>
-                    </div>
-                    <div class="p-2.5 rounded-lg bg-white/10 border border-white/15">
-                      <div class="font-mono font-bold text-amber-300 text-xs">CYP3A4: *1/*22</div>
-                      <div class="text-white font-semibold text-[11px] mt-0.5">Intermediate Metabolizer</div>
-                      <div class="text-[10px] text-slate-300 mt-0.5">Altered clearance for Amlodipine</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      @for (tile of doctorReportCypTiles(); track tile.gene) {
+                        <div class="p-2.5 rounded-lg bg-white/10 border border-white/15">
+                          <div class="font-mono font-bold text-xs" [class.text-rose-300]="tile.isDefective" [class.text-teal-200]="!tile.isDefective">
+                            {{ tile.gene }}{{ tile.genotype ? ': ' + tile.genotype : '' }}
+                          </div>
+                          <div class="text-white font-semibold text-[11px] mt-0.5">{{ tile.phenotype }}</div>
+                          <div class="text-[10px] text-slate-300 mt-0.5">{{ tile.detail }}</div>
+                        </div>
+                      }
                     </div>
                   </div>
-                </div>
+                }
               </div>
 
               <!-- ===================================================================== -->
-              <!-- CLINICAL IMPERATIVE: OVERCOMING SKEPTICISM SECTION                     -->
-              <!-- Grounded in Pharmacokinetics, AUC Accumulation, and Phenoconversion   -->
+              <!-- CLINICAL BRIEFING: OVERCOMING DIAGNOSTIC SKEPTICISM                   -->
               <!-- ===================================================================== -->
               <div class="p-5 rounded-2xl bg-amber-50/90 border-2 border-amber-300 text-amber-950 space-y-4 shadow-xs">
                 <div class="flex items-start space-x-3">
@@ -5314,80 +5393,115 @@
                         Physician Briefing: Overcoming Diagnostic Skepticism
                       </h3>
                       <span class="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-red-600 text-white">
-                        Why This Is Drug Toxicity, Not "Psychiatric Progression"
+                        Why This May Be Drug Toxicity, Not &ldquo;Psychiatric Progression&rdquo;
                       </span>
                     </div>
                     <p class="text-xs text-amber-900 mt-1 leading-relaxed">
-                      Clinicians often assume that emerging restlessness, panic, agitation, or bruxism reflect an escalation of the patient's underlying anxiety disorder.
-                      In this patient, <strong>pharmacogenetic and clinical pharmacovigilance data demonstrate an objective, pharmacokinetic mechanism of severe drug accumulation and neurotoxicity.</strong>
+                      @if (hasGeneticProfile()) {
+                        Clinicians often assume that emerging restlessness, panic, agitation, or bruxism reflect an escalation of the patient&rsquo;s underlying condition.
+                        When interacting or genetically mismatched medications are present, <strong>pharmacogenetic and clinical pharmacovigilance data provide an objective mechanism to evaluate drug accumulation and adverse reactions.</strong>
+                      } @else {
+                        Clinicians often assume that emerging restlessness, insomnia, agitation, or behavioral changes reflect worsening of a patient&rsquo;s underlying condition.
+                        <strong>Multi-national FDA adverse-event surveillance and drug-interaction screening provide objective safety context to evaluate medication-related side effects.</strong>
+                      }
                     </p>
                   </div>
                 </div>
 
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <!-- Pillar 1: AUC & Clearance Collapse -->
-                  <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
-                    <div class="font-bold text-slate-900 flex items-center space-x-1.5">
-                      <mat-icon class="text-amber-700 text-base">trending_up</mat-icon>
-                      <span>1. Pharmacokinetic Accumulation (AUC Surge)</span>
+                @if (hasGeneticProfile()) {
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-amber-700 text-base">trending_up</mat-icon>
+                        <span>1. Pharmacokinetic Accumulation (AUC Surge)</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        Loss-of-function variants in drug-metabolizing enzymes reduce intrinsic clearance.
+                        At standard therapeutic doses, steady-state serum concentrations and Area Under the Curve (AUC) can rise well above typical population exposure.
+                      </p>
                     </div>
-                    <p class="text-slate-700 leading-relaxed text-[11px]">
-                      Loss-of-function alleles in <strong>CYP2C19 (*1/*3)</strong> reduce intrinsic clearance by ~50%.
-                      At standard therapeutic dosing (e.g. Escitalopram 10 mg/day), steady-state serum concentration (C<sub>ss</sub>) and Area Under the Curve (AUC) accumulate to <strong>2.5&times; to 3.5&times; normal population exposure</strong>.
-                      A standard dose acts physiologically as a supratherapeutic accidental overdose.
-                    </p>
-                  </div>
-
-                  <!-- Pillar 2: Phenoconversion & Pathway Collapse -->
-                  <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
-                    <div class="font-bold text-slate-900 flex items-center space-x-1.5">
-                      <mat-icon class="text-rose-700 text-base">block</mat-icon>
-                      <span>2. Phenoconversion &amp; Pathway Collapse</span>
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-rose-700 text-base">block</mat-icon>
+                        <span>2. Phenoconversion &amp; Pathway Collapse</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        When strong enzyme inhibitors are co-prescribed alongside substrates of impaired pathways, drug-induced phenoconversion can shut down backup elimination routes and trap parent drug in circulation.
+                      </p>
                     </div>
-                    <p class="text-slate-700 leading-relaxed text-[11px]">
-                      The patient was co-prescribed <strong>Escitalopram</strong> and <strong>Bupropion</strong>. Bupropion is a potent in vivo CYP2D6 inhibitor.
-                      Because the patient is already genetically a <strong>CYP2D6 Poor Metabolizer (*4/*41)</strong>, this drug-induced phenoconversion eliminates any residual backup elimination pathway.
-                      Escitalopram is trapped in serum with impaired clearance, triggering acute serotonergic toxicity.
-                    </p>
-                  </div>
-
-                  <!-- Pillar 3: Akathisia vs. Anxiety -->
-                  <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
-                    <div class="font-bold text-slate-900 flex items-center space-x-1.5">
-                      <mat-icon class="text-purple-700 text-base">accessibility_new</mat-icon>
-                      <span>3. Akathisia Is Not "Worsening Anxiety"</span>
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-purple-700 text-base">accessibility_new</mat-icon>
+                        <span>3. Akathisia Is Not &ldquo;Worsening Anxiety&rdquo;</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        Severe inner motor restlessness, pacing, rocking, sleep disruption, and bruxism can represent <strong>iatrogenic akathisia</strong>.
+                        Mistaking akathisia for refractory anxiety and increasing dosage is a well-documented clinical trap.
+                      </p>
                     </div>
-                    <p class="text-slate-700 leading-relaxed text-[11px]">
-                      Severe inner motor restlessness, pacing, rocking, sleep disruption, and bruxism (jaw clenching) represent <strong>iatrogenic akathisia</strong> and extrapyramidal/serotonergic neurotoxicity.
-                      Mistaking akathisia for refractory anxiety and increasing the dosage is a well-documented clinical trap that escalates toxicity and suicide risk (FDA Black Box Warning).
-                    </p>
-                  </div>
-
-                  <!-- Pillar 4: Regulatory & CPIC Consensus -->
-                  <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
-                    <div class="font-bold text-slate-900 flex items-center space-x-1.5">
-                      <mat-icon class="text-teal-700 text-base">verified_user</mat-icon>
-                      <span>4. CPIC Level A &amp; International Surveillance</span>
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-teal-700 text-base">verified_user</mat-icon>
+                        <span>4. CPIC Level A &amp; International Surveillance</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        <strong>CPIC Level A guidelines</strong> recommend dose adjustments or alternative therapies when metabolic bottlenecks occur, supported by openFDA FAERS, Health Canada, and PMDA surveillance data.
+                      </p>
                     </div>
-                    <p class="text-slate-700 leading-relaxed text-[11px]">
-                      <strong>CPIC Level A guidelines</strong> explicitly recommend a 50% dose reduction or switching to an alternative drug not cleared by CYP2C19.
-                      Furthermore, multi-jurisdiction pharmacovigilance (openFDA FAERS, Health Canada, PMDA Japan) demonstrates massive Proportional Reporting Ratios (PRR 9.4&times; for Akathisia, 9.4&times; for Bruxism, 11.2&times; for Seizures).
-                    </p>
                   </div>
-                </div>
+                } @else {
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-amber-700 text-base">trending_up</mat-icon>
+                        <span>1. Disproportionate Side-Effect Signals (FDA FAERS)</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        Proportional Reporting Ratios (PRR) compare a drug&rsquo;s share of serious adverse event reports against the baseline average across all other prescription drugs (1.0x = average). Values &ge;2.0x with &chi;&sup2; &ge;4.0 flag disproportionately high reporting rates even after adjusting for prescription volume.
+                      </p>
+                    </div>
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-rose-700 text-base">compare_arrows</mat-icon>
+                        <span>2. Drug-Drug Interactions &amp; Polypharmacy Burden</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        Co-prescribed medications can interact pharmacokinetically or pharmacodynamically, compounding serotonergic, central nervous system, or cardiovascular adverse effects across a patient&rsquo;s regimen.
+                      </p>
+                    </div>
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-purple-700 text-base">accessibility_new</mat-icon>
+                        <span>3. Akathisia Is Not &ldquo;Worsening Anxiety&rdquo;</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        Severe inner motor restlessness, pacing, sleep disruption, and bruxism can represent <strong>drug-induced akathisia</strong> rather than progression of an underlying disorder. Increasing dosage in response to akathisia can worsen adverse symptoms.
+                      </p>
+                    </div>
+                    <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
+                      <div class="font-bold text-slate-900 flex items-center space-x-1.5">
+                        <mat-icon class="text-teal-700 text-base">verified_user</mat-icon>
+                        <span>4. Multi-National Surveillance &amp; FDA Labeling</span>
+                      </div>
+                      <p class="text-slate-700 leading-relaxed text-[11px]">
+                        Independent regulatory databases (openFDA FAERS, Health Canada Vigilance, PMDA Japan) alongside official FDA package insert boxed warnings provide objective safety signals to support clinical risk-benefit review.
+                      </p>
+                    </div>
+                  </div>
+                }
               </div>
 
               <!-- ===================================================================== -->
-              <!-- RED-FLAGGED CONTRAINDICATED MEDICATIONS: DETAILED CLINICAL EVIDENCE    -->
+              <!-- RED-FLAGGED / FLAGGED PRESCRIPTIONS: DETAILED CLINICAL EVIDENCE       -->
               <!-- ===================================================================== -->
               <div class="space-y-4">
-                <div class="flex items-center justify-between pb-1 border-b border-slate-200">
-                  <h3 class="text-sm font-bold uppercase tracking-wider text-slate-900 flex items-center space-x-2">
+                <div class="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-slate-200">
+                  <h3 class="text-sm font-bold tracking-tight text-slate-900 flex items-center space-x-2">
                     <mat-icon class="text-red-600 text-base">flag</mat-icon>
-                    <span>Contraindicated Prescriptions: Genetic Red Flag Analysis</span>
+                    <span>{{ hasGeneticProfile() ? 'Elevated-Risk Prescriptions: Clinical & Genetic Risk Analysis' : 'Elevated-Risk Prescriptions: Adverse-Event & Safety Analysis' }}</span>
                   </h3>
-                  <span class="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-2.5 py-0.5 rounded-full">
-                    Immediate Clinical Review Indicated
+                  <span class="text-xs font-medium text-slate-500 tabular-nums">
+                    Risk Scale: 1 = Lowest Risk &middot; 10 = Highest Risk
                   </span>
                 </div>
 
@@ -5395,18 +5509,21 @@
                   @for (m of packet.confirmedMedications; track m.medication.id) {
                     @if (m.isContraindicated && m.contraindicationStatus; as cs) {
                       @let vis = getMedVisualInfo(m.medication);
+                      @let showGeneticDetails = hasGeneticProfile() && cs.hasMetabolizerDefect;
+                      @let modalRisk = getMedicationRiskAssessment(m.medication);
+                      @let modalTone = getRiskToneClasses(modalRisk.tone);
                       <div class="p-5 rounded-2xl bg-white border-2 border-red-500 shadow-sm space-y-3.5 transition-all">
                         <!-- Card Header -->
-                        <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-red-100">
+                        <div class="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-red-100">
                           <div class="flex items-center space-x-3">
                             <div class="w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 bg-red-100 text-red-950 border-red-300 shadow-2xs">
                               <mat-icon class="text-xl">{{ vis.icon }}</mat-icon>
                             </div>
                             <div>
-                              <div class="flex items-center gap-2 flex-wrap">
+                              <div class="flex items-baseline gap-2 flex-wrap">
                                 <span class="font-black text-slate-900 text-base">{{ m.medication.name }}</span>
-                                <span class="px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-red-600 text-white shadow-2xs">
-                                  Contraindicated &bull; Dual High Risk
+                                <span class="text-xs font-bold" [class]="modalTone.tierText">
+                                  &middot; {{ modalRisk.tier }}
                                 </span>
                               </div>
                               <div class="text-xs text-slate-500 font-mono mt-0.5">
@@ -5415,61 +5532,99 @@
                             </div>
                           </div>
 
-                          <div class="text-right">
-                            <span class="text-[11px] font-bold font-mono px-2 py-0.5 rounded bg-red-100 text-red-950 border border-red-300">
-                              {{ cs.badgeLabel || 'METABOLISM + PRR' }}
-                            </span>
+                          <div class="flex items-center gap-3 shrink-0">
+                            <div class="flex items-center gap-0.5" [attr.aria-label]="'Risk score ' + modalRisk.score + ' out of 10'">
+                              @for (seg of riskSegments; track seg) {
+                                <span class="w-2 h-3.5 rounded-[2px]" [class]="seg <= modalRisk.score ? modalTone.barFill : 'bg-slate-200'"></span>
+                              }
+                            </div>
+                            <div class="text-right tabular-nums">
+                              <span class="text-lg font-extrabold" [class]="modalTone.scoreText">{{ modalRisk.score }}</span><span class="text-xs font-semibold text-slate-400">/10</span>
+                            </div>
                           </div>
                         </div>
 
-                        <!-- 3-Column Pharmacological Breakdown -->
-                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                          <!-- Genetic Driver -->
-                          <div class="p-3 rounded-xl bg-red-50/60 border border-red-200/80 space-y-1">
-                            <strong class="font-bold text-red-950 block text-[11px] uppercase tracking-wider">
-                              Biochemical &amp; Genetic Driver
-                            </strong>
-                            <p class="text-red-900 leading-relaxed text-[11px]">
-                              Primary clearance enzyme: <strong>{{ cs.gene || 'CYP2C19 / CYP2D6' }} ({{ cs.phenotype || 'Intermediate / Poor Metabolizer' }})</strong>.
-                              Loss-of-function variants impede intrinsic hepatic elimination, causing exponential accumulation of active drug molecules.
-                            </p>
-                          </div>
+                        <!-- Pharmacological / Safety Breakdown -->
+                        @if (showGeneticDetails) {
+                          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                            <div class="p-3 rounded-xl bg-red-50/60 border border-red-200/80 space-y-1">
+                              <strong class="font-bold text-red-950 block text-[11px] uppercase tracking-wider">
+                                Biochemical &amp; Genetic Driver
+                              </strong>
+                              <p class="text-red-900 leading-relaxed text-[11px]">
+                                Primary clearance enzyme: <strong>{{ cs.gene }} ({{ cs.phenotype || 'Altered Metabolizer' }})</strong>.
+                                Documented variants impede hepatic elimination, elevating systemic drug exposure at standard doses.
+                              </p>
+                            </div>
 
-                          <!-- Clinical Toxicity Profile -->
-                          <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80 space-y-1">
-                            <strong class="font-bold text-amber-950 block text-[11px] uppercase tracking-wider">
-                              Observed Clinical Toxicity Profile
-                            </strong>
-                            <p class="text-amber-900 leading-relaxed text-[11px]">
-                              Excess parent drug saturation manifests as severe <strong>Akathisia (motor restlessness)</strong>, <strong>Bruxism (jaw clenching)</strong>, agitation, and paradoxical affective instability.
-                            </p>
-                          </div>
+                            <div class="p-3 rounded-xl bg-amber-50/60 border border-amber-200/80 space-y-1">
+                              <strong class="font-bold text-amber-950 block text-[11px] uppercase tracking-wider">
+                                Clinical Monitoring Focus
+                              </strong>
+                              <p class="text-amber-900 leading-relaxed text-[11px]">
+                                Monitor for concentration-dependent adverse effects including restlessness (akathisia), jaw clenching (bruxism), agitation, or paradoxical mood changes.
+                              </p>
+                            </div>
 
-                          <!-- Disproportionality Signal -->
-                          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-                            <strong class="font-bold text-slate-900 block text-[11px] uppercase tracking-wider">
-                              Surveillance Signal (PRR)
-                            </strong>
-                            <p class="text-slate-700 leading-relaxed text-[11px]">
-                              PRR: <strong class="text-red-700 font-mono font-bold">{{ cs.prrValue ? cs.prrValue.toFixed(2) : '4.46' }}&times;</strong>
-                              (Yates &chi;&sup2;: <span class="font-mono font-semibold">{{ cs.chiSquare ? cs.chiSquare.toFixed(1) : '447.9' }}</span>).
-                              Far exceeds the Evans FDA threshold (&ge;2.0, &chi;&sup2; &ge;4.0) across US, Canadian, and Japanese surveillance databases.
-                            </p>
+                            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                              <strong class="font-bold text-slate-900 block text-[11px] uppercase tracking-wider">
+                                FDA Safety Signal Data
+                              </strong>
+                              <p class="text-slate-700 leading-relaxed text-[11px]">
+                                @if (cs.prrValue) {
+                                  PRR: <strong class="text-red-700 font-mono font-bold">{{ cs.prrValue.toFixed(2) }}&times;</strong>
+                                  @if (cs.chiSquare) {
+                                    (Yates &chi;&sup2;: <span class="font-mono font-semibold">{{ cs.chiSquare.toFixed(1) }}</span>)
+                                  }
+                                  &mdash; serious side effects reported roughly {{ cs.prrValue.toFixed(1) }}&times; more often than the baseline average (1.0&times; = average).
+                                } @else {
+                                  Flagged based on patient-specific pharmacogenomic profile.
+                                }
+                              </p>
+                            </div>
                           </div>
-                        </div>
+                        } @else {
+                          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                            <div class="p-3 rounded-xl bg-red-50/60 border border-red-200/80 space-y-1">
+                              <strong class="font-bold text-red-950 block text-[11px] uppercase tracking-wider">
+                                Why This Medication Is Flagged
+                              </strong>
+                              <p class="text-red-900 leading-relaxed text-[11px]">
+                                FDA adverse event records show serious side effects are reported at a disproportionately higher rate for {{ m.medication.name }} than the baseline average across all other prescription drugs, even after adjusting for prescription volume.
+                              </p>
+                            </div>
+
+                            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                              <strong class="font-bold text-slate-900 block text-[11px] uppercase tracking-wider">
+                                FDA Safety Signal Data
+                              </strong>
+                              <p class="text-slate-700 leading-relaxed text-[11px]">
+                                @if (cs.prrValue) {
+                                  PRR: <strong class="text-red-700 font-mono font-bold">{{ cs.prrValue.toFixed(2) }}&times;</strong>
+                                  @if (cs.chiSquare) {
+                                    (Yates &chi;&sup2;: <span class="font-mono font-semibold">{{ cs.chiSquare.toFixed(1) }}</span>)
+                                  }
+                                  &mdash; exceeds the FDA safety signal threshold (1.0&times; = baseline average; &ge;2.0&times; and &chi;&sup2; &ge;4.0 = elevated signal). Statistical signal for clinical review, not proof of individual causation.
+                                } @else {
+                                  Flagged in FDA pharmacovigilance surveillance for physician review.
+                                }
+                              </p>
+                            </div>
+                          </div>
+                        }
 
                         <!-- Primary Reason & Clinical Guidance -->
                         <div class="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs space-y-1 text-slate-800">
                           <strong class="font-bold text-slate-900 block">Red Flag Clinical Rationale:</strong>
-                          <p class="leading-relaxed">{{ cs.primaryReason }}</p>
+                          <p class="leading-relaxed">{{ cs.fullExplanation || cs.primaryReason }}</p>
                           @if (cs.boxedWarningSummary; as bwSummary) {
                             <div class="pt-1.5 border-t border-slate-200 text-amber-900 text-[11px]">
                               <strong>FDA Package Insert Boxed Warning:</strong> {{ bwSummary }}
                             </div>
                           }
-                          @if (m.generalCpicGuidelineLinks.length > 0) {
+                          @if (showGeneticDetails && m.generalCpicGuidelineLinks.length > 0) {
                             <div class="pt-1 text-teal-900 text-[11px]">
-                              <strong>CPIC Level A Recommendation:</strong> Dose reduction by &ge;50% or select alternative antidepressant not metabolized by CYP2C19/CYP2D6.
+                              <strong>CPIC Level A Recommendation:</strong> Review dosage reduction or an alternative medication utilizing an unimpaired hepatic pathway under physician supervision.
                             </div>
                           }
                         </div>
@@ -5491,34 +5646,37 @@
                     <thead class="bg-slate-100 font-bold text-slate-700 text-[10px] uppercase tracking-wider">
                       <tr>
                         <th class="p-2.5">Medication (Generic)</th>
+                        <th class="p-2.5">Risk Score (1&ndash;10)</th>
                         <th class="p-2.5">Dosage / Regimen</th>
                         <th class="p-2.5">Indication</th>
                         <th class="p-2.5">Factual Status</th>
-                        <th class="p-2.5">Published FDA / CPIC Reference</th>
+                        <th class="p-2.5">{{ hasGeneticProfile() ? 'Published FDA / CPIC Reference' : 'Published FDA Safety Reference' }}</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-200 text-[11px]">
                       @for (m of packet.confirmedMedications; track m.medication.id) {
                         @let vis = getMedVisualInfo(m.medication);
-                        <tr
-                          [class.bg-red-50/70]="m.isContraindicated"
-                          [class.border-l-4]="m.isContraindicated"
-                          [class.border-l-red-600]="m.isContraindicated">
+                        @let rowRisk = getMedicationRiskAssessment(m.medication);
+                        @let rowTone = getRiskToneClasses(rowRisk.tone);
+                        <tr [class.bg-red-50/70]="m.isContraindicated">
                           <td class="p-2.5 font-bold text-slate-900">
                             <div class="flex items-center space-x-2">
                               <mat-icon class="text-sm" [class]="vis.badgeTextClass">{{ vis.icon }}</mat-icon>
                               <span>{{ m.medication.name }}</span>
-                              @if (m.isContraindicated) {
-                                <span class="px-1.5 py-0.2 rounded bg-red-600 text-white text-[9px] uppercase font-black">
-                                  Contraindicated
-                                </span>
-                              }
                             </div>
                             @if (m.medication.genericName && m.medication.genericName !== m.medication.name) {
                               <div class="text-[10px] text-slate-500 font-normal font-mono pl-6">
                                 ({{ m.medication.genericName }})
                               </div>
                             }
+                          </td>
+                          <td class="p-2.5 whitespace-nowrap tabular-nums">
+                            <div class="font-extrabold text-xs" [class]="rowTone.scoreText">
+                              {{ rowRisk.score }}/10
+                            </div>
+                            <div class="text-[10px] font-semibold" [class]="rowTone.tierText">
+                              {{ rowRisk.tier }}
+                            </div>
                           </td>
                           <td class="p-2.5 font-mono text-[11px]">
                             {{ m.medication.dose }} &bull; {{ m.medication.route }} &bull; {{ m.medication.frequency }}
@@ -5542,7 +5700,7 @@
                             @if (m.fdaLabel?.boxedWarning) {
                               <div class="text-amber-800 font-semibold text-[10px]">FDA Boxed Warning Excerpt</div>
                             }
-                            @if (m.generalCpicGuidelineLinks.length > 0) {
+                            @if (hasGeneticProfile() && m.generalCpicGuidelineLinks.length > 0) {
                               <div class="text-[10px] text-teal-800">CPIC Guideline: {{ m.generalCpicGuidelineLinks[0].gene }} ({{ m.generalCpicGuidelineLinks[0].evidenceLevel }})</div>
                             }
                           </td>
@@ -5554,45 +5712,47 @@
               </div>
 
               <!-- ===================================================================== -->
-              <!-- SECTION 2: LABORATORY-REPORTED GENETIC FINDINGS TABLE                -->
+              <!-- SECTION 2: LABORATORY-REPORTED GENETIC FINDINGS TABLE (DNA ONLY)     -->
               <!-- ===================================================================== -->
-              <div class="space-y-2">
-                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900">
-                  2. Laboratory-Reported Genetic &amp; Biomarker Findings
-                </h3>
-                <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
-                    <thead class="bg-slate-100 font-bold text-slate-700 text-[10px] uppercase tracking-wider">
-                      <tr>
-                        <th class="p-2.5">Gene</th>
-                        <th class="p-2.5">Reported Genotype</th>
-                        <th class="p-2.5">Reported Phenotype</th>
-                        <th class="p-2.5">Reporting Laboratory &amp; Date</th>
-                        <th class="p-2.5">Source Text from Patient Test</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-200 text-[11px]">
-                      @for (lab of packet.laboratoryFindings; track lab.id) {
+              @if (hasGeneticProfile() && packet.laboratoryFindings.length > 0) {
+                <div class="space-y-2">
+                  <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900">
+                    2. Laboratory-Reported Genetic &amp; Biomarker Findings
+                  </h3>
+                  <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                    <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+                      <thead class="bg-slate-100 font-bold text-slate-700 text-[10px] uppercase tracking-wider">
                         <tr>
-                          <td class="p-2.5 font-bold font-mono text-slate-900">{{ lab.gene }}</td>
-                          <td class="p-2.5 font-mono text-slate-800">{{ lab.reportedGenotype }}</td>
-                          <td class="p-2.5 font-semibold text-slate-900">{{ lab.reportedPhenotype }}</td>
-                          <td class="p-2.5 text-slate-600">{{ lab.labName }} &bull; {{ lab.reportDate }}</td>
-                          <td class="p-2.5 text-[10px] text-slate-600 font-serif italic max-w-xs">&ldquo;{{ lab.exactSupportingText }}&rdquo;</td>
+                          <th class="p-2.5">Gene</th>
+                          <th class="p-2.5">Reported Genotype</th>
+                          <th class="p-2.5">Reported Phenotype</th>
+                          <th class="p-2.5">Reporting Laboratory &amp; Date</th>
+                          <th class="p-2.5">Source Text from Patient Test</th>
                         </tr>
-                      }
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody class="divide-y divide-slate-200 text-[11px]">
+                        @for (lab of packet.laboratoryFindings; track lab.id) {
+                          <tr>
+                            <td class="p-2.5 font-bold font-mono text-slate-900">{{ lab.gene }}</td>
+                            <td class="p-2.5 font-mono text-slate-800">{{ lab.reportedGenotype }}</td>
+                            <td class="p-2.5 font-semibold text-slate-900">{{ lab.reportedPhenotype }}</td>
+                            <td class="p-2.5 text-slate-600">{{ lab.labName }} &bull; {{ lab.reportDate }}</td>
+                            <td class="p-2.5 text-[10px] text-slate-600 font-serif italic max-w-xs">&ldquo;{{ lab.exactSupportingText }}&rdquo;</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
+              }
 
               <!-- ===================================================================== -->
-              <!-- SECTION 3: MULTI-SOURCE SURVEILLANCE DATA TABLE                      -->
+              <!-- MULTI-SOURCE SURVEILLANCE DATA TABLE                                  -->
               <!-- ===================================================================== -->
               <div class="space-y-2">
                 <div class="flex items-center justify-between pb-1 border-b border-slate-200">
                   <h3 class="text-xs font-bold uppercase tracking-wider text-slate-900">
-                    3. Multi-Source Pharmacovigilance &amp; Disproportionality Surveillance
+                    {{ hasGeneticProfile() && packet.laboratoryFindings.length > 0 ? '3.' : '2.' }} Multi-Source Pharmacovigilance &amp; Disproportionality Surveillance
                   </h3>
                   <span class="text-[10px] font-mono text-slate-500">
                     openFDA &bull; Health Canada Vigilance &bull; PMDA Japan &bull; Moore 2010
@@ -5651,7 +5811,7 @@
               </div>
 
               <!-- ===================================================================== -->
-              <!-- SECTION 4: SAFE SUPERVISED DEPRESCRIBING & ALTERNATIVE PATHWAYS      -->
+              <!-- SAFE SUPERVISED DEPRESCRIBING & ALTERNATIVE OPTIONS                   -->
               <!-- ===================================================================== -->
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <!-- Safe Hyperbolic Tapering Protocol -->
@@ -5662,20 +5822,24 @@
                   </div>
                   <strong class="text-rose-950 block">DO NOT STOP MEDICATIONS ABRUPTLY:</strong>
                   <p class="text-rose-900 leading-relaxed text-[11px]">
-                    Abrupt cessation of Escitalopram or Bupropion triggers severe Antidepressant Discontinuation Syndrome (ADS), acute cholinergic rebound, and autonomic instability.
+                    Abrupt cessation of psychiatric, neurological, or cardiovascular medications can trigger severe discontinuation syndrome, acute autonomic instability, and rebound symptoms.
                     Any regimen adjustment must be executed through a <strong>slow, hyperbolic taper schedule</strong> (10% to 25% dose reduction every 2 to 4 weeks, utilizing liquid formulations if necessary) under direct physician supervision.
                   </p>
                 </div>
 
-                <!-- Safer Alternative Pathway Selection -->
+                <!-- Safer Clinical Alternatives -->
                 <div class="p-4 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2 text-xs">
                   <div class="flex items-center space-x-2 text-teal-950 font-bold uppercase tracking-wider text-[11px]">
                     <mat-icon class="text-teal-700 text-base">alt_route</mat-icon>
-                    <span>Safer Clinical Alternative Pathways</span>
+                    <span>{{ hasGeneticProfile() ? 'Safer Clinical Alternative Pathways' : 'Clinical Alternatives & Risk-Benefit Review' }}</span>
                   </div>
-                  <strong class="text-teal-950 block">Agents Bypassing Defective Enzymes:</strong>
+                  <strong class="text-teal-950 block">{{ hasGeneticProfile() ? 'Agents Bypassing Defective Enzymes:' : 'Evaluating Alternative Options:' }}</strong>
                   <p class="text-teal-900 leading-relaxed text-[11px]">
-                    For patients requiring continued pharmacotherapy for anxiety or depression, select therapeutic agents that do not depend on CYP2C19 or CYP2D6 clearance (e.g., <strong>Desvenlafaxine</strong> which clears primarily via phase II glucuronidation, or <strong>Levomilnacipran</strong>), or prioritize non-pharmacological evidence-based therapies (CBT, MBSR).
+                    @if (hasGeneticProfile()) {
+                      For patients requiring continued pharmacotherapy, evaluate therapeutic agents that rely on unimpaired clearance pathways (e.g., agents cleared primarily via phase II glucuronidation), or prioritize evidence-based non-pharmacological therapies (CBT, MBSR).
+                    } @else {
+                      For patients requiring continued treatment, evaluate alternative medications with lower reported adverse-event disproportionality, review dosing schedules, or consider evidence-based non-pharmacological modalities (e.g., CBT) under physician supervision.
+                    }
                   </p>
                 </div>
               </div>
@@ -5687,7 +5851,7 @@
                   <span>Topics for Clinical Consultation with Prescribing Physician:</span>
                 </div>
                 <div class="space-y-1.5 pl-1">
-                  @for (q of patientDiscussionQuestionsList(); track q; let idx = $index) {
+                  @for (q of doctorReportQuestionsList(); track q; let idx = $index) {
                     <div class="flex items-start space-x-2 text-slate-800">
                       <span class="font-bold text-indigo-700 shrink-0 select-none">&#9633;</span>
                       <p class="leading-relaxed text-[11px]"><strong class="text-indigo-950">Topic {{ idx + 1 }}:</strong> {{ q }}</p>
@@ -5726,7 +5890,7 @@
                   <span>Key Questions to Ask Your Doctor or Pharmacist:</span>
                 </div>
                 <div class="space-y-2 pl-1">
-                  @for (q of patientDiscussionQuestionsList(); track q; let idx = $index) {
+                  @for (q of doctorReportQuestionsList(); track q; let idx = $index) {
                     <div class="flex items-start space-x-2.5 text-xs text-teal-950 p-2 bg-white rounded-lg border border-teal-100">
                       <span class="font-bold text-teal-800 shrink-0">{{ idx + 1 }}.</span>
                       <p class="leading-relaxed font-medium">{{ q }}</p>
@@ -5745,11 +5909,15 @@
                   <!-- Takeaway 1 -->
                   <div class="p-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1.5">
                     <div class="flex items-center space-x-2 text-rose-900 font-bold">
-                      <mat-icon class="text-rose-600 text-base">hourglass_top</mat-icon>
-                      <span>1. Your Body Clears Certain Meds Slower</span>
+                      <mat-icon class="text-rose-600 text-base">{{ hasGeneticProfile() ? 'hourglass_top' : 'shield' }}</mat-icon>
+                      <span>{{ hasGeneticProfile() ? '1. Your Body Clears Certain Meds Differently' : '1. FDA Adverse-Event Screening' }}</span>
                     </div>
                     <p class="text-slate-700 leading-relaxed text-[11px]">
-                      {{ patientPlainLanguageTakeaway1() }}
+                      @if (hasGeneticProfile()) {
+                        {{ patientPlainLanguageTakeaway1() }}
+                      } @else {
+                        Your medications have been screened against FDA adverse-event surveillance records, official package insert warnings, and known drug-drug interactions to help guide your conversation with your doctor.
+                      }
                     </p>
                   </div>
 
@@ -5757,10 +5925,14 @@
                   <div class="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5">
                     <div class="flex items-center space-x-2 text-amber-900 font-bold">
                       <mat-icon class="text-amber-600 text-base">traffic</mat-icon>
-                      <span>2. Medication Pathway Competition</span>
+                      <span>{{ hasGeneticProfile() ? '2. Medication Pathway Competition' : '2. Drug-Drug Interaction Check' }}</span>
                     </div>
                     <p class="text-slate-700 leading-relaxed text-[11px]">
-                      Taking multiple medicines together that share the same liver clearance pathways causes competition, slowing clearance and raising bloodstream concentrations.
+                      @if (hasGeneticProfile()) {
+                        Taking multiple medicines together that share the same liver clearance pathways causes competition, slowing clearance and raising bloodstream concentrations.
+                      } @else {
+                        Taking multiple prescriptions, OTC medicines, or supplements together can cause interactions or overlapping side effects. Sharing your full medication list helps your doctor keep your regimen safe.
+                      }
                     </p>
                   </div>
 
@@ -5782,7 +5954,7 @@
                       <span>4. What Safety Numbers Actually Mean</span>
                     </div>
                     <p class="text-slate-700 leading-relaxed text-[11px]">
-                      Statistical safety signals compare how frequently side effects are reported in international databases, giving your healthcare team an objective early warning cue.
+                      Statistical safety signals compare how frequently serious side effects are reported for a medication versus the baseline average across all other prescription drugs, giving your healthcare team an objective early warning cue.
                     </p>
                   </div>
                 </div>
@@ -5792,20 +5964,29 @@
               <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                 <div class="font-bold text-slate-900 uppercase tracking-wider text-[11px] flex items-center space-x-1.5">
                   <mat-icon class="text-teal-700 text-sm">schema</mat-icon>
-                  <span>Visual Breakdown: How Your Body Handles Your Prescriptions</span>
+                  <span>{{ hasGeneticProfile() ? 'Visual Breakdown: How Your Body Handles Your Prescriptions' : 'Visual Breakdown: How Your Medications Were Screened' }}</span>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <div class="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
                     <div class="font-bold text-slate-900 text-xs">1. Medicine You Take</div>
                     <div class="text-[11px] text-slate-600">{{ visualStep1Meds() }}</div>
                   </div>
+                  @if (hasGeneticProfile()) {
+                    <div class="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
+                      <div class="font-bold text-slate-900 text-xs">2. Your Liver Enzymes</div>
+                      <div class="text-[11px] text-slate-600">{{ visualStep2Enzymes() }}</div>
+                    </div>
+                  } @else {
+                    <div class="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
+                      <div class="font-bold text-slate-900 text-xs">2. FDA Safety &amp; Interaction Check</div>
+                      <div class="text-[11px] text-slate-600">Screened against FDA FAERS adverse-event records and drug-interaction rules</div>
+                    </div>
+                  }
                   <div class="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
-                    <div class="font-bold text-slate-900 text-xs">2. Your Liver Enzymes</div>
-                    <div class="text-[11px] text-slate-600">{{ visualStep2Enzymes() }}</div>
-                  </div>
-                  <div class="p-3 bg-white rounded-lg border border-slate-200 space-y-1">
-                    <div class="font-bold text-slate-900 text-xs">3. Result in Your Body</div>
-                    <div class="text-[11px] text-slate-600">{{ visualStep3Outcome() }}</div>
+                    <div class="font-bold text-slate-900 text-xs">{{ hasGeneticProfile() ? '3. Result in Your Body' : '3. Summary for Your Visit' }}</div>
+                    <div class="text-[11px] text-slate-600">
+                      {{ hasGeneticProfile() ? visualStep3Outcome() : 'Organized safety signals, warnings, and questions ready to discuss with your doctor' }}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -5825,21 +6006,23 @@
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-200 text-[11px]">
-                      <tr>
-                        <td class="p-2.5 font-bold text-slate-900 font-mono">Pharmacogenomics (PGx)</td>
-                        <td class="p-2.5 text-slate-700">How your natural inherited genes influence the way your body responds to and clears medications.</td>
-                      </tr>
-                      <tr class="bg-slate-50/50">
-                        <td class="p-2.5 font-bold text-slate-900 font-mono">CYP Enzymes (e.g. CYP3A4, CYP2C19, CYP2D6)</td>
-                        <td class="p-2.5 text-slate-700">Special proteins in your liver that act like recycling centers to break down medicines so they can safely leave your body.</td>
-                      </tr>
-                      <tr>
-                        <td class="p-2.5 font-bold text-slate-900 font-mono">Intermediate / Poor Metabolizer</td>
-                        <td class="p-2.5 text-slate-700">A person whose liver breaks down a medicine slower than average. Regular doses can linger longer in the blood.</td>
-                      </tr>
+                      @if (hasGeneticProfile()) {
+                        <tr>
+                          <td class="p-2.5 font-bold text-slate-900 font-mono">Pharmacogenomics (PGx)</td>
+                          <td class="p-2.5 text-slate-700">How your natural inherited genes influence the way your body responds to and clears medications.</td>
+                        </tr>
+                        <tr class="bg-slate-50/50">
+                          <td class="p-2.5 font-bold text-slate-900 font-mono">CYP Enzymes (e.g. CYP3A4, CYP2C19, CYP2D6)</td>
+                          <td class="p-2.5 text-slate-700">Special proteins in your liver that act like recycling centers to break down medicines so they can safely leave your body.</td>
+                        </tr>
+                        <tr>
+                          <td class="p-2.5 font-bold text-slate-900 font-mono">Intermediate / Poor Metabolizer</td>
+                          <td class="p-2.5 text-slate-700">A person whose liver breaks down a medicine slower than average. Regular doses can linger longer in the blood.</td>
+                        </tr>
+                      }
                       <tr class="bg-slate-50/50">
                         <td class="p-2.5 font-bold text-slate-900 font-mono">Proportional Reporting Ratio (PRR)</td>
-                        <td class="p-2.5 text-slate-700">A comparison showing how much more frequently a side effect is reported for this medication compared to all other medicines combined.</td>
+                        <td class="p-2.5 text-slate-700">A comparison showing how much more frequently a side effect is reported for this medication compared to the baseline average of all other medicines combined (1.0x = average).</td>
                       </tr>
                       <tr>
                         <td class="p-2.5 font-bold text-slate-900 font-mono">Bruxism</td>

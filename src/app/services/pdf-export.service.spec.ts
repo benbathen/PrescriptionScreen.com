@@ -1,0 +1,200 @@
+import { describe, it, expect } from 'vitest';
+import { PdfExportService, DiscussionPacketExportData } from './pdf-export.service';
+import { EvidenceSummaryPacket, Medication } from '../models/health.models';
+
+function buildBaseMedication(): Medication {
+  return {
+    id: 'med-effexor',
+    name: 'Effexor',
+    genericName: 'Venlafaxine',
+    dose: '75mg',
+    frequency: 'Daily',
+    route: 'Oral',
+    status: 'active',
+    indication: 'Depression / Anxiety',
+  };
+}
+
+function buildBasePacket(withGeneticData: boolean): EvidenceSummaryPacket {
+  const med = buildBaseMedication();
+  return {
+    generatedDate: '2026-12-16',
+    patientProfile: {
+      name: 'Test Patient',
+      dateOfBirth: '1980-01-01',
+      medicalHistory: 'Anxiety',
+    },
+    confirmedMedications: [
+      {
+        medication: med,
+        isContraindicated: true,
+        contraindicationReason: withGeneticData
+          ? 'CYP2D6 Poor Metabolizer + Elevated FDA FAERS Adverse Event Rate'
+          : 'Disproportionately High Adverse Side-Effect Rate (28.4x baseline average)',
+        contraindicationStatus: {
+          isContraindicated: true,
+          severity: 'high',
+          badgeLabel: withGeneticData ? 'DNA + High Side-Effect Rate' : 'Elevated Adverse Side-Effect Rate',
+          primaryReason: withGeneticData
+            ? 'Altered CYP2D6 clearance with elevated adverse event reporting.'
+            : 'Disproportionately high rate of serious adverse side-effect reports compared to the baseline average.',
+          fullExplanation: withGeneticData
+            ? 'Your CYP2D6 genetic test indicates poor metabolism of venlafaxine.'
+            : 'Effexor shows a disproportionately high rate of serious adverse side-effect reports in FDA pharmacovigilance records compared to the baseline average of all other prescription drugs.',
+          hasMetabolizerDefect: withGeneticData,
+          hasHighPrr: true,
+          prrValue: 28.35,
+          chiSquare: 24842.4,
+          gene: withGeneticData ? 'CYP2D6' : undefined,
+          phenotype: withGeneticData ? 'Poor Metabolizer' : undefined,
+          reasons: withGeneticData
+            ? ['CYP2D6 Poor Metabolizer genotype (*4/*4)', 'Elevated FDA FAERS signal (28.4x baseline average)']
+            : ['Elevated FDA FAERS signal (28.4x baseline average)'],
+        },
+        referenceInfo: {
+          medicationName: 'Effexor',
+          genericName: 'Venlafaxine',
+          fdaLabelUrl: 'https://dailymed.nlm.nih.gov/dailymed/',
+          boxedWarningSummary: 'Suicidal thoughts and behaviors warning in young adults.',
+          pharmacovigilanceDisproportionality: {
+            prrValue: 28.35,
+            chiSquare: 24842.4,
+            reportCount: 4283,
+            summary: 'Elevated disproportionality signal in FDA FAERS.',
+          },
+          cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/',
+          cpicGuidelineSummary: 'CPIC guideline for SSRIs and SNRIs.',
+        },
+      },
+    ],
+    laboratoryFindings: withGeneticData
+      ? [
+          {
+            id: 'lab-1',
+            gene: 'CYP2D6',
+            reportedGenotype: '*4/*4',
+            reportedPhenotype: 'Poor Metabolizer',
+            labName: 'OneOme RightMed',
+            clinicalInterpretation: 'Reduced enzymatic conversion of venlafaxine to O-desmethylvenlafaxine.',
+          },
+        ]
+      : [],
+    drugDrugInteractions: [],
+    generalDiscussionQuestions: [
+      'Are there alternative medications with lower reported adverse side-effect rates?',
+      'If a change is appropriate, what gradual tapering schedule should be used?',
+    ],
+    sourcesConsulted: ['FDA Adverse Event Reporting System (FAERS)', 'DailyMed Official Prescribing Labels'],
+  };
+}
+
+function extractPdfRenderedText(doc: any): string {
+  const pages: string[] = [];
+  if (Array.isArray(doc?.internal?.pages)) {
+    for (const p of doc.internal.pages) {
+      if (Array.isArray(p)) {
+        pages.push(p.join('\n'));
+      } else if (typeof p === 'string') {
+        pages.push(p);
+      }
+    }
+  }
+  return pages.join('\n');
+}
+
+describe('PdfExportService — Genetic Data Gating', () => {
+  const service = new PdfExportService();
+
+  it('omits all genetic, DNA, CYP450, and pharmacogenomics content when no DNA report is uploaded', async () => {
+    const data: DiscussionPacketExportData = {
+      packet: buildBasePacket(false),
+      medications: [buildBaseMedication()],
+      dnaFindings: [],
+      interactions: [],
+      questions: [
+        'Are there alternative medications with lower reported adverse side-effect rates?',
+        'If a change is appropriate, what gradual tapering schedule should be used?',
+      ],
+      medicalHistory: 'Anxiety',
+      patient: { name: 'No DNA Patient', dateOfBirth: '1980-01-01' },
+      prrFindings: [],
+      enzymeMetabolism: undefined,
+      hasGeneticData: false,
+    };
+
+    const doc = await service.buildDiscussionPacketDocument(data);
+    const pdfText = extractPdfRenderedText(doc);
+
+    expect(pdfText).toContain('Effexor');
+    expect(pdfText).toContain('MEDICATION SAFETY');
+    expect(pdfText).toContain('RISK SCORE');
+    expect(pdfText).toContain('7/10');
+
+    const forbiddenPatterns = [
+      /PHARMACOGENOMIC/i,
+      /GENOMIC/i,
+      /DNA GENOTYPING/i,
+      /HEPATIC CYP METABOLISM/i,
+      /LABORATORY-REPORTED GENETIC/i,
+      /\bCYP2D6\b/i,
+      /\bCYP2C19\b/i,
+      /\bCYP3A4\b/i,
+      /\bCYP2B6\b/i,
+      /\bCYP450\b/i,
+      /\bCPIC\b/i,
+      /PharmGKB/i,
+      /\bDPWG\b/i,
+      /DRUG-DRUG-GENE/i,
+      /Poor Metabolizer/i,
+      /Intermediate Metabolizer/i,
+      /phenoconversion/i,
+    ];
+
+    for (const pattern of forbiddenPatterns) {
+      expect(pdfText, `PDF without genetic data should not match ${pattern}`).not.toMatch(pattern);
+    }
+  });
+
+  it('omits genetic content even when hasGeneticData is omitted and uploaded file yielded zero PGx data', async () => {
+    const data: DiscussionPacketExportData = {
+      packet: buildBasePacket(false),
+      medications: [buildBaseMedication()],
+      dnaFindings: [],
+      interactions: [],
+      questions: ['What safety monitoring is recommended for my current prescriptions?'],
+      medicalHistory: 'Anxiety',
+      patient: { name: 'Empty Upload Patient' },
+      prrFindings: [],
+    };
+
+    const doc = await service.buildDiscussionPacketDocument(data);
+    const pdfText = extractPdfRenderedText(doc);
+
+    expect(pdfText).toContain('7/10');
+    expect(pdfText).not.toMatch(/PHARMACOGENOMIC|DNA GENOTYPING|CYP2D6|CYP2C19|CYP450|CPIC|PharmGKB|DPWG|DRUG-DRUG-GENE/i);
+  });
+
+  it('includes genetic profile, laboratory findings, and CPIC references when CYP450 data IS present', async () => {
+    const data: DiscussionPacketExportData = {
+      packet: buildBasePacket(true),
+      medications: [buildBaseMedication()],
+      dnaFindings: [],
+      interactions: [],
+      questions: ['Does my CYP2D6 Poor Metabolizer result change my Effexor dose?'],
+      medicalHistory: 'Anxiety',
+      patient: { name: 'PGx Patient', dateOfBirth: '1980-01-01' },
+      prrFindings: [],
+      hasGeneticData: true,
+    };
+
+    const doc = await service.buildDiscussionPacketDocument(data);
+    const pdfText = extractPdfRenderedText(doc);
+
+    expect(pdfText).toContain('10/10');
+    expect(pdfText).toMatch(/Pharmacogenomic/i);
+    expect(pdfText).toContain('CYP2D6');
+    expect(pdfText).toContain('Poor Metabolizer');
+    expect(pdfText).toContain('LABORATORY-REPORTED GENETIC FINDINGS');
+    expect(pdfText).toContain('CPIC');
+  });
+});

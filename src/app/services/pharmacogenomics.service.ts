@@ -29,6 +29,7 @@ import { PrrCalculatorService } from './prr-calculator.service';
 import { getApiUrl } from '../utils/api.utils';
 import { generatePatientPharmacovigilanceRows } from '../utils/pharmacovigilance-dataset';
 import { PAN_PHARMACOPEIA_DRUGS } from '../utils/drug-interaction-database';
+import { calculateMedicationRiskScore } from '../utils/medication-risk-score';
 
 export const LAB_FINDING_ATTRIBUTION =
   'Reported by the laboratory; not independently interpreted by this application.';
@@ -3756,12 +3757,19 @@ export class PharmacogenomicsAdvisor {
       }
     }
 
-    // Check ClinPGx CPIC/DPWG Guideline Recommendations
-    const guidelines = this.clinPgxGuidelines()[resolvedGeneric] || this.clinPgxGuidelines()[lowerName] || [];
-    for (const g of guidelines) {
-      const rec = (typeof g.summaryMarkdown === 'string' ? g.summaryMarkdown : '').toLowerCase();
-      if (rec.includes('contraindicated') || rec.includes('avoid') || rec.includes('alternative recommended')) {
-        reasons.push(`ClinPGx Guideline Alert: Published recommendation indicates "${g.name}" mandates avoidance or alternate therapy.`);
+    // Check ClinPGx CPIC/DPWG Guideline Recommendations only when patient has genetic data
+    const hasPatientGeneticData =
+      labs.length > 0 ||
+      variants.length > 0 ||
+      Object.keys(this.customEnzymeMetabolism()).length > 0;
+
+    if (hasPatientGeneticData) {
+      const guidelines = this.clinPgxGuidelines()[resolvedGeneric] || this.clinPgxGuidelines()[lowerName] || [];
+      for (const g of guidelines) {
+        const rec = (typeof g.summaryMarkdown === 'string' ? g.summaryMarkdown : '').toLowerCase();
+        if (rec.includes('contraindicated') || rec.includes('avoid') || rec.includes('alternative recommended')) {
+          reasons.push(`ClinPGx Guideline Alert: Published recommendation indicates "${g.name}" mandates avoidance or alternate therapy.`);
+        }
       }
     }
 
@@ -3780,26 +3788,37 @@ export class PharmacogenomicsAdvisor {
     const isContraindicated = hasMetabolizerDefect || hasHighPrr;
 
     let badgeLabel = 'SAFE / STANDARD';
-    let primaryReason = 'No disproportionality or metabolic contraindication flagged.';
-    let fullExplanation = 'Standard metabolic clearance documented.';
+    let primaryReason = 'No disproportionality or safety contraindication flagged.';
+    let fullExplanation = 'No elevated safety signal documented.';
 
     if (hasMetabolizerDefect && hasHighPrr) {
       badgeLabel = 'CONTRAINDICATED • DUAL HIGH RISK (METABOLISM + PRR)';
-      primaryReason = `Dual Contraindication: Impaired ${gene} (${phenotype}) Metabolism + Disproportionate PRR (${prrValue}x)`;
-      fullExplanation = `${name} is strongly contraindicated: the patient cannot properly metabolize this drug due to their ${gene} (${phenotype}) status, and the drug demonstrates a disproportionately high reporting ratio (PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'}).`;
+      primaryReason = `Dual Contraindication: Impaired ${gene} (${phenotype}) Metabolism + Disproportionate Side-Effect Rate (PRR ${prrValue}x)`;
+      fullExplanation = `${name} is strongly contraindicated: the patient cannot properly metabolize this drug due to their ${gene} (${phenotype}) status, and FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often than the baseline average across other prescription drugs (PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'}).`;
     } else if (hasMetabolizerDefect) {
       badgeLabel = 'CONTRAINDICATED • INABILITY TO METABOLIZE';
       primaryReason = `Metabolic Contraindication: Inability to Metabolize via ${gene} (${phenotype})`;
       fullExplanation = `${name} is contraindicated because the patient cannot properly metabolize this medication due to documented ${gene} (${phenotype}) status. Standard dosing causes toxic drug accumulation or therapeutic failure.`;
     } else if (hasHighPrr) {
-      badgeLabel = 'CONTRAINDICATED • HIGH PRR SIGNAL';
-      primaryReason = `Critical Safety Signal: Disproportionate PRR of ${prrValue}x (χ²: ${chiSquare ?? 'N/A'})`;
-      fullExplanation = `${name} is contraindicated and red-flagged due to a disproportionately high adverse event reporting ratio (PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'}) in pharmacovigilance benchmarks.`;
+      badgeLabel = 'ELEVATED ADVERSE SIDE-EFFECT RATE';
+      primaryReason = `Disproportionately High Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
+      fullExplanation = `${name} was red-flagged because FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal; χ²: ${chiSquare ?? 'N/A'}).`;
     } else if (hasBoxedWarning) {
       badgeLabel = 'FDA BOXED WARNING';
       primaryReason = 'Official FDA Black Box Warning in Package Insert';
       fullExplanation = `${name} carries an official FDA Boxed Warning requiring strict clinical review.`;
     }
+
+    const riskAssessment = calculateMedicationRiskScore({
+      medicationName: name,
+      prrValue,
+      hasHighPrr,
+      hasBoxedWarning,
+      hasMetabolizerDefect,
+      hasGeneticData: hasPatientGeneticData,
+      gene,
+      phenotype,
+    });
 
     return {
       isContraindicated,
@@ -3815,6 +3834,11 @@ export class PharmacogenomicsAdvisor {
       prrValue,
       chiSquare,
       boxedWarningSummary: label?.boxedWarning || undefined,
+      riskScore: riskAssessment.score,
+      riskTier: riskAssessment.tier,
+      riskSummary: riskAssessment.summary,
+      riskTone: riskAssessment.tone,
+      riskFactors: riskAssessment.factors,
     };
   }
 
@@ -3947,26 +3971,42 @@ export class PharmacogenomicsAdvisor {
       };
     });
 
+    const hasGeneticData =
+      labFindings.length > 0 ||
+      this.detectedVariants().length > 0 ||
+      Object.keys(this.customEnzymeMetabolism()).length > 0;
+
     const sourcesConsulted: { title: string; url: string; retrievalDate: string; notes?: string }[] = [
       {
-        title: 'openFDA Drug Product Labeling (SPL)',
+        title: 'openFDA Drug Product Labeling (SPL) & FAERS Adverse Event Database',
         url: 'https://open.fda.gov/apis/drug/label/',
         retrievalDate: new Date().toISOString().split('T')[0],
-        notes: 'Official FDA package insert excerpts: Boxed Warnings, Contraindications, Warnings and Precautions, and Drug Interactions.',
+        notes: 'Official FDA package insert excerpts (Boxed Warnings, Contraindications, Warnings and Precautions, Drug Interactions) and FAERS post-marketing adverse event surveillance.',
       },
       {
-        title: 'Clinical Pharmacogenetics Implementation Consortium (CPIC) Guidelines',
-        url: 'https://cpicpgx.org/guidelines/',
+        title: 'Multi-National Pharmacovigilance Surveillance (Health Canada Vigilance & PMDA Japan)',
+        url: 'https://www.canada.ca/en/health-canada/services/drugs-health-products/medeffect-canada/adverse-reaction-database.html',
         retrievalDate: new Date().toISOString().split('T')[0],
-        notes: 'Peer-reviewed clinical practice guidelines for gene-drug pairs (Level A/B).',
-      },
-      {
-        title: 'PharmGKB Knowledgebase',
-        url: 'https://www.pharmgkb.org/',
-        retrievalDate: new Date().toISOString().split('T')[0],
-        notes: 'Curated clinical annotations and allele definition tables.',
+        notes: 'Cross-jurisdiction adverse drug reaction disproportionality surveillance.',
       },
     ];
+
+    if (hasGeneticData) {
+      sourcesConsulted.push(
+        {
+          title: 'Clinical Pharmacogenetics Implementation Consortium (CPIC) Guidelines',
+          url: 'https://cpicpgx.org/guidelines/',
+          retrievalDate: new Date().toISOString().split('T')[0],
+          notes: 'Peer-reviewed clinical practice guidelines for gene-drug pairs (Level A/B).',
+        },
+        {
+          title: 'PharmGKB Knowledgebase',
+          url: 'https://www.pharmgkb.org/',
+          retrievalDate: new Date().toISOString().split('T')[0],
+          notes: 'Curated clinical annotations and allele definition tables.',
+        }
+      );
+    }
 
     const surveillanceRows = generatePatientPharmacovigilanceRows(meds);
 
@@ -3978,7 +4018,9 @@ export class PharmacogenomicsAdvisor {
       );
       if (contraindicatedMeds.length > 0) {
         discussionQuestions.push(
-          `High Priority: ${contraindicatedMeds.map((m) => m.medication.name).join(', ')} flagged for safety/metabolic concern. Discuss clinical alternatives or dose adjustments.`
+          hasGeneticData
+            ? `High Priority: ${contraindicatedMeds.map((m) => m.medication.name).join(', ')} flagged for safety/metabolic concern. Discuss clinical alternatives or dose adjustments.`
+            : `High Priority: ${contraindicatedMeds.map((m) => m.medication.name).join(', ')} flagged for disproportionately high adverse side-effect reports in FDA surveillance. Discuss symptom monitoring, clinical alternatives, or dose adjustments.`
         );
       }
       if (labFindings.length > 0) {
@@ -3994,12 +4036,16 @@ export class PharmacogenomicsAdvisor {
         discussionQuestions.push(
           `How should the reported pharmacogenomic findings (${labFindings.map((lf) => `${lf.gene}: ${lf.reportedPhenotype}`).join(' • ')}) guide future medication selections and initial dosages?`
         );
+        discussionQuestions.push(
+          'Are there specific high-risk drug classes or substrates that should be avoided given this genetic metabolizer profile?'
+        );
+      } else {
+        discussionQuestions.push(
+          'Are there specific medication interactions, side-effect patterns, or OTC supplements we should review before starting any new prescriptions?'
+        );
       }
       discussionQuestions.push(
-        'Are there specific high-risk drug classes or substrates that should be avoided given this genetic metabolizer profile?'
-      );
-      discussionQuestions.push(
-        'Are any additional confirmatory baseline laboratory panels recommended before prescribing new pharmacotherapies?'
+        'Are any additional baseline laboratory evaluations recommended before prescribing new pharmacotherapies?'
       );
     }
 
