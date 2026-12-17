@@ -144,264 +144,260 @@ interface MedicationSuggestion {
 
       <!-- Main Content -->
       <main class="flex-1">
-        <!-- HERO: Immediate Functional Medication Checker -->
+        <!-- HERO: Above-the-Fold Medication Checker + Autoplaying Explainer Video -->
         <section id="checker" class="bg-gradient-to-b from-white via-[#f4f9f9] to-[#eef5f5] border-b border-slate-200/80">
-          <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 sm:pt-14 sm:pb-16">
-            <div class="text-center max-w-3xl mx-auto space-y-4">
-              <h1 class="text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-tight leading-[1.12] [text-wrap:balance]">
+          <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 pb-10 sm:pt-9 sm:pb-12">
+            <div class="text-center max-w-3xl mx-auto space-y-2.5">
+              <h1 class="text-3xl sm:text-4xl lg:text-[2.75rem] font-extrabold text-slate-900 tracking-tight leading-[1.12] [text-wrap:balance]">
                 Could Your Medications Be Causing Problems?
               </h1>
               <p class="text-base sm:text-lg text-slate-700 leading-relaxed">
-                Check your medications for potential interactions, reported side effects and genetic factors that may affect how your body processes prescription drugs.
+                Check your medications for potential interactions, reported side effects, and genetic factors that may affect how your body processes prescription drugs.
               </p>
             </div>
 
-            <!-- Working Medication Checker Card -->
-            <div class="mt-8 sm:mt-10 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-8">
-              <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-100">
-                <div>
-                  <h2 class="text-lg sm:text-xl font-bold text-slate-900">Start Your Free Medication Check</h2>
-                  <p class="text-sm sm:text-base text-slate-600">
-                    Enter one or more prescription or over-the-counter medications below (brand or generic names).
-                  </p>
-                </div>
-                @if (medications().length > 0) {
-                  <button
-                    type="button"
-                    (click)="clearAllMedications()"
-                    class="self-start sm:self-auto inline-flex items-center gap-1 min-h-[44px] px-3 text-sm font-semibold text-slate-600 hover:text-red-700 transition-colors cursor-pointer">
-                    <mat-icon class="text-base">delete_sweep</mat-icon>
-                    <span>Clear All ({{ medications().length }})</span>
-                  </button>
-                }
-              </div>
+            <!-- Side-by-Side Above-the-Fold Grid (Video visible immediately on desktop & mobile) -->
+            <div class="mt-6 sm:mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-7 items-start">
+              <!-- Video Column (First on mobile, right column on desktop) -->
+              <div id="walkthrough" class="order-1 lg:order-2 lg:col-span-6">
+                <div class="w-full rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+                  <div class="relative w-full aspect-video bg-slate-950 overflow-hidden">
+                    @if (!videoLoadError()) {
+                      <video
+                        #introVideo
+                        class="absolute inset-0 w-full h-full object-cover bg-slate-950"
+                        [src]="introVideoUrl"
+                        [poster]="introVideoPosterUrl"
+                        [muted]="isVideoMuted()"
+                        autoplay
+                        playsinline
+                        loop
+                        controls
+                        preload="metadata"
+                        aria-label="Prescription Screen product explainer video"
+                        (volumechange)="onVideoVolumeChange($event)"
+                        (error)="onIntroVideoError()">
+                        Your browser does not support HTML5 video playback.
+                      </video>
 
-              <!-- Medication Input + Autocomplete Form -->
-              <div class="mt-5 grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
-                <!-- Drug Name Search Field with Autocomplete -->
-                <div class="md:col-span-6 relative">
-                  <label for="hero-med-input" class="block text-sm font-semibold text-slate-800 mb-1.5">
-                    Medication Name (Brand or Generic)
-                  </label>
-                  <div class="relative">
-                    <input
-                      id="hero-med-input"
-                      type="text"
-                      [value]="medQuery()"
-                      (input)="onMedQueryInput($event)"
-                      (keydown)="onMedInputKeydown($event)"
-                      (focus)="onMedInputFocus()"
-                      (blur)="onMedInputBlur()"
-                      role="combobox"
-                      autocomplete="off"
-                      aria-autocomplete="list"
-                      [attr.aria-expanded]="showSuggestions() && suggestions().length > 0"
-                      aria-controls="hero-med-suggestions"
-                      [attr.aria-activedescendant]="activeSuggestionIndex() >= 0 ? 'hero-med-opt-' + activeSuggestionIndex() : null"
-                      placeholder="e.g., Escitalopram, Lexapro, Lisinopril, Warfarin..."
-                      class="w-full min-h-[48px] pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20" />
-                    <mat-icon class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xl pointer-events-none">search</mat-icon>
-                  </div>
-
-                  <!-- Autocomplete Dropdown -->
-                  @if (showSuggestions() && (suggestions().length > 0 || isSearchingOpenFda())) {
-                    <ul
-                      id="hero-med-suggestions"
-                      role="listbox"
-                      aria-label="Medication suggestions"
-                      class="absolute left-0 right-0 mt-1.5 z-30 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100">
-                      @for (opt of suggestions(); track opt.label + opt.genericName; let idx = $index) {
-                        <li
-                          [id]="'hero-med-opt-' + idx"
-                          role="option"
-                          [attr.aria-selected]="activeSuggestionIndex() === idx"
-                          (mousedown)="selectSuggestion($event, opt)"
-                          [class]="activeSuggestionIndex() === idx ? 'bg-teal-50 text-teal-950' : 'bg-white text-slate-900 hover:bg-slate-50'"
-                          class="px-4 py-3 cursor-pointer flex items-center justify-between gap-3 min-h-[44px]">
-                          <div class="min-w-0">
-                            <div class="text-base font-semibold truncate">{{ opt.label }}</div>
-                            @if (opt.brandSummary) {
-                              <div class="text-xs text-slate-600 truncate">{{ opt.brandSummary }}</div>
-                            }
-                          </div>
-                          <span class="text-xs font-medium text-slate-500 shrink-0">
-                            {{ opt.source === 'catalog' ? 'Supported Rule Set' : 'FDA Index' }}
-                          </span>
-                        </li>
-                      }
-                      @if (isSearchingOpenFda()) {
-                        <li class="px-4 py-2.5 text-xs text-slate-500 flex items-center gap-2">
-                          <mat-icon class="text-sm animate-spin text-teal-700">progress_activity</mat-icon>
-                          <span>Checking openFDA drug names...</span>
-                        </li>
-                      }
-                    </ul>
-                  }
-                </div>
-
-                <!-- Optional Dosage Field -->
-                <div class="md:col-span-3">
-                  <label for="hero-dosage-input" class="block text-sm font-semibold text-slate-800 mb-1.5">
-                    Dosage <span class="font-normal text-slate-500">(Optional)</span>
-                  </label>
-                  <input
-                    id="hero-dosage-input"
-                    type="text"
-                    [value]="dosageInput()"
-                    (input)="onDosageInput($event)"
-                    (keydown.enter)="addCurrentMedication()"
-                    placeholder="e.g., 10 mg daily"
-                    class="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20" />
-                </div>
-
-                <!-- Add Medication Button -->
-                <div class="md:col-span-3 md:pt-[26px]">
-                  <button
-                    type="button"
-                    (click)="addCurrentMedication()"
-                    class="w-full inline-flex items-center justify-center gap-1.5 min-h-[48px] px-4 py-2.5 rounded-xl border border-teal-700 bg-teal-50/70 hover:bg-teal-100/80 text-teal-900 text-base font-semibold transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700">
-                    <mat-icon class="text-xl">add</mat-icon>
-                    <span>Add Medication</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Validation message if user submits empty -->
-              @if (checkerMessage()) {
-                <p role="alert" class="mt-3 text-sm font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2.5">
-                  {{ checkerMessage() }}
-                </p>
-              }
-
-              <!-- Added Medications List -->
-              @if (medications().length > 0) {
-                <div class="mt-5 pt-4 border-t border-slate-100">
-                  <p class="text-sm font-semibold text-slate-700 mb-2.5">
-                    Medications Ready to Check ({{ medications().length }})
-                  </p>
-                  <ul class="flex flex-wrap gap-2.5" aria-label="Entered medications">
-                    @for (med of medications(); track med.name; let i = $index) {
-                      <li class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 pl-3.5 pr-1.5 py-1.5 text-sm sm:text-base text-slate-900">
-                        <span class="font-semibold">{{ med.name }}</span>
-                        @if (med.dosage) {
-                          <span class="text-slate-600 text-sm">&middot; {{ med.dosage }}</span>
-                        }
+                      @if (isVideoMuted()) {
                         <button
                           type="button"
-                          (click)="removeMedication(i)"
-                          [attr.aria-label]="'Remove ' + med.name"
-                          class="inline-flex items-center justify-center w-9 h-9 rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer">
-                          <mat-icon class="text-lg">close</mat-icon>
+                          (click)="unmuteIntroVideo()"
+                          aria-label="Turn on sound and restart video from the beginning"
+                          class="absolute top-3 right-3 z-10 inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-950/85 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold border border-white/25 shadow-md backdrop-blur-xs transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-400">
+                          <mat-icon class="text-base">volume_off</mat-icon>
+                          <span>Turn On Sound</span>
                         </button>
-                      </li>
+                      }
+                    } @else {
+                      <div class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-900 text-slate-200">
+                        <div class="w-14 h-14 rounded-2xl bg-teal-700/20 border border-teal-500/30 text-teal-300 flex items-center justify-center mb-3">
+                          <mat-icon class="text-3xl">smart_display</mat-icon>
+                        </div>
+                        <p class="text-sm sm:text-base font-semibold text-white">Walkthrough Video Ready on Production Server</p>
+                        <p class="mt-1 text-xs sm:text-sm text-slate-400 max-w-md">
+                          Self-hosted video loads from <code class="text-teal-300">/assets/video/intro_compressed.mp4</code> via Nginx without YouTube UI or third-party trackers.
+                        </p>
+                      </div>
                     }
-                  </ul>
-                </div>
-              } @else {
-                <!-- Helpful quick-fill starter options (plain, accessible links) -->
-                <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-slate-600">
-                  <span class="font-medium text-slate-700">Commonly checked:</span>
-                  @for (common of quickCommonMeds; track common) {
+                  </div>
+                  <div class="px-4 py-3 sm:px-5 sm:py-3.5 bg-white border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div class="min-w-0">
+                      <p class="text-sm font-bold text-slate-900">See How a Medication Review Works</p>
+                      <p class="text-xs text-slate-600">
+                        Turn on sound to restart from 0:00 and hear how Prescription Screen works.
+                      </p>
+                    </div>
                     <button
                       type="button"
-                      (click)="quickAddMedication(common)"
-                      class="min-h-[36px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 text-slate-800 font-medium transition-colors cursor-pointer">
-                      + {{ common }}
+                      (click)="openSampleModal()"
+                      class="shrink-0 inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-xs sm:text-sm transition-colors cursor-pointer">
+                      <mat-icon class="text-base text-teal-700">description</mat-icon>
+                      <span>Preview Sample Report</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Working Medication Checker Card (Second on mobile, left column on desktop) -->
+              <div class="order-2 lg:order-1 lg:col-span-6 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 sm:p-6">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3.5 border-b border-slate-100">
+                  <div>
+                    <h2 class="text-lg sm:text-xl font-bold text-slate-900">Start Your Free Medication Check</h2>
+                    <p class="text-sm text-slate-600">
+                      Enter one or more prescription or OTC medications (brand or generic).
+                    </p>
+                  </div>
+                  @if (medications().length > 0) {
+                    <button
+                      type="button"
+                      (click)="clearAllMedications()"
+                      class="self-start sm:self-auto inline-flex items-center gap-1 min-h-[40px] px-2.5 text-sm font-semibold text-slate-600 hover:text-red-700 transition-colors cursor-pointer">
+                      <mat-icon class="text-base">delete_sweep</mat-icon>
+                      <span>Clear All ({{ medications().length }})</span>
                     </button>
                   }
                 </div>
-              }
 
-              <!-- Primary & Secondary Conversion CTAs -->
-              <div class="mt-6 pt-5 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <button
-                  type="button"
-                  (click)="submitFreeCheck()"
-                  class="flex-1 inline-flex items-center justify-center gap-2 min-h-[52px] px-6 py-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-base sm:text-lg shadow-xs transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
-                  <mat-icon class="text-xl shrink-0">fact_check</mat-icon>
-                  <span>Check My Medications &mdash; FREE</span>
-                </button>
-                <button
-                  type="button"
-                  (click)="openDemoPicker()"
-                  class="sm:w-auto inline-flex items-center justify-center gap-2 min-h-[52px] px-6 py-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-base transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700">
-                  <mat-icon class="text-xl text-teal-700 shrink-0">play_lesson</mat-icon>
-                  <span>Try an Example</span>
-                </button>
-              </div>
+                <!-- Medication Input + Autocomplete Form -->
+                <div class="mt-4 space-y-3">
+                  <!-- Drug Name Search Field with Autocomplete -->
+                  <div class="relative">
+                    <label for="hero-med-input" class="block text-sm font-semibold text-slate-800 mb-1">
+                      Medication Name (Brand or Generic)
+                    </label>
+                    <div class="relative">
+                      <input
+                        id="hero-med-input"
+                        type="text"
+                        [value]="medQuery()"
+                        (input)="onMedQueryInput($event)"
+                        (keydown)="onMedInputKeydown($event)"
+                        (focus)="onMedInputFocus()"
+                        (blur)="onMedInputBlur()"
+                        role="combobox"
+                        autocomplete="off"
+                        aria-autocomplete="list"
+                        [attr.aria-expanded]="showSuggestions() && suggestions().length > 0"
+                        aria-controls="hero-med-suggestions"
+                        [attr.aria-activedescendant]="activeSuggestionIndex() >= 0 ? 'hero-med-opt-' + activeSuggestionIndex() : null"
+                        placeholder="e.g., Escitalopram, Lexapro, Lisinopril, Warfarin..."
+                        class="w-full min-h-[46px] pl-10 pr-4 py-2 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20" />
+                      <mat-icon class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xl pointer-events-none">search</mat-icon>
+                    </div>
 
-              <!-- Trust Sub-Line (Directly Beneath Buttons) -->
-              <p class="mt-4 text-center text-sm text-slate-600 leading-relaxed">
-                No credit card required &middot; No DNA test required &middot; No account required &middot; Optional personalized report for {{ pricing.displayShort }}
-              </p>
-            </div>
-          </div>
-        </section>
+                    <!-- Autocomplete Dropdown -->
+                    @if (showSuggestions() && (suggestions().length > 0 || isSearchingOpenFda())) {
+                      <ul
+                        id="hero-med-suggestions"
+                        role="listbox"
+                        aria-label="Medication suggestions"
+                        class="absolute left-0 right-0 mt-1.5 z-30 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100">
+                        @for (opt of suggestions(); track opt.label + opt.genericName; let idx = $index) {
+                          <li
+                            [id]="'hero-med-opt-' + idx"
+                            role="option"
+                            [attr.aria-selected]="activeSuggestionIndex() === idx"
+                            (mousedown)="selectSuggestion($event, opt)"
+                            [class]="activeSuggestionIndex() === idx ? 'bg-teal-50 text-teal-950' : 'bg-white text-slate-900 hover:bg-slate-50'"
+                            class="px-4 py-3 cursor-pointer flex items-center justify-between gap-3 min-h-[44px]">
+                            <div class="min-w-0">
+                              <div class="text-base font-semibold truncate">{{ opt.label }}</div>
+                              @if (opt.brandSummary) {
+                                <div class="text-xs text-slate-600 truncate">{{ opt.brandSummary }}</div>
+                              }
+                            </div>
+                            <span class="text-xs font-medium text-slate-500 shrink-0">
+                              {{ opt.source === 'catalog' ? 'Supported Rule Set' : 'FDA Index' }}
+                            </span>
+                          </li>
+                        }
+                        @if (isSearchingOpenFda()) {
+                          <li class="px-4 py-2.5 text-xs text-slate-500 flex items-center gap-2">
+                            <mat-icon class="text-sm animate-spin text-teal-700">progress_activity</mat-icon>
+                            <span>Checking openFDA drug names...</span>
+                          </li>
+                        }
+                      </ul>
+                    }
+                  </div>
 
-        <!-- SECTION 2: Product Walkthrough Video (Moved Below Medication Checker) -->
-        <section id="walkthrough" class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div class="lg:col-span-5 space-y-4">
-              <h2 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-                See How a Medication Review Works
-              </h2>
-              <p class="text-base text-slate-700 leading-relaxed">
-                Watch a brief walkthrough of how Prescription Screen cross-references prescription lists, openFDA adverse event reports, and optional pharmacogenomic test results to organize clear questions for your next medical appointment.
-              </p>
-              <div class="pt-1 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  (click)="openSampleModal()"
-                  class="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-sm sm:text-base transition-colors cursor-pointer">
-                  <mat-icon class="text-lg text-teal-700">description</mat-icon>
-                  <span>Preview Sample Report</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="lg:col-span-7">
-              <div class="w-full rounded-2xl bg-slate-950 border border-slate-200 shadow-sm overflow-hidden">
-                <div class="relative w-full aspect-video bg-slate-950 overflow-hidden">
-                  @if (!videoLoadError()) {
-                    <video
-                      #introVideo
-                      class="absolute inset-0 w-full h-full object-cover bg-slate-950"
-                      [src]="introVideoUrl"
-                      [poster]="introVideoPosterUrl"
-                      [muted]="isVideoMuted()"
-                      autoplay
-                      playsinline
-                      loop
-                      controls
-                      preload="metadata"
-                      aria-label="Prescription Screen product walkthrough video"
-                      (volumechange)="onVideoVolumeChange($event)"
-                      (error)="onIntroVideoError()">
-                      Your browser does not support HTML5 video playback.
-                    </video>
-
-                    @if (isVideoMuted()) {
+                  <!-- Optional Dosage + Add Medication Row -->
+                  <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                    <div class="sm:col-span-7">
+                      <label for="hero-dosage-input" class="block text-sm font-semibold text-slate-800 mb-1">
+                        Dosage <span class="font-normal text-slate-500">(Optional)</span>
+                      </label>
+                      <input
+                        id="hero-dosage-input"
+                        type="text"
+                        [value]="dosageInput()"
+                        (input)="onDosageInput($event)"
+                        (keydown.enter)="addCurrentMedication()"
+                        placeholder="e.g., 10 mg daily"
+                        class="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20" />
+                    </div>
+                    <div class="sm:col-span-5">
                       <button
                         type="button"
-                        (click)="unmuteIntroVideo()"
-                        aria-label="Unmute walkthrough video"
-                        class="absolute top-3 right-3 z-10 inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-950/85 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold border border-white/20 shadow-md backdrop-blur-xs transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-400">
-                        <mat-icon class="text-base">volume_off</mat-icon>
-                        <span>Click to Unmute</span>
+                        (click)="addCurrentMedication()"
+                        class="w-full inline-flex items-center justify-center gap-1.5 min-h-[46px] px-4 py-2 rounded-xl border border-teal-700 bg-teal-50/70 hover:bg-teal-100/80 text-teal-900 text-sm sm:text-base font-semibold transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700">
+                        <mat-icon class="text-lg">add</mat-icon>
+                        <span>Add Medication</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Validation message if user submits empty -->
+                @if (checkerMessage()) {
+                  <p role="alert" class="mt-3 text-sm font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2.5">
+                    {{ checkerMessage() }}
+                  </p>
+                }
+
+                <!-- Added Medications List -->
+                @if (medications().length > 0) {
+                  <div class="mt-4 pt-3.5 border-t border-slate-100">
+                    <p class="text-sm font-semibold text-slate-700 mb-2">
+                      Medications Ready to Check ({{ medications().length }})
+                    </p>
+                    <ul class="flex flex-wrap gap-2" aria-label="Entered medications">
+                      @for (med of medications(); track med.name; let i = $index) {
+                        <li class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 pl-3 pr-1 py-1 text-sm text-slate-900">
+                          <span class="font-semibold">{{ med.name }}</span>
+                          @if (med.dosage) {
+                            <span class="text-slate-600 text-xs">&middot; {{ med.dosage }}</span>
+                          }
+                          <button
+                            type="button"
+                            (click)="removeMedication(i)"
+                            [attr.aria-label]="'Remove ' + med.name"
+                            class="inline-flex items-center justify-center w-8 h-8 rounded-lg text-slate-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer">
+                            <mat-icon class="text-base">close</mat-icon>
+                          </button>
+                        </li>
+                      }
+                    </ul>
+                  </div>
+                } @else {
+                  <!-- Helpful quick-fill starter options -->
+                  <div class="mt-3.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs sm:text-sm text-slate-600">
+                    <span class="font-medium text-slate-700">Commonly checked:</span>
+                    @for (common of quickCommonMeds; track common) {
+                      <button
+                        type="button"
+                        (click)="quickAddMedication(common)"
+                        class="min-h-[32px] px-2.5 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 text-slate-800 font-medium transition-colors cursor-pointer">
+                        + {{ common }}
                       </button>
                     }
-                  } @else {
-                    <div class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-900 text-slate-200">
-                      <div class="w-14 h-14 rounded-2xl bg-teal-700/20 border border-teal-500/30 text-teal-300 flex items-center justify-center mb-3">
-                        <mat-icon class="text-3xl">smart_display</mat-icon>
-                      </div>
-                      <p class="text-sm sm:text-base font-semibold text-white">Walkthrough Video Ready on Production Server</p>
-                      <p class="mt-1 text-xs sm:text-sm text-slate-400 max-w-md">
-                        Self-hosted video loads from <code class="text-teal-300">/assets/video/intro_compressed.mp4</code> via Nginx without YouTube UI or third-party trackers.
-                      </p>
-                    </div>
-                  }
+                  </div>
+                }
+
+                <!-- Primary & Secondary Conversion CTAs -->
+                <div class="mt-4 pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <button
+                    type="button"
+                    (click)="submitFreeCheck()"
+                    class="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm sm:text-base shadow-xs transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2">
+                    <mat-icon class="text-xl shrink-0">fact_check</mat-icon>
+                    <span>Check My Medications &mdash; FREE</span>
+                  </button>
+                  <button
+                    type="button"
+                    (click)="openDemoPicker()"
+                    class="sm:w-auto inline-flex items-center justify-center gap-1.5 min-h-[48px] px-4 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-semibold text-sm sm:text-base transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-700">
+                    <mat-icon class="text-lg text-teal-700 shrink-0">play_lesson</mat-icon>
+                    <span>Try an Example</span>
+                  </button>
                 </div>
+
+                <!-- Trust Sub-Line (Directly Beneath Buttons) -->
+                <p class="mt-3 text-center text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  No credit card required &middot; No DNA test required &middot; No account required &middot; Optional {{ pricing.displayShort }} report
+                </p>
               </div>
             </div>
           </div>
@@ -765,8 +761,14 @@ interface MedicationSuggestion {
               <p class="mt-2 text-base text-slate-700 leading-relaxed">
                 Questions about a report purchase, technical issues, or payment verification? Include your Stripe receipt reference number (never include personal medical records or DNA files in support correspondence).
               </p>
-              <p class="mt-3 text-sm text-slate-600">
-                Support contact details are available on your Stripe payment receipt and can be configured by the site owner prior to deployment.
+              <p class="mt-3 text-sm text-slate-700 flex items-center gap-1.5 flex-wrap">
+                <mat-icon class="text-base text-teal-700">mail</mat-icon>
+                <span>Email support:</span>
+                <a
+                  href="mailto:news@prescriptionscreen.com"
+                  class="font-semibold text-teal-800 hover:text-teal-950 underline underline-offset-2 transition-colors">
+                  news&#64;prescriptionscreen.com
+                </a>
               </p>
             </div>
             <div class="rounded-2xl bg-white border border-slate-200 p-6 sm:p-7">
@@ -1134,21 +1136,33 @@ export class LandingPage implements OnInit, OnDestroy {
     this.openFaqIndex.update((curr) => (curr === idx ? null : idx));
   }
 
+  private isRestartingOnUnmute = false;
+
   unmuteIntroVideo(): void {
     const video = this.introVideoRef()?.nativeElement;
     if (!video) return;
+    this.isRestartingOnUnmute = true;
     video.muted = false;
-    video.volume = 1;
-    this.isVideoMuted.set(false);
-    if (video.paused) {
-      void video.play().catch(() => {});
+    if (video.volume === 0) {
+      video.volume = 1;
     }
+    video.currentTime = 0;
+    this.isVideoMuted.set(false);
+    void video.play().catch(() => {});
+    this.isRestartingOnUnmute = false;
   }
 
   onVideoVolumeChange(event: Event): void {
     const video = event.target as HTMLVideoElement | null;
     if (!video) return;
-    this.isVideoMuted.set(video.muted || video.volume === 0);
+    const nowMuted = video.muted || video.volume === 0;
+    const wasMuted = this.isVideoMuted();
+    this.isVideoMuted.set(nowMuted);
+
+    if (!this.isRestartingOnUnmute && wasMuted && !nowMuted) {
+      video.currentTime = 0;
+      void video.play().catch(() => {});
+    }
   }
 
   onIntroVideoError(): void {
