@@ -1,18 +1,20 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   OnDestroy,
   OnInit,
   PLATFORM_ID,
+  afterNextRender,
   computed,
   inject,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { jsPDF } from 'jspdf';
 import { DrugInteractionService } from '../services/drug-interaction.service';
 import { AnalyticsService } from '../services/analytics.service';
 import { PRICING_CONFIG } from '../config/pricing.config';
@@ -360,42 +362,44 @@ interface MedicationSuggestion {
             <div class="lg:col-span-7">
               <div class="w-full rounded-2xl bg-slate-950 border border-slate-200 shadow-sm overflow-hidden">
                 <div class="relative w-full aspect-video bg-slate-950 overflow-hidden">
-                  @if (isVideoPlaying()) {
-                    <iframe
-                      class="absolute inset-0 w-full h-full border-0"
-                      src="https://www.youtube.com/embed/z0wZbw0rrCs?autoplay=1&rel=0&playsinline=1"
-                      title="Prescription Screen product walkthrough"
-                      referrerpolicy="strict-origin-when-cross-origin"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      allowfullscreen>
-                    </iframe>
+                  @if (!videoLoadError()) {
+                    <video
+                      #introVideo
+                      class="absolute inset-0 w-full h-full object-cover bg-slate-950"
+                      [src]="introVideoUrl"
+                      [poster]="introVideoPosterUrl"
+                      [muted]="isVideoMuted()"
+                      autoplay
+                      playsinline
+                      loop
+                      controls
+                      preload="metadata"
+                      aria-label="Prescription Screen product walkthrough video"
+                      (volumechange)="onVideoVolumeChange($event)"
+                      (error)="onIntroVideoError()">
+                      Your browser does not support HTML5 video playback.
+                    </video>
+
+                    @if (isVideoMuted()) {
+                      <button
+                        type="button"
+                        (click)="unmuteIntroVideo()"
+                        aria-label="Unmute walkthrough video"
+                        class="absolute top-3 right-3 z-10 inline-flex items-center gap-2 min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-950/85 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold border border-white/20 shadow-md backdrop-blur-xs transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-400">
+                        <mat-icon class="text-base">volume_off</mat-icon>
+                        <span>Click to Unmute</span>
+                      </button>
+                    }
                   } @else {
-                    <button
-                      type="button"
-                      (click)="playVideo()"
-                      aria-label="Play Prescription Screen walkthrough video"
-                      class="group relative block w-full h-full cursor-pointer text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-inset">
-                      <img
-                        [src]="videoThumbnailUrl()"
-                        (error)="onVideoThumbnailError()"
-                        width="1280"
-                        height="720"
-                        loading="lazy"
-                        decoding="async"
-                        alt="Prescription Screen walkthrough video preview"
-                        referrerpolicy="no-referrer"
-                        class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
-                      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-slate-950/10"></div>
-                      <div class="absolute inset-0 flex items-center justify-center">
-                        <span class="w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-full bg-teal-700/95 group-hover:bg-teal-600 text-white shadow-lg ring-4 ring-white/25 transition-all flex items-center justify-center">
-                          <mat-icon class="text-4xl ml-0.5">play_arrow</mat-icon>
-                        </span>
+                    <div class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-900 text-slate-200">
+                      <div class="w-14 h-14 rounded-2xl bg-teal-700/20 border border-teal-500/30 text-teal-300 flex items-center justify-center mb-3">
+                        <mat-icon class="text-3xl">smart_display</mat-icon>
                       </div>
-                      <div class="absolute inset-x-0 bottom-0 px-4 py-3 flex items-center justify-between text-white">
-                        <span class="text-sm font-semibold">Watch Product Walkthrough</span>
-                        <span class="text-xs text-white/85">YouTube</span>
-                      </div>
-                    </button>
+                      <p class="text-sm sm:text-base font-semibold text-white">Walkthrough Video Ready on Production Server</p>
+                      <p class="mt-1 text-xs sm:text-sm text-slate-400 max-w-md">
+                        Self-hosted video loads from <code class="text-teal-300">/assets/video/intro_compressed.mp4</code> via Nginx without YouTube UI or third-party trackers.
+                      </p>
+                    </div>
                   }
                 </div>
               </div>
@@ -976,9 +980,14 @@ export class LandingPage implements OnInit, OnDestroy {
   readonly mobileMenuOpen = signal<boolean>(false);
   readonly showDemoPicker = signal<boolean>(false);
   readonly showSampleModal = signal<boolean>(false);
-  readonly isVideoPlaying = signal<boolean>(false);
   readonly openFaqIndex = signal<number | null>(0);
-  readonly videoThumbnailUrl = signal<string>('https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg');
+
+  // Self-hosted homepage walkthrough video (served directly by Nginx outside Git/Docker)
+  readonly introVideoUrl = '/assets/video/intro_compressed.mp4';
+  readonly introVideoPosterUrl = '/assets/video/intro-poster.jpg';
+  readonly isVideoMuted = signal<boolean>(true);
+  readonly videoLoadError = signal<boolean>(false);
+  private readonly introVideoRef = viewChild<ElementRef<HTMLVideoElement>>('introVideo');
 
   readonly quickCommonMeds = ['Escitalopram', 'Bupropion', 'Lisinopril', 'Atorvastatin', 'Ibuprofen', 'Warfarin'];
 
@@ -1081,6 +1090,19 @@ export class LandingPage implements OnInit, OnDestroy {
     return localMatches;
   });
 
+  constructor() {
+    afterNextRender(() => {
+      const video = this.introVideoRef()?.nativeElement;
+      if (!video) return;
+      video.defaultMuted = true;
+      video.muted = true;
+      video.playsInline = true;
+      void video.play().catch(() => {
+        // Browser autoplay policy blocked playback; native controls remain accessible.
+      });
+    });
+  }
+
   ngOnInit(): void {
     if (isPlatformBrowser(this.platformId)) {
       this.analytics.track('landing_viewed', undefined, 'home_load');
@@ -1112,14 +1134,25 @@ export class LandingPage implements OnInit, OnDestroy {
     this.openFaqIndex.update((curr) => (curr === idx ? null : idx));
   }
 
-  playVideo(): void {
-    this.isVideoPlaying.set(true);
+  unmuteIntroVideo(): void {
+    const video = this.introVideoRef()?.nativeElement;
+    if (!video) return;
+    video.muted = false;
+    video.volume = 1;
+    this.isVideoMuted.set(false);
+    if (video.paused) {
+      void video.play().catch(() => {});
+    }
   }
 
-  onVideoThumbnailError(): void {
-    if (this.videoThumbnailUrl().includes('maxresdefault.jpg')) {
-      this.videoThumbnailUrl.set('https://i.ytimg.com/vi/z0wZbw0rrCs/hqdefault.jpg');
-    }
+  onVideoVolumeChange(event: Event): void {
+    const video = event.target as HTMLVideoElement | null;
+    if (!video) return;
+    this.isVideoMuted.set(video.muted || video.volume === 0);
+  }
+
+  onIntroVideoError(): void {
+    this.videoLoadError.set(true);
   }
 
   openDemoPicker(): void {
@@ -1351,7 +1384,9 @@ export class LandingPage implements OnInit, OnDestroy {
   /**
    * Generates a standalone fictional sample Physician Discussion Packet PDF locally in the browser.
    */
-  downloadSamplePacketPdf(): void {
+  async downloadSamplePacketPdf(): Promise<void> {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',

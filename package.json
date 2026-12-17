@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "ng": "ng",
-    "dev": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=2304\" ng serve --host 0.0.0.0 --port 3000",
-    "start": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=2304\" ng serve --host 0.0.0.0 --port 3000",
+    "dev": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"--max-old-space-size=1920\" ng serve",
+    "start": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"--max-old-space-size=1920\" ng serve --host 0.0.0.0 --port 3000",
     "build": "NG_BUILD_MAX_WORKERS=1 ng build",
     "watch": "ng build --watch --configuration development",
     "test": "vitest run",

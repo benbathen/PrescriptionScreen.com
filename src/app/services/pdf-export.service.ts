@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { jsPDF } from 'jspdf';
+import type { jsPDF as JsPDFDocument } from 'jspdf';
 import {
   EvidenceSummaryPacket,
   Medication,
@@ -51,7 +51,7 @@ export class PdfExportService {
   async exportDiscussionPacketPdf(
     data: DiscussionPacketExportData
   ): Promise<{ success: boolean; filename: string }> {
-    const doc = this.buildDiscussionPacketDocument(data);
+    const doc = await this.buildDiscussionPacketDocument(data);
     const patientName = data.patient?.name || data.packet.patientProfile?.name || 'Patient';
     const cleanPatientName = patientName.replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `Prescription_Screen_Physician_Discussion_Packet_${cleanPatientName}.pdf`;
@@ -67,7 +67,7 @@ export class PdfExportService {
   /**
    * Builds the jsPDF document instance (exposed cleanly for testing and export).
    */
-  buildDiscussionPacketDocument(data: DiscussionPacketExportData): jsPDF {
+  async buildDiscussionPacketDocument(data: DiscussionPacketExportData): Promise<JsPDFDocument> {
     const {
       packet,
       medications,
@@ -104,6 +104,7 @@ export class PdfExportService {
     }
 
     // Create Letter portrait document (215.9 x 279.4 mm)
+    const { jsPDF } = await import('jspdf');
     const doc = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',
