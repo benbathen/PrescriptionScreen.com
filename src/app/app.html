@@ -889,14 +889,22 @@
             @for (prrFinding of patientPrrOnlyFindings(); track prrFinding.id) {
               @let prrRisk = getRiskScoreByName(prrFinding.medicineName, prrFinding.genericName);
               @let prrTone = getRiskToneClasses(prrRisk.tone);
-              <div class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white border-2 border-red-500 ring-2 ring-red-100 shadow-md shadow-red-50">
+              @let isWarnOnly = prrFinding.isWarningOnly;
+              <div
+                class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white border-2 ring-2 shadow-md"
+                [class.border-amber-400]="isWarnOnly"
+                [class.ring-amber-100]="isWarnOnly"
+                [class.shadow-amber-50]="isWarnOnly"
+                [class.border-red-500]="!isWarnOnly"
+                [class.ring-red-100]="!isWarnOnly"
+                [class.shadow-red-50]="!isWarnOnly">
                 <div class="flex items-center justify-between flex-wrap gap-3">
                   <div class="flex items-center gap-2 flex-wrap text-xs font-semibold text-slate-600">
                     <span class="font-bold" [class]="prrTone.tierText">{{ prrRisk.tier }}</span>
                     <span aria-hidden="true" class="text-slate-300">&middot;</span>
                     <span>{{ prrFinding.badgeLabel }}</span>
                     <span aria-hidden="true" class="text-slate-300">&middot;</span>
-                    <span class="font-mono text-rose-800 tabular-nums">{{ prrFinding.prrValue.toFixed(1) }}x Baseline Average</span>
+                    <span class="font-mono tabular-nums" [class.text-amber-800]="isWarnOnly" [class.text-rose-800]="!isWarnOnly">{{ prrFinding.prrValue.toFixed(1) }}x Baseline Average</span>
                   </div>
                   <div class="flex items-center gap-2.5 shrink-0">
                     <div class="hidden sm:flex items-center gap-0.5" [attr.aria-label]="'Risk score ' + prrRisk.score + ' out of 10'">
@@ -919,39 +927,68 @@
                   </p>
                 </div>
 
-                <div class="bg-red-50/90 border border-red-200 rounded-xl p-3.5 sm:p-4 text-xs sm:text-sm text-red-950 flex items-start gap-3">
-                  <div class="w-7 h-7 rounded-lg bg-red-100 text-red-700 flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
-                    <mat-icon class="text-base text-red-600">report_problem</mat-icon>
+                <div
+                  class="rounded-xl p-3.5 sm:p-4 text-xs sm:text-sm border flex items-start gap-3"
+                  [class.bg-amber-50/90]="isWarnOnly"
+                  [class.border-amber-300]="isWarnOnly"
+                  [class.text-amber-950]="isWarnOnly"
+                  [class.bg-red-50/90]="!isWarnOnly"
+                  [class.border-red-200]="!isWarnOnly"
+                  [class.text-red-950]="!isWarnOnly">
+                  <div
+                    class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 shadow-2xs"
+                    [class.bg-amber-100]="isWarnOnly"
+                    [class.text-amber-700]="isWarnOnly"
+                    [class.bg-red-100]="!isWarnOnly"
+                    [class.text-red-700]="!isWarnOnly">
+                    <mat-icon class="text-base" [class.text-amber-600]="isWarnOnly" [class.text-red-600]="!isWarnOnly">{{ isWarnOnly ? 'warning' : 'report_problem' }}</mat-icon>
                   </div>
                   <div class="space-y-2 flex-1">
                     <div class="flex items-center justify-between flex-wrap gap-1.5">
-                      <span class="font-bold text-red-900">Why this medication received a {{ prrRisk.score }}/10 risk score:</span>
-                      <span class="text-xs font-semibold text-red-900">
-                        Disproportionately High Side-Effect Rate
+                      <span class="font-bold" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
+                        {{ isWarnOnly ? ('Safety warning — risk score ' + prrRisk.score + '/10:') : ('Why this medication received a ' + prrRisk.score + '/10 risk score:') }}
+                      </span>
+                      <span class="text-xs font-semibold" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
+                        {{ isWarnOnly ? 'Moderate Side-Effect Warning' : 'Disproportionately High Side-Effect Rate' }}
                       </span>
                     </div>
-                    <p class="text-red-900/95 font-medium leading-relaxed">
+                    <p class="font-medium leading-relaxed" [class.text-amber-950/95]="isWarnOnly" [class.text-red-900/95]="!isWarnOnly">
                       {{ prrFinding.explanation }}
                     </p>
-                    <p class="text-red-900/85 text-xs leading-relaxed">
+                    <p class="text-xs leading-relaxed" [class.text-amber-900/85]="isWarnOnly" [class.text-red-900/85]="!isWarnOnly">
                       {{ prrFinding.contextNote }}
                     </p>
-                    <div class="mt-2 pt-2 border-t border-red-200/60 space-y-1 text-[11px] text-red-800">
+                    <div
+                      class="mt-2 pt-2 border-t space-y-1 text-[11px]"
+                      [class.border-amber-200/80]="isWarnOnly"
+                      [class.text-amber-900]="isWarnOnly"
+                      [class.border-red-200/60]="!isWarnOnly"
+                      [class.text-red-800]="!isWarnOnly">
                       <div class="flex flex-wrap items-center gap-2">
                         <span class="font-semibold flex items-center gap-1">
                           <mat-icon class="text-xs">query_stats</mat-icon>
                           FDA Safety Data:
                         </span>
-                        <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                        <span
+                          class="font-mono bg-white/80 border px-1.5 py-0.5 rounded font-bold"
+                          [class.border-amber-300]="isWarnOnly"
+                          [class.text-amber-950]="isWarnOnly"
+                          [class.border-red-200]="!isWarnOnly"
+                          [class.text-red-900]="!isWarnOnly">
                           {{ prrFinding.prrDetails }}
                         </span>
                         @if (prrFinding.rorDetails) {
-                          <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                          <span
+                            class="font-mono bg-white/80 border px-1.5 py-0.5 rounded font-bold"
+                            [class.border-amber-300]="isWarnOnly"
+                            [class.text-amber-950]="isWarnOnly"
+                            [class.border-red-200]="!isWarnOnly"
+                            [class.text-red-900]="!isWarnOnly">
                             {{ prrFinding.rorDetails }}
                           </span>
                         }
                       </div>
-                      <p class="text-[11px] text-red-800/80 leading-snug">
+                      <p class="text-[11px] leading-snug" [class.text-amber-900/80]="isWarnOnly" [class.text-red-800/80]="!isWarnOnly">
                         PRR (Proportional Reporting Ratio) compares this medication&rsquo;s share of serious adverse event reports to the baseline average of all other prescription drugs (1.0x = average).
                       </p>
                     </div>
@@ -1801,11 +1838,15 @@
                   @for (med of currentMedications(); track med.id) {
                     @let visual = getMedVisualInfo(med);
                     @let isFlagged = isMedicationRedFlagged(med);
+                    @let isWarnOnly = isFlagged && isMedicationWarningOnly(med);
+                    @let isHighRed = isFlagged && !isWarnOnly;
                     <div
                       class="p-4 rounded-xl flex items-center justify-between gap-3 shadow-2xs transition-colors"
                       [class.border-2]="isFlagged"
-                      [class.border-rose-400]="isFlagged"
-                      [class.bg-rose-50/40]="isFlagged"
+                      [class.border-amber-400]="isWarnOnly"
+                      [class.bg-amber-50/50]="isWarnOnly"
+                      [class.border-rose-400]="isHighRed"
+                      [class.bg-rose-50/40]="isHighRed"
                       [class.border]="!isFlagged"
                       [class.border-slate-200]="!isFlagged"
                       [class.bg-white]="!isFlagged"
@@ -1814,14 +1855,18 @@
                         <!-- Patient-Friendly Medication Form Icon Badge -->
                         <div
                           class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-transform shadow-2xs"
-                          [class]="isFlagged ? 'bg-rose-100 text-rose-700 border-rose-300' : (visual.badgeBgClass + ' ' + visual.badgeTextClass + ' ' + visual.badgeBorderClass)"
-                          [title]="isFlagged ? ('Red Flag Alert: ' + getMedicationRedFlagBrief(med)) : ('Prescription form: ' + visual.label)">
-                          <mat-icon class="text-xl">{{ isFlagged ? 'flag' : visual.icon }}</mat-icon>
+                          [class]="isWarnOnly ? 'bg-amber-100 text-amber-700 border-amber-300' : (isHighRed ? 'bg-rose-100 text-rose-700 border-rose-300' : (visual.badgeBgClass + ' ' + visual.badgeTextClass + ' ' + visual.badgeBorderClass))"
+                          [title]="isWarnOnly ? ('Safety Warning: ' + getMedicationRedFlagBrief(med)) : (isHighRed ? ('Red Flag Alert: ' + getMedicationRedFlagBrief(med)) : ('Prescription form: ' + visual.label))">
+                          <mat-icon class="text-xl">{{ isWarnOnly ? 'warning' : (isHighRed ? 'flag' : visual.icon) }}</mat-icon>
                         </div>
                         <div class="min-w-0">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="font-bold text-slate-900 text-sm truncate">{{ med.name }}</span>
-                            @if (isFlagged) {
+                            @if (isWarnOnly) {
+                              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider inline-flex items-center gap-0.5 bg-amber-500 text-white shadow-2xs">
+                                Warning
+                              </span>
+                            } @else if (isHighRed) {
                               <span class="text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider inline-flex items-center gap-0.5 bg-rose-600 text-white shadow-2xs">
                                 Red Flag
                               </span>
@@ -1843,7 +1888,7 @@
                             }
                           </div>
                           @if (isFlagged) {
-                            <div class="text-[11px] font-semibold text-rose-700 mt-1">
+                            <div class="text-[11px] font-semibold mt-1" [class.text-amber-800]="isWarnOnly" [class.text-rose-700]="isHighRed">
                               {{ getMedicationRedFlagBrief(med) }}
                             </div>
                           }
@@ -1980,22 +2025,31 @@
                   @for (med of currentMedications(); track med.id) {
                     @let visual = getMedVisualInfo(med);
                     @let isFlagged = isMedicationRedFlagged(med);
+                    @let isWarnOnly = isFlagged && isMedicationWarningOnly(med);
+                    @let isHighRed = isFlagged && !isWarnOnly;
                     <span
                       class="px-3 py-1.5 rounded-lg text-xs font-medium shadow-2xs inline-flex items-center gap-1.5"
-                      [class.bg-rose-50]="isFlagged"
+                      [class.bg-amber-50]="isWarnOnly"
                       [class.border-2]="isFlagged"
-                      [class.border-rose-400]="isFlagged"
-                      [class.text-rose-950]="isFlagged"
+                      [class.border-amber-400]="isWarnOnly"
+                      [class.text-amber-950]="isWarnOnly"
+                      [class.bg-rose-50]="isHighRed"
+                      [class.border-rose-400]="isHighRed"
+                      [class.text-rose-950]="isHighRed"
                       [class.bg-white]="!isFlagged"
                       [class.border]="!isFlagged"
                       [class.border-slate-200]="!isFlagged"
                       [class.text-slate-800]="!isFlagged">
-                      <mat-icon class="text-sm" [class]="isFlagged ? 'text-rose-600' : visual.badgeTextClass">
-                        {{ isFlagged ? 'flag' : visual.icon }}
+                      <mat-icon class="text-sm" [class]="isWarnOnly ? 'text-amber-600' : (isHighRed ? 'text-rose-600' : visual.badgeTextClass)">
+                        {{ isWarnOnly ? 'warning' : (isHighRed ? 'flag' : visual.icon) }}
                       </mat-icon>
                       <span class="font-bold text-slate-900">{{ med.name }}</span>
                       <span class="text-slate-500">({{ med.dose }})</span>
-                      @if (isFlagged) {
+                      @if (isWarnOnly) {
+                        <span class="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase bg-amber-500 text-white">
+                          Warning
+                        </span>
+                      } @else if (isHighRed) {
                         <span class="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase bg-rose-600 text-white">
                           Red Flag
                         </span>
@@ -2321,49 +2375,97 @@
           </div>
         </div>
 
-        <!-- Executive Contraindication Alert Banner (Red-Flagged Medications) -->
+        <!-- Executive Contraindication / Safety Warning Alert Banner -->
         @if (contraindicatedMedicationsCount() > 0) {
-          <div class="bg-red-50 border-2 border-red-600 rounded-xl p-5 shadow-sm space-y-3">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-red-200">
+          @let hasHighRedBanner = hasAnyHighRiskRedContraindication();
+          <div
+            class="border-2 rounded-xl p-5 shadow-sm space-y-3"
+            [class.bg-red-50]="hasHighRedBanner"
+            [class.border-red-600]="hasHighRedBanner"
+            [class.bg-amber-50]="!hasHighRedBanner"
+            [class.border-amber-500]="!hasHighRedBanner">
+            <div
+              class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b"
+              [class.border-red-200]="hasHighRedBanner"
+              [class.border-amber-200]="!hasHighRedBanner">
               <div class="flex items-center space-x-2.5">
-                <div class="w-8 h-8 rounded-lg bg-red-600 text-white flex items-center justify-center font-bold shrink-0 shadow-xs">
-                  <mat-icon class="text-lg animate-pulse">crisis_alert</mat-icon>
+                <div
+                  class="w-8 h-8 rounded-lg text-white flex items-center justify-center font-bold shrink-0 shadow-xs"
+                  [class.bg-red-600]="hasHighRedBanner"
+                  [class.bg-amber-500]="!hasHighRedBanner">
+                  <mat-icon class="text-lg" [class.animate-pulse]="hasHighRedBanner">{{ hasHighRedBanner ? 'crisis_alert' : 'warning' }}</mat-icon>
                 </div>
                 <div>
-                  <h3 class="text-sm font-black text-red-950 uppercase tracking-wide flex items-center gap-2">
-                    <span>Critical Clinical Red Flag:</span>
-                    <span class="bg-red-600 text-white text-xs px-2 py-0.5 rounded-full font-bold">
-                      {{ contraindicatedMedicationsCount() }} Contraindicated Medication{{ contraindicatedMedicationsCount() === 1 ? '' : 's' }}
+                  <h3
+                    class="text-sm font-black uppercase tracking-wide flex items-center gap-2"
+                    [class.text-red-950]="hasHighRedBanner"
+                    [class.text-amber-950]="!hasHighRedBanner">
+                    <span>{{ hasHighRedBanner ? 'Critical Clinical Red Flag:' : 'Medication Safety Warning:' }}</span>
+                    <span
+                      class="text-white text-xs px-2 py-0.5 rounded-full font-bold"
+                      [class.bg-red-600]="hasHighRedBanner"
+                      [class.bg-amber-600]="!hasHighRedBanner">
+                      {{ contraindicatedMedicationsCount() }} {{ hasHighRedBanner ? 'Flagged Medication' : 'Safety Warning' }}{{ contraindicatedMedicationsCount() === 1 ? '' : 's' }}
                     </span>
                   </h3>
-                  <p class="text-xs text-red-900 mt-0.5">
-                    Contraindicated due to patient inability to metabolize the drug (enzyme defect/phenotype), excessively high adverse event reporting ratio (PRR &ge; 2.0), or both.
+                  <p class="text-xs mt-0.5" [class.text-red-900]="hasHighRedBanner" [class.text-amber-900]="!hasHighRedBanner">
+                    {{ hasHighRedBanner
+                      ? 'Flagged due to impaired drug metabolism, elevated risk score (5+/10), or disproportionately high FDA adverse event reporting ratio.'
+                      : 'Moderate adverse-event surveillance signal (risk score below 5/10 with no blocked metabolic pathway). Review monitoring precautions with your doctor.' }}
                   </p>
                 </div>
               </div>
-              <span class="self-start sm:self-auto px-2.5 py-1 bg-red-700 text-white rounded text-[11px] font-black uppercase tracking-wider shadow-2xs">
-                Clinical Precaution Mandated
+              <span
+                class="self-start sm:self-auto px-2.5 py-1 text-white rounded text-[11px] font-black uppercase tracking-wider shadow-2xs"
+                [class.bg-red-700]="hasHighRedBanner"
+                [class.bg-amber-600]="!hasHighRedBanner">
+                {{ hasHighRedBanner ? 'Clinical Precaution Mandated' : 'Clinical Review Advised' }}
               </span>
             </div>
 
-            <!-- List of Contraindicated Medications Cards -->
+            <!-- List of Flagged Medications Cards -->
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               @for (cmed of contraindicatedMedications(); track cmed.medication.id) {
-                <div class="bg-white border-2 border-red-600 rounded-lg p-3 shadow-xs space-y-1.5">
-                  <div class="flex items-center justify-between">
-                    <span class="font-black text-red-950 text-xs border-2 border-red-500 bg-red-100 px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs">
-                      <mat-icon class="text-red-600 text-xs">flag</mat-icon>
+                @let cWarnOnly = isMedicationWarningOnly(cmed.medication, cmed.contraindicationStatus);
+                <div
+                  class="bg-white border-2 rounded-lg p-3 shadow-xs space-y-1.5"
+                  [class.border-amber-500]="cWarnOnly"
+                  [class.border-red-600]="!cWarnOnly">
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span
+                      class="font-black text-xs border-2 px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs"
+                      [class.text-amber-950]="cWarnOnly"
+                      [class.border-amber-400]="cWarnOnly"
+                      [class.bg-amber-100]="cWarnOnly"
+                      [class.text-red-950]="!cWarnOnly"
+                      [class.border-red-500]="!cWarnOnly"
+                      [class.bg-red-100]="!cWarnOnly">
+                      <mat-icon class="text-xs" [class.text-amber-600]="cWarnOnly" [class.text-red-600]="!cWarnOnly">{{ cWarnOnly ? 'warning' : 'flag' }}</mat-icon>
                       {{ cmed.medication.name }}
                     </span>
-                    <span class="text-[10px] font-bold text-red-800 bg-red-50 px-1.5 py-0.5 rounded border border-red-200 font-mono">
-                      {{ cmed.contraindicationStatus?.badgeLabel?.replace('CONTRAINDICATED • ', '') }}
+                    <span
+                      class="text-[10px] font-bold px-1.5 py-0.5 rounded border font-mono"
+                      [class.text-amber-900]="cWarnOnly"
+                      [class.bg-amber-50]="cWarnOnly"
+                      [class.border-amber-300]="cWarnOnly"
+                      [class.text-red-800]="!cWarnOnly"
+                      [class.bg-red-50]="!cWarnOnly"
+                      [class.border-red-200]="!cWarnOnly">
+                      {{ cWarnOnly ? 'SAFETY WARNING' : cmed.contraindicationStatus?.badgeLabel?.replace('CONTRAINDICATED • ', '') }}
                     </span>
                   </div>
-                  <p class="text-[11px] text-red-900 font-semibold leading-snug">
+                  <p class="text-[11px] font-semibold leading-snug" [class.text-amber-950]="cWarnOnly" [class.text-red-900]="!cWarnOnly">
                     {{ cmed.contraindicationReason }}
                   </p>
                   @if (cmed.contraindicationStatus?.prrValue; as prrVal) {
-                    <div class="text-[10px] font-mono text-red-700 bg-red-50/50 p-1 rounded border border-red-100 flex items-center justify-between">
+                    <div
+                      class="text-[10px] font-mono p-1 rounded border flex items-center justify-between"
+                      [class.text-amber-900]="cWarnOnly"
+                      [class.bg-amber-50/60]="cWarnOnly"
+                      [class.border-amber-200]="cWarnOnly"
+                      [class.text-red-700]="!cWarnOnly"
+                      [class.bg-red-50/50]="!cWarnOnly"
+                      [class.border-red-100]="!cWarnOnly">
                       <span>FAERS PRR Ratio: <strong>{{ prrVal }}x</strong></span>
                       <span>&chi;&sup2;: {{ cmed.contraindicationStatus?.chiSquare ?? 'N/A' }}</span>
                     </div>
@@ -2508,6 +2610,8 @@
           <!-- Medication Reference Cards -->
           <div class="grid grid-cols-1 gap-5">
             @for (item of packet.confirmedMedications; track item.medication.id) {
+              @let isWarnOnly = item.isContraindicated && isMedicationWarningOnly(item.medication, item.contraindicationStatus);
+              @let isHighRed = item.isContraindicated && !isWarnOnly;
               <div
                 class="rounded-xl transition-all overflow-hidden"
                 [class.bg-white]="!item.isContraindicated"
@@ -2516,24 +2620,37 @@
                 [class.shadow-xs]="!item.isContraindicated"
                 [class.hover:border-slate-300]="!item.isContraindicated"
                 [class.border-2]="item.isContraindicated"
-                [class.border-red-600]="item.isContraindicated"
+                [class.border-amber-500]="isWarnOnly"
+                [class.ring-amber-400/25]="isWarnOnly"
+                [class.from-amber-50/70]="isWarnOnly"
+                [class.border-red-600]="isHighRed"
                 [class.ring-4]="item.isContraindicated"
-                [class.ring-red-500/25]="item.isContraindicated"
+                [class.ring-red-500/25]="isHighRed"
                 [class.shadow-md]="item.isContraindicated"
                 [class.bg-gradient-to-b]="item.isContraindicated"
-                [class.from-red-50/70]="item.isContraindicated"
+                [class.from-red-50/70]="isHighRed"
                 [class.via-white]="item.isContraindicated"
                 [class.to-white]="item.isContraindicated">
 
-                <!-- Full-Width Top Red Flag Banner for Contraindicated Medications -->
+                <!-- Full-Width Top Flag Banner for Flagged Medications -->
                 @if (item.isContraindicated && item.contraindicationStatus; as cs) {
-                  <div class="bg-red-600 text-white px-4 py-2 flex items-center justify-between shadow-xs">
+                  <div
+                    class="text-white px-4 py-2 flex items-center justify-between shadow-xs"
+                    [class.bg-amber-500]="isWarnOnly"
+                    [class.bg-red-600]="isHighRed">
                     <div class="flex items-center space-x-2">
-                      <mat-icon class="text-white text-base animate-pulse">crisis_alert</mat-icon>
+                      <mat-icon class="text-white text-base" [class.animate-pulse]="isHighRed">{{ isWarnOnly ? 'warning' : 'crisis_alert' }}</mat-icon>
                       <span class="font-black text-xs uppercase tracking-wider">{{ cs.badgeLabel }}</span>
                     </div>
-                    <span class="bg-red-800 text-red-100 text-[10px] uppercase font-black tracking-widest px-2 py-0.5 rounded border border-red-400/40">
-                      Strict Clinical Red Flag
+                    <span
+                      class="text-[10px] uppercase font-black tracking-widest px-2 py-0.5 rounded border"
+                      [class.bg-amber-700]="isWarnOnly"
+                      [class.text-amber-50]="isWarnOnly"
+                      [class.border-amber-300/40]="isWarnOnly"
+                      [class.bg-red-800]="isHighRed"
+                      [class.text-red-100]="isHighRed"
+                      [class.border-red-400/40]="isHighRed">
+                      {{ isWarnOnly ? 'Moderate Safety Warning' : 'Strict Clinical Red Flag' }}
                     </span>
                   </div>
                 }
@@ -2541,23 +2658,36 @@
                 <!-- Card Header -->
                 <div
                   class="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b transition-colors"
-                  [class.bg-red-50/80]="item.isContraindicated"
-                  [class.border-red-200]="item.isContraindicated"
+                  [class.bg-amber-50/80]="isWarnOnly"
+                  [class.border-amber-200]="isWarnOnly"
+                  [class.bg-red-50/80]="isHighRed"
+                  [class.border-red-200]="isHighRed"
                   [class.bg-slate-50/50]="!item.isContraindicated"
                   [class.border-slate-100]="!item.isContraindicated">
                   <div class="flex items-center space-x-3">
                     <div
                       class="w-9 h-9 rounded-lg flex items-center justify-center font-bold"
-                      [class.bg-red-600]="item.isContraindicated"
+                      [class.bg-amber-500]="isWarnOnly"
+                      [class.bg-red-600]="isHighRed"
                       [class.text-white]="item.isContraindicated"
                       [class.shadow-xs]="item.isContraindicated"
                       [class.bg-teal-100]="!item.isContraindicated"
                       [class.text-teal-800]="!item.isContraindicated">
-                      <mat-icon class="text-lg">{{ item.isContraindicated ? 'flag' : 'medication' }}</mat-icon>
+                      <mat-icon class="text-lg">{{ isWarnOnly ? 'warning' : (isHighRed ? 'flag' : 'medication') }}</mat-icon>
                     </div>
                     <div>
                       <div class="flex items-center space-x-2">
-                        @if (item.isContraindicated) {
+                        @if (isWarnOnly) {
+                          <h4 class="text-base font-bold">
+                            <span class="border-2 border-amber-500 bg-amber-100 text-amber-950 font-black px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 shadow-xs">
+                              <mat-icon class="text-amber-600 text-base">warning</mat-icon>
+                              <span class="underline decoration-amber-500 decoration-2">{{ item.medication.name }}</span>
+                              <span class="text-[10px] uppercase font-bold text-white bg-amber-600 px-1.5 py-0.5 rounded">
+                                Warning
+                              </span>
+                            </span>
+                          </h4>
+                        } @else if (isHighRed) {
                           <h4 class="text-base font-bold">
                             <span class="border-2 border-red-600 bg-red-100 text-red-950 font-black px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 shadow-xs">
                               <mat-icon class="text-red-600 text-base">flag</mat-icon>
@@ -2571,23 +2701,28 @@
                           <h4 class="text-base font-bold text-slate-900">{{ item.medication.name }}</h4>
                         }
                         @if (item.medication.genericName && item.medication.genericName !== item.medication.name) {
-                          <span class="text-xs font-mono" [class.text-red-800]="item.isContraindicated" [class.text-slate-500]="!item.isContraindicated">
+                          <span class="text-xs font-mono" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed" [class.text-slate-500]="!item.isContraindicated">
                             ({{ item.medication.genericName }})
                           </span>
                         }
-                        <span class="text-xs font-mono" [class.text-red-800]="item.isContraindicated" [class.text-slate-500]="!item.isContraindicated">
+                        <span class="text-xs font-mono" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed" [class.text-slate-500]="!item.isContraindicated">
                           [{{ item.medication.dose }} &bull; {{ item.medication.route }} &bull; {{ item.medication.frequency }}]
                         </span>
                       </div>
-                      <div class="text-xs mt-0.5" [class.text-red-900]="item.isContraindicated" [class.text-slate-600]="!item.isContraindicated">
+                      <div class="text-xs mt-0.5" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed" [class.text-slate-600]="!item.isContraindicated">
                         <span class="font-semibold">Indication:</span> {{ item.medication.indication || 'User documented' }}
                       </div>
                     </div>
                   </div>
 
-                  <!-- Status Badges & Contraindication Marker -->
+                  <!-- Status Badges & Contraindication / Warning Marker -->
                   <div class="flex items-center space-x-2">
-                    @if (item.isContraindicated) {
+                    @if (isWarnOnly) {
+                      <span class="px-2.5 py-1 rounded text-xs font-black bg-amber-500 text-white border-2 border-amber-600 flex items-center space-x-1 shadow-xs">
+                        <mat-icon class="text-xs">warning</mat-icon>
+                        <span>Safety Warning</span>
+                      </span>
+                    } @else if (isHighRed) {
                       <span class="px-2.5 py-1 rounded text-xs font-black bg-red-600 text-white border-2 border-red-700 flex items-center space-x-1 shadow-xs animate-pulse">
                         <mat-icon class="text-xs">crisis_alert</mat-icon>
                         <span>Contraindicated</span>
@@ -2625,30 +2760,49 @@
 
                 <!-- Card Body -->
                 <div class="p-5 space-y-4">
-                  <!-- Detailed Contraindication Clinical Rationale Box -->
+                  <!-- Detailed Contraindication / Safety Warning Clinical Rationale Box -->
                   @if (item.isContraindicated && item.contraindicationStatus; as cs) {
-                    <div class="bg-red-50 border-2 border-red-500 rounded-xl p-4 text-xs text-red-950 shadow-xs space-y-2">
-                      <div class="flex items-center justify-between pb-2 border-b border-red-200">
+                    <div
+                      class="border-2 rounded-xl p-4 text-xs shadow-xs space-y-2"
+                      [class.bg-amber-50]="isWarnOnly"
+                      [class.border-amber-400]="isWarnOnly"
+                      [class.text-amber-950]="isWarnOnly"
+                      [class.bg-red-50]="isHighRed"
+                      [class.border-red-500]="isHighRed"
+                      [class.text-red-950]="isHighRed">
+                      <div
+                        class="flex items-center justify-between pb-2 border-b"
+                        [class.border-amber-200]="isWarnOnly"
+                        [class.border-red-200]="isHighRed">
                         <div class="flex items-center space-x-2">
-                          <mat-icon class="text-red-700 text-lg">report_problem</mat-icon>
-                          <strong class="text-sm font-extrabold text-red-900">Contraindication Analysis:</strong>
+                          <mat-icon class="text-lg" [class.text-amber-700]="isWarnOnly" [class.text-red-700]="isHighRed">{{ isWarnOnly ? 'warning' : 'report_problem' }}</mat-icon>
+                          <strong class="text-sm font-extrabold" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed">
+                            {{ isWarnOnly ? 'Safety Warning Analysis:' : 'Contraindication Analysis:' }}
+                          </strong>
                         </div>
                         @if (cs.hasMetabolizerDefect && cs.hasHighPrr) {
                           <span class="px-2 py-0.5 bg-red-700 text-white rounded text-[10px] font-black uppercase tracking-wider">Dual Risk (Metabolism + PRR)</span>
                         } @else if (cs.hasMetabolizerDefect) {
                           <span class="px-2 py-0.5 bg-red-700 text-white rounded text-[10px] font-black uppercase tracking-wider">Metabolism Defect</span>
+                        } @else if (cs.hasHighPrr && isWarnOnly) {
+                          <span class="px-2 py-0.5 bg-amber-600 text-white rounded text-[10px] font-black uppercase tracking-wider">Moderate PRR Warning</span>
                         } @else if (cs.hasHighPrr) {
                           <span class="px-2 py-0.5 bg-red-700 text-white rounded text-[10px] font-black uppercase tracking-wider">Disproportionate PRR Signal</span>
                         }
                       </div>
-                      <p class="font-bold text-red-900 text-xs leading-snug">{{ cs.primaryReason }}</p>
-                      <p class="text-red-800 leading-relaxed text-[11px]">{{ cs.fullExplanation }}</p>
-                      <div class="pt-2 border-t border-red-200 space-y-1">
-                        <span class="text-[10px] uppercase font-bold text-red-700 block">Identified Risk Factors:</span>
+                      <p class="font-bold text-xs leading-snug" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed">{{ cs.primaryReason }}</p>
+                      <p class="leading-relaxed text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed">{{ cs.fullExplanation }}</p>
+                      <div class="pt-2 border-t space-y-1" [class.border-amber-200]="isWarnOnly" [class.border-red-200]="isHighRed">
+                        <span class="text-[10px] uppercase font-bold block" [class.text-amber-800]="isWarnOnly" [class.text-red-700]="isHighRed">Identified Risk Factors:</span>
                         <div class="flex flex-wrap gap-1.5">
                           @for (r of cs.reasons; track r) {
-                            <span class="inline-flex items-center gap-1 bg-white border border-red-300 rounded px-2 py-1 text-red-950 font-mono text-[10px] shadow-2xs">
-                              <mat-icon class="text-xs text-red-600">close</mat-icon>
+                            <span
+                              class="inline-flex items-center gap-1 bg-white border rounded px-2 py-1 font-mono text-[10px] shadow-2xs"
+                              [class.border-amber-300]="isWarnOnly"
+                              [class.text-amber-950]="isWarnOnly"
+                              [class.border-red-300]="isHighRed"
+                              [class.text-red-950]="isHighRed">
+                              <mat-icon class="text-xs" [class.text-amber-600]="isWarnOnly" [class.text-red-600]="isHighRed">{{ isWarnOnly ? 'warning' : 'close' }}</mat-icon>
                               <span>{{ r }}</span>
                             </span>
                           }
@@ -3704,7 +3858,15 @@
                     <td class="py-3 px-3 text-slate-600 max-w-[250px]">
                       <div class="flex flex-wrap gap-1">
                         @for (drug of v.affectedDrugs || []; track drug) {
-                          @if (isMedicationContraindicated(drug)) {
+                          @let isDrugContra = isMedicationContraindicated(drug);
+                          @let isDrugWarnOnly = isDrugContra && isMedicationWarningOnly({ name: drug });
+                          @if (isDrugWarnOnly) {
+                            <span class="px-1.5 py-0.5 rounded border-2 border-amber-500 bg-amber-100 text-amber-950 font-black text-[10px] inline-flex items-center gap-1 shadow-2xs">
+                              <mat-icon class="text-xs text-amber-600">warning</mat-icon>
+                              <span>{{ drug }}</span>
+                              <span class="text-[9px] bg-amber-600 text-white px-1 rounded uppercase">Warning</span>
+                            </span>
+                          } @else if (isDrugContra) {
                             <span class="px-1.5 py-0.5 rounded border-2 border-red-600 bg-red-100 text-red-950 font-black text-[10px] inline-flex items-center gap-1 shadow-2xs">
                               <mat-icon class="text-xs text-red-600">flag</mat-icon>
                               <span>{{ drug }}</span>
@@ -3837,18 +3999,28 @@
                 @for (med of medications(); track med.id) {
                   @let isContra = isMedicationContraindicated(med);
                   @let cs = getContraindicationStatus(med);
+                  @let isWarnOnly = isContra && isMedicationWarningOnly(med, cs);
+                  @let isHighRed = isContra && !isWarnOnly;
                   <div
                     class="py-2.5 px-3 rounded-xl transition-all my-1.5 flex items-center justify-between"
                     [class.border-2]="isContra"
-                    [class.border-red-600]="isContra"
-                    [class.bg-red-50/80]="isContra"
+                    [class.border-amber-500]="isWarnOnly"
+                    [class.bg-amber-50/70]="isWarnOnly"
+                    [class.border-red-600]="isHighRed"
+                    [class.bg-red-50/80]="isHighRed"
                     [class.shadow-2xs]="isContra"
                     [class.border]="!isContra"
                     [class.border-slate-100]="!isContra"
                     [class.hover:bg-slate-50/50]="!isContra">
                     <div class="space-y-1">
                       <div class="flex items-center space-x-2">
-                        @if (isContra) {
+                        @if (isWarnOnly) {
+                          <span class="border-2 border-amber-500 bg-amber-100 text-amber-950 font-black text-xs px-2 py-0.5 rounded-lg inline-flex items-center gap-1 shadow-2xs">
+                            <mat-icon class="text-xs text-amber-600">warning</mat-icon>
+                            <span>{{ med.name }}</span>
+                            <span class="text-[9px] uppercase font-bold text-white bg-amber-600 px-1 py-0.2 rounded">Warning</span>
+                          </span>
+                        } @else if (isHighRed) {
                           <span class="border-2 border-red-600 bg-red-100 text-red-950 font-black text-xs px-2 py-0.5 rounded-lg inline-flex items-center gap-1 shadow-2xs">
                             <mat-icon class="text-xs text-red-600">flag</mat-icon>
                             <span>{{ med.name }}</span>
@@ -3857,16 +4029,23 @@
                         } @else {
                           <span class="font-bold text-slate-900 text-xs">{{ med.name }}</span>
                         }
-                        <span class="text-xs font-mono" [class.text-red-800]="isContra" [class.text-slate-500]="!isContra">({{ med.genericName }})</span>
-                        <span class="text-[11px] px-1.5 py-0.2 rounded" [class.bg-red-200/70]="isContra" [class.text-red-950]="isContra" [class.bg-slate-100]="!isContra" [class.text-slate-700]="!isContra">{{ med.dose }}</span>
+                        <span class="text-xs font-mono" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed" [class.text-slate-500]="!isContra">({{ med.genericName }})</span>
+                        <span class="text-[11px] px-1.5 py-0.2 rounded" [class.bg-amber-200/70]="isWarnOnly" [class.text-amber-950]="isWarnOnly" [class.bg-red-200/70]="isHighRed" [class.text-red-950]="isHighRed" [class.bg-slate-100]="!isContra" [class.text-slate-700]="!isContra">{{ med.dose }}</span>
                       </div>
-                      <div class="text-[11px] mt-0.5" [class.text-red-900]="isContra" [class.text-slate-500]="!isContra">
+                      <div class="text-[11px] mt-0.5" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="isHighRed" [class.text-slate-500]="!isContra">
                         {{ med.frequency }} &bull; {{ med.route }} &bull; <em>{{ med.indication }}</em>
                       </div>
                       @if (isContra && cs) {
-                        <div class="text-[10px] text-red-900 font-semibold bg-red-100/90 p-1.5 rounded border border-red-300 flex items-center space-x-1">
-                          <mat-icon class="text-xs text-red-600 shrink-0">crisis_alert</mat-icon>
-                          <span><strong>Red Flag:</strong> {{ cs.primaryReason }}</span>
+                        <div
+                          class="text-[10px] font-semibold p-1.5 rounded border flex items-center space-x-1"
+                          [class.text-amber-950]="isWarnOnly"
+                          [class.bg-amber-100/90]="isWarnOnly"
+                          [class.border-amber-300]="isWarnOnly"
+                          [class.text-red-900]="isHighRed"
+                          [class.bg-red-100/90]="isHighRed"
+                          [class.border-red-300]="isHighRed">
+                          <mat-icon class="text-xs shrink-0" [class.text-amber-600]="isWarnOnly" [class.text-red-600]="isHighRed">{{ isWarnOnly ? 'warning' : 'crisis_alert' }}</mat-icon>
+                          <span><strong>{{ isWarnOnly ? 'Safety Warning:' : 'Red Flag:' }}</strong> {{ cs.primaryReason }}</span>
                         </div>
                       }
                     </div>
@@ -4077,21 +4256,32 @@
 
                   @let isContra = isMedicationContraindicated(med);
                   @let cs = getContraindicationStatus(med);
+                  @let isWarnOnly = isContra && isMedicationWarningOnly(med, cs);
+                  @let isHighRed = isContra && !isWarnOnly;
 
                   <div
                     class="rounded-xl p-4 transition-all"
                     [class.border-2]="isContra"
-                    [class.border-red-600]="isContra"
+                    [class.border-amber-500]="isWarnOnly"
+                    [class.ring-amber-400/25]="isWarnOnly"
+                    [class.bg-amber-50/50]="isWarnOnly"
+                    [class.border-red-600]="isHighRed"
                     [class.ring-2]="isContra"
-                    [class.ring-red-500/25]="isContra"
-                    [class.bg-red-50/50]="isContra"
+                    [class.ring-red-500/25]="isHighRed"
+                    [class.bg-red-50/50]="isHighRed"
                     [class.border]="!isContra"
                     [class.border-slate-200]="!isContra"
                     [class.bg-slate-50/50]="!isContra"
                     [class.hover:bg-slate-50]="!isContra">
-                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" [class.border-red-200]="isContra" [class.border-slate-200/80]="!isContra">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" [class.border-amber-200]="isWarnOnly" [class.border-red-200]="isHighRed" [class.border-slate-200/80]="!isContra">
                       <div class="flex items-center space-x-2">
-                        @if (isContra) {
+                        @if (isWarnOnly) {
+                          <span class="border-2 border-amber-500 bg-amber-100 text-amber-950 font-black text-sm px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 shadow-2xs">
+                            <mat-icon class="text-xs text-amber-600">warning</mat-icon>
+                            <span>{{ med.name }}</span>
+                            <span class="text-[9px] uppercase font-bold text-white bg-amber-600 px-1 py-0.2 rounded">Warning</span>
+                          </span>
+                        } @else if (isHighRed) {
                           <span class="border-2 border-red-600 bg-red-100 text-red-950 font-black text-sm px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 shadow-2xs">
                             <mat-icon class="text-xs text-red-600">flag</mat-icon>
                             <span>{{ med.name }}</span>
@@ -4100,12 +4290,17 @@
                         } @else {
                           <span class="font-bold text-slate-900 text-sm">{{ med.name }}</span>
                         }
-                        <span class="text-xs font-mono" [class.text-red-800]="isContra" [class.text-slate-500]="!isContra">({{ med.genericName }})</span>
-                        <span class="text-xs font-semibold px-2 py-0.5 rounded" [class.bg-red-200]="isContra" [class.text-red-950]="isContra" [class.bg-slate-200]="!isContra" [class.text-slate-800]="!isContra">{{ med.dose }}</span>
+                        <span class="text-xs font-mono" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed" [class.text-slate-500]="!isContra">({{ med.genericName }})</span>
+                        <span class="text-xs font-semibold px-2 py-0.5 rounded" [class.bg-amber-200]="isWarnOnly" [class.text-amber-950]="isWarnOnly" [class.bg-red-200]="isHighRed" [class.text-red-950]="isHighRed" [class.bg-slate-200]="!isContra" [class.text-slate-800]="!isContra">{{ med.dose }}</span>
                       </div>
 
                       <div class="flex items-center space-x-2 text-xs">
-                        @if (isContra) {
+                        @if (isWarnOnly) {
+                          <span class="bg-amber-500 text-white font-black px-2.5 py-1 rounded text-[11px] flex items-center space-x-1 shadow-2xs">
+                            <mat-icon class="text-xs">warning</mat-icon>
+                            <span>Safety Warning</span>
+                          </span>
+                        } @else if (isHighRed) {
                           <span class="bg-red-600 text-white font-black px-2.5 py-1 rounded text-[11px] flex items-center space-x-1 shadow-2xs">
                             <mat-icon class="text-xs">crisis_alert</mat-icon>
                             <span>Contraindicated</span>
@@ -4118,10 +4313,17 @@
                     </div>
 
                     @if (isContra && cs) {
-                      <div class="mt-3 p-2.5 rounded-lg bg-red-100/90 border border-red-300 text-xs text-red-950 font-semibold flex items-center space-x-2">
-                        <mat-icon class="text-sm text-red-600 shrink-0">report_problem</mat-icon>
+                      <div
+                        class="mt-3 p-2.5 rounded-lg border text-xs font-semibold flex items-center space-x-2"
+                        [class.bg-amber-100/90]="isWarnOnly"
+                        [class.border-amber-300]="isWarnOnly"
+                        [class.text-amber-950]="isWarnOnly"
+                        [class.bg-red-100/90]="isHighRed"
+                        [class.border-red-300]="isHighRed"
+                        [class.text-red-950]="isHighRed">
+                        <mat-icon class="text-sm shrink-0" [class.text-amber-600]="isWarnOnly" [class.text-red-600]="isHighRed">{{ isWarnOnly ? 'warning' : 'report_problem' }}</mat-icon>
                         <div>
-                          <strong>Clinical Red Flag:</strong> {{ cs.primaryReason }}
+                          <strong>{{ isWarnOnly ? 'Safety Warning:' : 'Clinical Red Flag:' }}</strong> {{ cs.primaryReason }}
                         </div>
                       </div>
                     }
@@ -4881,18 +5083,28 @@
                   @for (m of packet.confirmedMedications; track m.medication.id) {
                     @let rowRisk = getMedicationRiskAssessment(m.medication);
                     @let rowTone = getRiskToneClasses(rowRisk.tone);
+                    @let isWarnOnly = m.isContraindicated && isMedicationWarningOnly(m.medication, m.contraindicationStatus);
+                    @let isHighRed = m.isContraindicated && !isWarnOnly;
                     <tr
-                      [class.bg-red-50/70]="m.isContraindicated">
+                      [class.bg-amber-50/60]="isWarnOnly"
+                      [class.bg-red-50/70]="isHighRed">
                       <td class="p-2 font-bold text-slate-900 break-words">
                         <span>{{ m.medication.name }}</span>
                         @if (m.medication.genericName && m.medication.genericName !== m.medication.name) {
-                          <span class="font-normal font-mono text-[11px]" [class.text-red-800]="m.isContraindicated" [class.text-slate-500]="!m.isContraindicated">
+                          <span class="font-normal font-mono text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed" [class.text-slate-500]="!m.isContraindicated">
                             ({{ m.medication.genericName }})
                           </span>
                         }
                         @if (m.isContraindicated && m.contraindicationStatus; as cs) {
-                          <div class="mt-1 text-[10px] text-red-900 font-semibold bg-red-100/90 p-1.5 rounded border border-red-300 break-words">
-                            <strong>Risk Rationale:</strong> {{ cs.primaryReason }}
+                          <div
+                            class="mt-1 text-[10px] font-semibold p-1.5 rounded border break-words"
+                            [class.text-amber-950]="isWarnOnly"
+                            [class.bg-amber-100/80]="isWarnOnly"
+                            [class.border-amber-300]="isWarnOnly"
+                            [class.text-red-900]="isHighRed"
+                            [class.bg-red-100/90]="isHighRed"
+                            [class.border-red-300]="isHighRed">
+                            <strong>{{ isWarnOnly ? 'Warning Rationale:' : 'Risk Rationale:' }}</strong> {{ cs.primaryReason }}
                           </div>
                         }
                       </td>
@@ -4904,7 +5116,7 @@
                           {{ rowRisk.tier }}
                         </div>
                       </td>
-                      <td class="p-2 font-mono text-[11px] break-words" [class.text-red-900]="m.isContraindicated" [class.text-slate-700]="!m.isContraindicated">
+                      <td class="p-2 font-mono text-[11px] break-words" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed" [class.text-slate-700]="!m.isContraindicated">
                         {{ m.medication.dose }} &bull; {{ m.medication.route }} &bull; {{ m.medication.frequency }}
                       </td>
                       <td class="p-2 text-slate-700 break-words">{{ m.medication.indication || 'User documented' }}</td>
@@ -4921,7 +5133,7 @@
                       </td>
                       <td class="p-2 text-[11px] text-slate-600 break-words">
                         @if (m.isContraindicated && m.contraindicationStatus; as cs) {
-                          <div class="text-red-800 font-bold mb-0.5 font-mono text-[10px] break-words">{{ cs.badgeLabel }}</div>
+                          <div class="font-bold mb-0.5 font-mono text-[10px] break-words" [class.text-amber-800]="isWarnOnly" [class.text-red-800]="isHighRed">{{ cs.badgeLabel }}</div>
                         }
                         @if (m.fdaLabel?.boxedWarning) {
                           <div class="text-amber-800 font-semibold mb-0.5">FDA Boxed Warning Excerpt Available</div>
@@ -5516,18 +5728,32 @@
                       @let showGeneticDetails = hasGeneticProfile() && cs.hasMetabolizerDefect;
                       @let modalRisk = getMedicationRiskAssessment(m.medication);
                       @let modalTone = getRiskToneClasses(modalRisk.tone);
-                      <div class="p-5 rounded-2xl bg-white border-2 border-red-500 shadow-sm space-y-3.5 transition-all">
+                      @let isWarnOnly = isMedicationWarningOnly(m.medication, cs);
+                      <div
+                        class="p-5 rounded-2xl bg-white border-2 shadow-sm space-y-3.5 transition-all"
+                        [class.border-amber-400]="isWarnOnly"
+                        [class.border-red-500]="!isWarnOnly">
                         <!-- Card Header -->
-                        <div class="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-red-100">
+                        <div
+                          class="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b"
+                          [class.border-amber-100]="isWarnOnly"
+                          [class.border-red-100]="!isWarnOnly">
                           <div class="flex items-center space-x-3">
-                            <div class="w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 bg-red-100 text-red-950 border-red-300 shadow-2xs">
-                              <mat-icon class="text-xl">{{ vis.icon }}</mat-icon>
+                            <div
+                              class="w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 shadow-2xs"
+                              [class.bg-amber-100]="isWarnOnly"
+                              [class.text-amber-900]="isWarnOnly"
+                              [class.border-amber-300]="isWarnOnly"
+                              [class.bg-red-100]="!isWarnOnly"
+                              [class.text-red-950]="!isWarnOnly"
+                              [class.border-red-300]="!isWarnOnly">
+                              <mat-icon class="text-xl">{{ isWarnOnly ? 'warning' : vis.icon }}</mat-icon>
                             </div>
                             <div>
                               <div class="flex items-baseline gap-2 flex-wrap">
                                 <span class="font-black text-slate-900 text-base">{{ m.medication.name }}</span>
                                 <span class="text-xs font-bold" [class]="modalTone.tierText">
-                                  &middot; {{ modalRisk.tier }}
+                                  &middot; {{ isWarnOnly ? 'Safety Warning' : modalRisk.tier }}
                                 </span>
                               </div>
                               <div class="text-xs text-slate-500 font-mono mt-0.5">
@@ -5589,11 +5815,16 @@
                           </div>
                         } @else {
                           <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                            <div class="p-3 rounded-xl bg-red-50/60 border border-red-200/80 space-y-1">
-                              <strong class="font-bold text-red-950 block text-[11px] uppercase tracking-wider">
-                                Why This Medication Is Flagged
+                            <div
+                              class="p-3 rounded-xl border space-y-1"
+                              [class.bg-amber-50/70]="isWarnOnly"
+                              [class.border-amber-200/90]="isWarnOnly"
+                              [class.bg-red-50/60]="!isWarnOnly"
+                              [class.border-red-200/80]="!isWarnOnly">
+                              <strong class="font-bold block text-[11px] uppercase tracking-wider" [class.text-amber-950]="isWarnOnly" [class.text-red-950]="!isWarnOnly">
+                                {{ isWarnOnly ? 'Why This Medication Carries a Warning' : 'Why This Medication Is Flagged' }}
                               </strong>
-                              <p class="text-red-900 leading-relaxed text-[11px]">
+                              <p class="leading-relaxed text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
                                 FDA adverse event records show serious side effects are reported at a disproportionately higher rate for {{ m.medication.name }} than the baseline average across all other prescription drugs, even after adjusting for prescription volume.
                               </p>
                             </div>
@@ -5604,7 +5835,7 @@
                               </strong>
                               <p class="text-slate-700 leading-relaxed text-[11px]">
                                 @if (cs.prrValue) {
-                                  PRR: <strong class="text-red-700 font-mono font-bold">{{ cs.prrValue.toFixed(2) }}&times;</strong>
+                                  PRR: <strong class="font-mono font-bold" [class.text-amber-700]="isWarnOnly" [class.text-red-700]="!isWarnOnly">{{ cs.prrValue.toFixed(2) }}&times;</strong>
                                   @if (cs.chiSquare) {
                                     (Yates &chi;&sup2;: <span class="font-mono font-semibold">{{ cs.chiSquare.toFixed(1) }}</span>)
                                   }
@@ -5619,7 +5850,9 @@
 
                         <!-- Primary Reason & Clinical Guidance -->
                         <div class="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs space-y-1 text-slate-800">
-                          <strong class="font-bold text-slate-900 block">Red Flag Clinical Rationale:</strong>
+                          <strong class="font-bold text-slate-900 block">
+                            {{ isWarnOnly ? 'Safety Warning Clinical Rationale:' : 'Red Flag Clinical Rationale:' }}
+                          </strong>
                           <p class="leading-relaxed">{{ cs.fullExplanation || cs.primaryReason }}</p>
                           @if (cs.boxedWarningSummary; as bwSummary) {
                             <div class="pt-1.5 border-t border-slate-200 text-amber-900 text-[11px]">
@@ -5662,7 +5895,9 @@
                         @let vis = getMedVisualInfo(m.medication);
                         @let rowRisk = getMedicationRiskAssessment(m.medication);
                         @let rowTone = getRiskToneClasses(rowRisk.tone);
-                        <tr [class.bg-red-50/70]="m.isContraindicated">
+                        @let isWarnOnly = m.isContraindicated && isMedicationWarningOnly(m.medication, m.contraindicationStatus);
+                        @let isHighRed = m.isContraindicated && !isWarnOnly;
+                        <tr [class.bg-amber-50/60]="isWarnOnly" [class.bg-red-50/70]="isHighRed">
                           <td class="p-2 font-bold text-slate-900 break-words">
                             <div class="flex items-start space-x-1.5 min-w-0">
                               <mat-icon class="text-sm shrink-0 mt-0.5" [class]="vis.badgeTextClass">{{ vis.icon }}</mat-icon>
@@ -5699,7 +5934,7 @@
                           </td>
                           <td class="p-2 text-[11px] break-words">
                             @if (m.isContraindicated && m.contraindicationStatus; as cs) {
-                              <div class="text-red-800 font-bold font-mono text-[10px] break-words">{{ cs.badgeLabel }}</div>
+                              <div class="font-bold font-mono text-[10px] break-words" [class.text-amber-800]="isWarnOnly" [class.text-red-800]="isHighRed">{{ cs.badgeLabel }}</div>
                             }
                             @if (m.fdaLabel?.boxedWarning) {
                               <div class="text-amber-800 font-semibold text-[10px]">FDA Boxed Warning Excerpt</div>
@@ -6865,17 +7100,27 @@
                   } @else {
                     @for (med of (result.currentMedications || []); track med.name) {
                       @let isContra = isMedicationContraindicated(med);
+                      @let isWarnOnly = isContra && isMedicationWarningOnly(med);
+                      @let isHighRed = isContra && !isWarnOnly;
                       <div
                         class="flex flex-wrap items-center justify-between p-2.5 rounded-lg text-xs transition-colors"
                         [class.border-2]="isContra"
-                        [class.border-red-600]="isContra"
-                        [class.bg-red-50/80]="isContra"
+                        [class.border-amber-500]="isWarnOnly"
+                        [class.bg-amber-50/70]="isWarnOnly"
+                        [class.border-red-600]="isHighRed"
+                        [class.bg-red-50/80]="isHighRed"
                         [class.shadow-2xs]="isContra"
                         [class.bg-white]="!isContra"
                         [class.border]="!isContra"
                         [class.border-slate-200]="!isContra">
                         <div class="flex items-center space-x-2">
-                          @if (isContra) {
+                          @if (isWarnOnly) {
+                            <span class="border-2 border-amber-500 bg-amber-100 text-amber-950 font-black text-xs px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs">
+                              <mat-icon class="text-xs text-amber-600">warning</mat-icon>
+                              <span>{{ med.name }}</span>
+                              <span class="text-[9px] uppercase font-bold text-white bg-amber-600 px-1 py-0.2 rounded">Warning</span>
+                            </span>
+                          } @else if (isHighRed) {
                             <span class="border-2 border-red-600 bg-red-100 text-red-950 font-black text-xs px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs">
                               <mat-icon class="text-xs text-red-600">flag</mat-icon>
                               <span>{{ med.name }}</span>
@@ -6884,9 +7129,9 @@
                           } @else {
                             <span class="font-bold text-slate-900">{{ med.name }}</span>
                           }
-                          <span class="text-slate-500 text-[11px]" [class.text-red-800]="isContra">({{ med.genericName }})</span>
+                          <span class="text-slate-500 text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed">({{ med.genericName }})</span>
                         </div>
-                        <div class="flex items-center space-x-2 font-mono text-[11px]" [class.text-red-900]="isContra" [class.text-slate-600]="!isContra">
+                        <div class="flex items-center space-x-2 font-mono text-[11px]" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed" [class.text-slate-600]="!isContra">
                           <span>{{ med.dose }}</span>
                           <span>&bull;</span>
                           <span>{{ med.frequency }}</span>

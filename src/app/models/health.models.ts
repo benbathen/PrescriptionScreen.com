@@ -331,6 +331,7 @@ export interface MedicationContraindicationStatus {
   riskSummary?: string;
   riskTone?: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson';
   riskFactors?: { category: string; label: string; points: number; detail: string }[];
+  isWarningOnly?: boolean;
   [key: string]: any;
 }
 

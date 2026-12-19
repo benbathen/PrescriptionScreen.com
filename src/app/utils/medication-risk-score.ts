@@ -216,8 +216,8 @@ export function classifyRiskTier(
   if (score >= 3) {
     return {
       tier: 'Moderate Risk',
-      tone: 'sky',
-      summary: 'Moderate precaution or interaction noted; confirm monitoring plan with your doctor or pharmacist.',
+      tone: 'amber',
+      summary: 'Moderate precaution or safety warning noted; confirm monitoring plan with your doctor or pharmacist.',
     };
   }
   return {
@@ -228,4 +228,31 @@ export function classifyRiskTier(
         ? 'Standard baseline risk with minor labeling precautions; continue taking as prescribed.'
         : 'No elevated adverse-event rate or conflict signals matched in our screening databases.',
   };
+}
+
+export type FlagSeverityVisual = 'high_red' | 'warning_amber' | 'none';
+
+/**
+ * Returns true when a flagged medication should display a yellow/orange caution warning
+ * instead of a high-risk red marker:
+ *  - its prescribing risk score is strictly less than 5, AND
+ *  - either no DNA report has been uploaded or the medication has no blocked metabolic pathways.
+ */
+export function isWarningOnlyFlag(
+  score: number,
+  hasBlockedMetabolicPathway: boolean
+): boolean {
+  return score < 5 && !hasBlockedMetabolicPathway;
+}
+
+/**
+ * Resolves the visual marker severity for any medication card, chip, table row, or PDF callout.
+ */
+export function getFlagSeverityVisual(
+  isFlagged: boolean,
+  score: number,
+  hasBlockedMetabolicPathway: boolean
+): FlagSeverityVisual {
+  if (!isFlagged) return 'none';
+  return isWarningOnlyFlag(score, hasBlockedMetabolicPathway) ? 'warning_amber' : 'high_red';
 }

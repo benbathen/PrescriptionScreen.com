@@ -273,6 +273,64 @@ describe('PdfExportService — Genetic Data Gating', () => {
     // Must not duplicate generic name "(Bupropion)" after "BUPROPION (WELLBUTRIN)"
     expect(pdfText).not.toContain('BUPROPION (WELLBUTRIN) (Bupropion)');
   });
+
+  it('uses amber WARNING badge and warning summary when a flagged medication has risk score < 5 and no blocked metabolic pathway', async () => {
+    const med: Medication = {
+      id: 'med-gaba',
+      name: 'Gabapentin',
+      genericName: 'Gabapentin',
+      dose: '300mg',
+      frequency: 'Daily',
+      route: 'Oral',
+      status: 'active',
+      indication: 'Nerve pain',
+    };
+    const packet = buildBasePacket(false);
+    packet.confirmedMedications = [
+      {
+        medication: med,
+        isContraindicated: true,
+        contraindicationReason: 'Safety Warning: Above-Average Adverse Side-Effect Rate (3.3x baseline average)',
+        contraindicationStatus: {
+          isContraindicated: true,
+          isWarningOnly: true,
+          badgeLabel: 'SAFETY WARNING • MODERATE SIDE-EFFECT SIGNAL',
+          primaryReason: 'Safety Warning: Above-Average Adverse Side-Effect Rate (3.3x baseline average; PRR 3.3x)',
+          fullExplanation:
+            'Gabapentin carries a safety warning because FDA adverse event records show serious side effects are reported roughly 3.3x more often than the baseline average.',
+          hasMetabolizerDefect: false,
+          hasHighPrr: true,
+          hasBoxedWarning: false,
+          prrValue: 3.3,
+          chiSquare: 53.8,
+          reasons: ['Elevated FDA FAERS signal (3.3x baseline average)'],
+        },
+        referenceInfo: {
+          medicationName: 'Gabapentin',
+          genericName: 'Gabapentin',
+          fdaLabelUrl: 'https://dailymed.nlm.nih.gov/dailymed/',
+        },
+      },
+    ];
+
+    const doc = await service.buildDiscussionPacketDocument({
+      packet,
+      medications: [med],
+      dnaFindings: [],
+      interactions: [],
+      questions: ['Should we monitor for side effects with Gabapentin?'],
+      medicalHistory: 'Neuropathy',
+      patient: { name: 'Warning Tier Patient' },
+      prrFindings: [],
+      hasGeneticData: false,
+    });
+
+    const pdfText = extractPdfRenderedText(doc);
+    expect(pdfText).toContain('WARNING');
+    expect(pdfText).toContain('RISK 4/10');
+    expect(pdfText).toContain('1 medication (1 warning)');
+    expect(pdfText).toContain('Safety Warning:');
+  });
 });
 
 

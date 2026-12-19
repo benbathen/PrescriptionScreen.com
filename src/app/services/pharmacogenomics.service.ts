@@ -29,7 +29,7 @@ import { PrrCalculatorService } from './prr-calculator.service';
 import { getApiUrl } from '../utils/api.utils';
 import { generatePatientPharmacovigilanceRows } from '../utils/pharmacovigilance-dataset';
 import { PAN_PHARMACOPEIA_DRUGS } from '../utils/drug-interaction-database';
-import { calculateMedicationRiskScore } from '../utils/medication-risk-score';
+import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
 
 export const LAB_FINDING_ATTRIBUTION =
   'Reported by the laboratory; not independently interpreted by this application.';
@@ -3787,6 +3787,20 @@ export class PharmacogenomicsAdvisor {
     // Core Decision: Contraindicated if metabolizer defect OR PRR way too high OR both
     const isContraindicated = hasMetabolizerDefect || hasHighPrr;
 
+    const riskAssessment = calculateMedicationRiskScore({
+      medicationName: name,
+      prrValue,
+      hasHighPrr,
+      hasBoxedWarning,
+      hasMetabolizerDefect,
+      hasGeneticData: hasPatientGeneticData,
+      gene,
+      phenotype,
+    });
+
+    const hasBlockedMetabolicPathway = hasPatientGeneticData && hasMetabolizerDefect;
+    const warningOnly = isContraindicated && isWarningOnlyFlag(riskAssessment.score, hasBlockedMetabolicPathway);
+
     let badgeLabel = 'SAFE / STANDARD';
     let primaryReason = 'No disproportionality or safety contraindication flagged.';
     let fullExplanation = 'No elevated safety signal documented.';
@@ -3799,6 +3813,10 @@ export class PharmacogenomicsAdvisor {
       badgeLabel = 'CONTRAINDICATED • INABILITY TO METABOLIZE';
       primaryReason = `Metabolic Contraindication: Inability to Metabolize via ${gene} (${phenotype})`;
       fullExplanation = `${name} is contraindicated because the patient cannot properly metabolize this medication due to documented ${gene} (${phenotype}) status. Standard dosing causes toxic drug accumulation or therapeutic failure.`;
+    } else if (hasHighPrr && warningOnly) {
+      badgeLabel = 'SAFETY WARNING • MODERATE SIDE-EFFECT SIGNAL';
+      primaryReason = `Safety Warning: Above-Average Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
+      fullExplanation = `${name} carries a safety warning because FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal; χ²: ${chiSquare ?? 'N/A'}).`;
     } else if (hasHighPrr) {
       badgeLabel = 'ELEVATED ADVERSE SIDE-EFFECT RATE';
       primaryReason = `Disproportionately High Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
@@ -3808,17 +3826,6 @@ export class PharmacogenomicsAdvisor {
       primaryReason = 'Official FDA Black Box Warning in Package Insert';
       fullExplanation = `${name} carries an official FDA Boxed Warning requiring strict clinical review.`;
     }
-
-    const riskAssessment = calculateMedicationRiskScore({
-      medicationName: name,
-      prrValue,
-      hasHighPrr,
-      hasBoxedWarning,
-      hasMetabolizerDefect,
-      hasGeneticData: hasPatientGeneticData,
-      gene,
-      phenotype,
-    });
 
     return {
       isContraindicated,
@@ -3839,6 +3846,7 @@ export class PharmacogenomicsAdvisor {
       riskSummary: riskAssessment.summary,
       riskTone: riskAssessment.tone,
       riskFactors: riskAssessment.factors,
+      isWarningOnly: warningOnly,
     };
   }
 

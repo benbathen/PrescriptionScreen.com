@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { calculateMedicationRiskScore } from './medication-risk-score';
+import {
+  calculateMedicationRiskScore,
+  getFlagSeverityVisual,
+  isWarningOnlyFlag,
+} from './medication-risk-score';
 
 describe('calculateMedicationRiskScore (1–10 scale)', () => {
   it('returns 1/10 (Low Risk) for a standard medication with no elevated signals or conflicts', () => {
@@ -81,6 +85,7 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
     });
     expect(moderateDdi.score).toBe(3);
     expect(moderateDdi.tier).toBe('Moderate Risk');
+    expect(moderateDdi.tone).toBe('amber');
 
     const severeCombo = calculateMedicationRiskScore({
       medicationName: 'Sertraline',
@@ -92,5 +97,32 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
     });
     expect(severeCombo.score).toBe(10);
     expect(severeCombo.tier).toBe('Critical Risk');
+  });
+
+  it('downgrades flagged medications with score < 5 and no blocked metabolic pathways to amber warning instead of red', () => {
+    // Example: Gabapentin PRR 3.3x, no boxed warning, no DNA uploaded -> score 4/10
+    const gabapentin = calculateMedicationRiskScore({
+      medicationName: 'Gabapentin',
+      prrValue: 3.3,
+      hasHighPrr: true,
+      hasBoxedWarning: false,
+      hasMetabolizerDefect: false,
+      hasGeneticData: false,
+    });
+    expect(gabapentin.score).toBe(4);
+    expect(gabapentin.tone).toBe('amber');
+    expect(isWarningOnlyFlag(gabapentin.score, false)).toBe(true);
+    expect(getFlagSeverityVisual(true, gabapentin.score, false)).toBe('warning_amber');
+
+    // Score < 5 WITH a blocked metabolic pathway stays high-risk red
+    expect(isWarningOnlyFlag(4, true)).toBe(false);
+    expect(getFlagSeverityVisual(true, 4, true)).toBe('high_red');
+
+    // Score >= 5 WITHOUT a blocked metabolic pathway stays high-risk red
+    expect(isWarningOnlyFlag(5, false)).toBe(false);
+    expect(getFlagSeverityVisual(true, 5, false)).toBe('high_red');
+
+    // Unflagged medication always returns 'none'
+    expect(getFlagSeverityVisual(false, 4, false)).toBe('none');
   });
 });

@@ -43,6 +43,7 @@ import {
 import { generatePatientPharmacovigilanceRows } from './utils/pharmacovigilance-dataset';
 import {
   calculateMedicationRiskScore,
+  isWarningOnlyFlag,
   MedicationRiskAssessment,
 } from './utils/medication-risk-score';
 import { searchLocalMedicationAutocomplete } from './utils/medication-autocomplete';
@@ -1006,6 +1007,7 @@ export class App implements OnInit {
       contextNote: string;
       prrDetails: string;
       rorDetails?: string;
+      isWarningOnly: boolean;
     }[] = [];
 
     for (const m of this.currentMedications()) {
@@ -1031,17 +1033,21 @@ export class App implements OnInit {
       if ((typeof prrVal === 'number' && prrVal >= 2.0) || cs?.hasHighPrr) {
         const displayPrr = typeof prrVal === 'number' ? prrVal : (typeof rorVal === 'number' ? rorVal : 2.0);
         const chiVal = live?.liveChiSquare ?? bench?.publishedChiSquare ?? cs?.chiSquare ?? undefined;
+        const warnOnly = this.isMedicationWarningOnly(m, cs);
         items.push({
           id: `prr-${m.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
           medicineName: m.name,
           genericName: m.genericName || m.name,
-          badgeLabel: 'Elevated Adverse Side-Effect Rate',
+          badgeLabel: warnOnly ? 'Safety Warning' : 'Elevated Adverse Side-Effect Rate',
           prrValue: displayPrr,
           chiSquare: chiVal ?? undefined,
-          explanation: `${m.name} was red flagged because FDA adverse event records show serious side effects are reported roughly ${displayPrr.toFixed(1)}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`,
+          explanation: warnOnly
+            ? `${m.name} carries a safety warning because FDA adverse event records show serious side effects are reported roughly ${displayPrr.toFixed(1)}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`
+            : `${m.name} was red flagged because FDA adverse event records show serious side effects are reported roughly ${displayPrr.toFixed(1)}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`,
           contextNote: `Even after adjusting for how widely a medication is prescribed, this drug accounts for a disproportionately high share of serious side-effect reports—a pattern also documented in peer-reviewed U.S. FDA and European pharmacovigilance studies. This is a statistical safety signal to review with your doctor, not proof that you will experience these side effects.`,
           prrDetails: `PRR: ${displayPrr.toFixed(2)}x (1.0x = baseline average; ≥ 2.0x = elevated signal)${chiVal != null ? ' • χ²: ' + chiVal : ''}`,
           rorDetails: typeof rorVal === 'number' && rorVal >= 2.0 ? `ROR: ${rorVal.toFixed(2)}x` : undefined,
+          isWarningOnly: warnOnly,
         });
       }
     }
@@ -1247,6 +1253,27 @@ export class App implements OnInit {
     });
   }
 
+  /**
+   * Returns true when a flagged medication should use amber/orange caution styling
+   * instead of a high-risk red marker: risk score < 5 AND no blocked metabolic pathway
+   * (either no DNA report uploaded or no metabolizer defect for this drug).
+   */
+  isMedicationWarningOnly(
+    med: UserConfirmedMedication | { id?: string; name: string; genericName?: string },
+    cs?: { hasMetabolizerDefect?: boolean } | null
+  ): boolean {
+    const risk = this.getMedicationRiskAssessment(med);
+    const resolvedCs = cs ?? this.pgx.checkMedicationContraindication(med as UserConfirmedMedication);
+    const hasBlockedMetabolicPathway = this.hasGeneticProfile() && Boolean(resolvedCs?.hasMetabolizerDefect);
+    return isWarningOnlyFlag(risk.score, hasBlockedMetabolicPathway);
+  }
+
+  readonly hasAnyHighRiskRedContraindication = computed(() => {
+    return this.contraindicatedMedications().some(
+      (cm) => !this.isMedicationWarningOnly(cm.medication, cm.contraindicationStatus)
+    );
+  });
+
   getRiskScoreByName(name: string, genericName?: string): MedicationRiskAssessment {
     const lower = (name || '').toLowerCase();
     const matched = this.currentMedications().find(
@@ -1267,7 +1294,7 @@ export class App implements OnInit {
       hasGeneticData: false,
     });
     const tone: MedicationRiskAssessment['tone'] =
-      combinedScore >= 9 ? 'crimson' : combinedScore >= 7 ? 'red' : combinedScore >= 5 ? 'amber' : combinedScore >= 3 ? 'sky' : 'emerald';
+      combinedScore >= 9 ? 'crimson' : combinedScore >= 7 ? 'red' : combinedScore >= 3 ? 'amber' : 'emerald';
     const tier: MedicationRiskAssessment['tier'] =
       combinedScore >= 9 ? 'Critical Risk' : combinedScore >= 7 ? 'High Risk' : combinedScore >= 5 ? 'Elevated Risk' : combinedScore >= 3 ? 'Moderate Risk' : 'Low Risk';
     return {

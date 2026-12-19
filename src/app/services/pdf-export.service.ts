@@ -6,7 +6,7 @@ import {
   MedicationReferenceInfo,
   PatientProfile,
 } from '../models/health.models';
-import { calculateMedicationRiskScore } from '../utils/medication-risk-score';
+import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
 
 export interface DiscussionPacketExportData {
   packet: EvidenceSummaryPacket;
@@ -43,6 +43,8 @@ interface NormalizedRedFlagCard {
   recommendation: string;
   riskScore: number;
   riskTier: string;
+  hasBlockedMetabolicPathway: boolean;
+  isWarningOnly: boolean;
 }
 
 type RgbColor = [number, number, number];
@@ -236,12 +238,17 @@ export class PdfExportService {
     const measureWidth = (value: unknown): number => doc.getTextWidth(sanitizePdfText(value));
 
     const getRiskPalette = (
-      score: number
+      score: number,
+      isWarningOnly: boolean = false,
+      hasBlockedMetabolicPathway: boolean = false
     ): { accent: RgbColor; accentDark: RgbColor; bg: RgbColor; border: RgbColor } => {
-      if (score >= 7) {
+      if (isWarningOnly) {
+        return { accent: AMBER, accentDark: AMBER_DARK, bg: AMBER_BG, border: AMBER_BORDER };
+      }
+      if (score >= 7 || hasBlockedMetabolicPathway) {
         return { accent: CRIMSON, accentDark: CRIMSON_DARK, bg: CRIMSON_BG, border: CRIMSON_BORDER };
       }
-      if (score >= 4) {
+      if (score >= 3) {
         return { accent: AMBER, accentDark: AMBER_DARK, bg: AMBER_BG, border: AMBER_BORDER };
       }
       return { accent: EMERALD, accentDark: TEAL_DARK, bg: [240, 253, 244], border: [187, 247, 208] };
@@ -491,15 +498,18 @@ export class PdfExportService {
     putText(diagText[0] || 'Not documented', margin + 97, y + 10.6);
 
     const medNoun = safeMeds.length === 1 ? 'medication' : 'medications';
+    const allWarningsOnly = redFlagCards.length > 0 && redFlagCards.every((c) => c.isWarningOnly);
+    const hasHighCrimson = redFlagCards.some((c) => !c.isWarningOnly && (c.riskScore >= 7 || c.hasBlockedMetabolicPathway));
     const regimenSummary =
       redFlagCards.length > 0
-        ? `${safeMeds.length} ${medNoun} (${redFlagCards.length} flagged)`
+        ? allWarningsOnly
+          ? `${safeMeds.length} ${medNoun} (${redFlagCards.length} warning${redFlagCards.length === 1 ? '' : 's'})`
+          : `${safeMeds.length} ${medNoun} (${redFlagCards.length} flagged)`
         : `${safeMeds.length} ${medNoun} reviewed`;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.0);
     if (redFlagCards.length > 0) {
-      const topScore = redFlagCards[0].riskScore;
-      doc.setTextColor(...(topScore >= 7 ? CRIMSON : AMBER));
+      doc.setTextColor(...(hasHighCrimson ? CRIMSON : AMBER));
     } else {
       doc.setTextColor(...EMERALD);
     }
@@ -737,7 +747,7 @@ export class PdfExportService {
       y += 15;
     } else {
       for (const rf of redFlagCards) {
-        const pal = getRiskPalette(rf.riskScore);
+        const pal = getRiskPalette(rf.riskScore, rf.isWarningOnly, rf.hasBlockedMetabolicPathway);
         const cardInnerX = margin + 6.5;
         const innerW = contentWidth - 11.5;
 
@@ -754,7 +764,9 @@ export class PdfExportService {
         const titleWithStatus = rf.isDiscontinued ? `${titleBase} [PRIOR / DISCONTINUED]` : titleBase;
 
         // Right-hand visual risk meter + badge width
-        const scoreBadgeText = `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
+        const scoreBadgeText = rf.isWarningOnly
+          ? `WARNING \u00B7 RISK ${rf.riskScore}/10`
+          : `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.2);
         const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 56);
@@ -776,7 +788,8 @@ export class PdfExportService {
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.4);
-        const reasonLines = splitLines(`Primary Safety Finding: ${rf.primaryReason}`, innerW);
+        const reasonPrefix = rf.isWarningOnly ? 'Safety Warning: ' : 'Primary Safety Finding: ';
+        const reasonLines = splitLines(`${reasonPrefix}${rf.primaryReason}`, innerW);
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.1);
@@ -1162,11 +1175,22 @@ export class PdfExportService {
           doc.rect(margin, y, contentWidth, rowH, 'F');
         }
 
-        const riskPal = getRiskPalette(computedRisk.score);
+        const rowHasBlockedPathway = Boolean(hasGeneticData && cs?.hasMetabolizerDefect);
+        const rowIsFlagged = Boolean(m.isContraindicated) || Boolean(matchedCm?.isContraindicated) || Boolean(matchedCard);
+        const rowIsWarnOnly = rowIsFlagged && isWarningOnlyFlag(computedRisk.score, rowHasBlockedPathway);
+        const riskPal = getRiskPalette(computedRisk.score, rowIsWarnOnly, rowHasBlockedPathway);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.1);
-        doc.setTextColor(...(computedRisk.score >= 7 ? CRIMSON_DARK : computedRisk.score >= 4 ? AMBER_DARK : INK_PRIMARY));
+        doc.setTextColor(
+          ...(rowIsWarnOnly
+            ? AMBER_DARK
+            : computedRisk.score >= 7 || rowHasBlockedPathway
+              ? CRIMSON_DARK
+              : computedRisk.score >= 3
+                ? AMBER_DARK
+                : INK_PRIMARY)
+        );
         putText(medLines, margin + 2.5, y + 4.2);
 
         doc.setFont('helvetica', 'normal');
@@ -1610,6 +1634,8 @@ export class PdfExportService {
         interactionSeverities: this.getMatchingInteractionSeverities(m.name, m.genericName, interactions),
       });
 
+      const warnOnly = isWarningOnlyFlag(risk.score, useGeneticDefect);
+
       cards.push({
         name: m.name,
         genericName: m.genericName || m.name,
@@ -1617,7 +1643,7 @@ export class PdfExportService {
         route: m.route || 'Oral',
         frequency: m.frequency || 'As directed',
         isDiscontinued: m.status === 'discontinued',
-        badgeText,
+        badgeText: warnOnly ? 'SAFETY WARNING' : badgeText,
         primaryReason: safePrimaryReason,
         gene: useGeneticDefect ? cs?.gene : undefined,
         phenotype: useGeneticDefect ? cs?.phenotype : undefined,
@@ -1629,6 +1655,8 @@ export class PdfExportService {
         recommendation,
         riskScore: risk.score,
         riskTier: risk.tier,
+        hasBlockedMetabolicPathway: useGeneticDefect,
+        isWarningOnly: warnOnly,
       });
     }
 
@@ -1673,6 +1701,8 @@ export class PdfExportService {
             'Review dosage or alternative medication using an unimpaired metabolic pathway.',
           riskScore: risk.score,
           riskTier: risk.tier,
+          hasBlockedMetabolicPathway: true,
+          isWarningOnly: false,
         });
       }
     }
@@ -1695,6 +1725,7 @@ export class PdfExportService {
         hasGeneticData,
         interactionSeverities: this.getMatchingInteractionSeverities(medName, generic, interactions),
       });
+      const warnOnly = isWarningOnlyFlag(risk.score, false);
       cards.push({
         name: medName,
         genericName: generic,
@@ -1702,8 +1733,8 @@ export class PdfExportService {
         route: matchedMed?.route || 'Oral',
         frequency: matchedMed?.frequency || 'As directed',
         isDiscontinued: (matchedMed as any)?.status === 'discontinued',
-        badgeText: 'ELEVATED SIDE-EFFECT RATE',
-        primaryReason: `Disproportionately High Adverse Side-Effect Rate (${
+        badgeText: warnOnly ? 'SAFETY WARNING' : 'ELEVATED SIDE-EFFECT RATE',
+        primaryReason: `${warnOnly ? 'Above-Average' : 'Disproportionately High'} Adverse Side-Effect Rate (${
           typeof pf.prrValue === 'number' ? pf.prrValue.toFixed(1) : pf.prrValue
         }x baseline average)`,
         fullExplanation:
@@ -1716,6 +1747,8 @@ export class PdfExportService {
           'Monitor closely for adverse drug reactions and review risk-benefit profile with prescribing physician; do not discontinue abruptly without medical supervision.',
         riskScore: risk.score,
         riskTier: risk.tier,
+        hasBlockedMetabolicPathway: false,
+        isWarningOnly: warnOnly,
       });
     }
 

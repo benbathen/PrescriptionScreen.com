@@ -270,7 +270,14 @@ import { PharmacogenomicsAdvisor } from '../services/pharmacogenomics.service';
                     @if (doc.extractedMedications && doc.extractedMedications.length > 0) {
                       <div class="inline-flex flex-wrap items-center gap-1">
                         @for (medName of doc.extractedMedications; track medName) {
-                          @if (isContraindicated(medName)) {
+                          @let flagState = getMedicationFlagState(medName);
+                          @if (flagState === 'warning') {
+                            <span class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-amber-100 text-amber-950 rounded border-2 border-amber-500 text-[10px] font-black shadow-2xs">
+                              <mat-icon class="text-[10px] text-amber-600">warning</mat-icon>
+                              <span>{{ medName }}</span>
+                              <span class="text-[8px] uppercase font-bold text-white bg-amber-600 px-1 rounded">Warning</span>
+                            </span>
+                          } @else if (flagState === 'high_red') {
                             <span class="inline-flex items-center gap-1 px-1.5 py-0.5 bg-red-100 text-red-950 rounded border-2 border-red-600 text-[10px] font-black shadow-2xs">
                               <mat-icon class="text-[10px] text-red-600">flag</mat-icon>
                               <span>{{ medName }}</span>
@@ -456,6 +463,12 @@ export class DocumentManager {
 
   isContraindicated(medName: string): boolean {
     return this.pgx.isMedicationContraindicated(medName);
+  }
+
+  getMedicationFlagState(medName: string): 'high_red' | 'warning' | 'none' {
+    const status = this.pgx.checkMedicationContraindication(medName);
+    if (!status.isContraindicated) return 'none';
+    return status.isWarningOnly ? 'warning' : 'high_red';
   }
 
   readonly deleteDocument = output<string>();
