@@ -99,8 +99,8 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
     expect(severeCombo.tier).toBe('Critical Risk');
   });
 
-  it('downgrades flagged medications with score < 5 and no blocked metabolic pathways to amber warning instead of red', () => {
-    // Example: Gabapentin PRR 3.3x, no boxed warning, no DNA uploaded -> score 4/10
+  it('downgrades flagged Moderate/Elevated Risk medications (score < 7) with no blocked metabolic pathways to amber warning instead of red', () => {
+    // Example 1: Gabapentin PRR 3.3x, no boxed warning, no DNA uploaded -> score 4/10 (Moderate Risk)
     const gabapentin = calculateMedicationRiskScore({
       medicationName: 'Gabapentin',
       prrValue: 3.3,
@@ -110,19 +110,39 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       hasGeneticData: false,
     });
     expect(gabapentin.score).toBe(4);
+    expect(gabapentin.tier).toBe('Moderate Risk');
     expect(gabapentin.tone).toBe('amber');
     expect(isWarningOnlyFlag(gabapentin.score, false)).toBe(true);
     expect(getFlagSeverityVisual(true, gabapentin.score, false)).toBe('warning_amber');
 
-    // Score < 5 WITH a blocked metabolic pathway stays high-risk red
-    expect(isWarningOnlyFlag(4, true)).toBe(false);
-    expect(getFlagSeverityVisual(true, 4, true)).toBe('high_red');
+    // Example 2: Warfarin PRR 3.88x + boxed warning, no DNA uploaded -> score 5/10 (Elevated Risk)
+    const warfarin = calculateMedicationRiskScore({
+      medicationName: 'Warfarin',
+      prrValue: 3.88,
+      hasHighPrr: true,
+      hasBoxedWarning: true,
+      hasMetabolizerDefect: false,
+      hasGeneticData: false,
+    });
+    expect(warfarin.score).toBe(5);
+    expect(warfarin.tier).toBe('Elevated Risk');
+    expect(warfarin.tone).toBe('amber');
+    expect(isWarningOnlyFlag(warfarin.score, false)).toBe(true);
+    expect(getFlagSeverityVisual(true, warfarin.score, false)).toBe('warning_amber');
 
-    // Score >= 5 WITHOUT a blocked metabolic pathway stays high-risk red
-    expect(isWarningOnlyFlag(5, false)).toBe(false);
-    expect(getFlagSeverityVisual(true, 5, false)).toBe('high_red');
+    // Any score < 7 (Moderate or Elevated Risk) uses orangish-yellow amber warning, never red
+    expect(isWarningOnlyFlag(5, true)).toBe(true);
+    expect(getFlagSeverityVisual(true, 5, true)).toBe('warning_amber');
+    expect(isWarningOnlyFlag(6, false)).toBe(true);
+    expect(getFlagSeverityVisual(true, 6, false)).toBe('warning_amber');
+
+    // Score >= 7 (High/Critical Risk) uses high-risk red
+    expect(isWarningOnlyFlag(7, false)).toBe(false);
+    expect(getFlagSeverityVisual(true, 7, false)).toBe('high_red');
+    expect(isWarningOnlyFlag(8, true)).toBe(false);
+    expect(getFlagSeverityVisual(true, 8, true)).toBe('high_red');
 
     // Unflagged medication always returns 'none'
-    expect(getFlagSeverityVisual(false, 4, false)).toBe('none');
+    expect(getFlagSeverityVisual(false, 5, false)).toBe('none');
   });
 });

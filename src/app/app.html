@@ -502,20 +502,20 @@
         <!-- Clinical Interpretation Banner (Restrained Clinical Colors — ZERO Green "Safe" Claim) -->
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div
-            [class.bg-red-50]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
-            [class.border-red-300]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
-            [class.text-red-950]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
-            [class.bg-amber-50]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
-            [class.border-amber-300]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
-            [class.text-amber-950]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
+            [class.bg-red-50]="hasAnyHighRiskFinding()"
+            [class.border-red-300]="hasAnyHighRiskFinding()"
+            [class.text-red-950]="hasAnyHighRiskFinding()"
+            [class.bg-amber-50]="!hasAnyHighRiskFinding() && totalAttentionCount() > 0"
+            [class.border-amber-300]="!hasAnyHighRiskFinding() && totalAttentionCount() > 0"
+            [class.text-amber-950]="!hasAnyHighRiskFinding() && totalAttentionCount() > 0"
             [class.bg-slate-100]="totalAttentionCount() === 0"
             [class.border-slate-300]="totalAttentionCount() === 0"
             [class.text-slate-900]="totalAttentionCount() === 0"
             class="md:col-span-2 rounded-2xl p-4 sm:p-5 border">
             <div class="flex items-start space-x-3.5">
               <div
-                [class.bg-red-700]="patientInteractionFindings().length > 0 || patientDnaFindings().length > 0"
-                [class.bg-amber-600]="patientInteractionFindings().length === 0 && patientDnaFindings().length === 0 && totalAttentionCount() > 0"
+                [class.bg-red-700]="hasAnyHighRiskFinding()"
+                [class.bg-amber-500]="!hasAnyHighRiskFinding() && totalAttentionCount() > 0"
                 [class.bg-slate-700]="totalAttentionCount() === 0"
                 class="w-10 h-10 rounded-xl text-white flex items-center justify-center shrink-0">
                 <mat-icon class="text-2xl">{{ totalAttentionCount() > 0 ? 'warning' : 'info' }}</mat-icon>
@@ -634,14 +634,19 @@
               @let flag = getDnaFindingRedFlag(finding);
               @let risk = getRiskScoreByName(finding.medicineName, finding.genericName);
               @let riskTone = getRiskToneClasses(risk.tone);
+              @let isWarnOnly = flag.isRedFlag && risk.score < 7;
+              @let isHighRed = flag.isRedFlag && risk.score >= 7;
               <div
                 class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white"
                 [class.border-2]="flag.isRedFlag"
-                [class.border-red-500]="flag.isRedFlag"
+                [class.border-amber-500]="isWarnOnly"
                 [class.ring-2]="flag.isRedFlag"
-                [class.ring-red-100]="flag.isRedFlag"
+                [class.ring-amber-100]="isWarnOnly"
                 [class.shadow-md]="flag.isRedFlag"
-                [class.shadow-red-50]="flag.isRedFlag"
+                [class.shadow-amber-50]="isWarnOnly"
+                [class.border-red-500]="isHighRed"
+                [class.ring-red-100]="isHighRed"
+                [class.shadow-red-50]="isHighRed"
                 [class.border]="!flag.isRedFlag"
                 [class.border-slate-200]="!flag.isRedFlag"
                 [class.shadow-xs]="!flag.isRedFlag">
@@ -656,7 +661,7 @@
                     <span>{{ finding.badgeLabel }}</span>
                     @if (flag.hasHighPrrRor) {
                       <span aria-hidden="true" class="text-slate-300">&middot;</span>
-                      <span class="text-rose-800">Elevated Side-Effect Rate</span>
+                      <span [class.text-amber-800]="isWarnOnly" [class.text-rose-800]="!isWarnOnly">Elevated Side-Effect Rate</span>
                     }
                     <span aria-hidden="true" class="text-slate-300">&middot;</span>
                     <span class="font-mono text-slate-500">Enzyme: {{ finding.gene }}</span>
@@ -683,41 +688,73 @@
                   </p>
                 </div>
 
-                <!-- Red Flag Explanation Callout Banner -->
+                <!-- Flag / Warning Explanation Callout Banner -->
                 @if (flag.isRedFlag) {
-                  <div class="bg-red-50/90 border border-red-200 rounded-xl p-3.5 sm:p-4 text-xs sm:text-sm text-red-950 flex items-start gap-3">
-                    <div class="w-7 h-7 rounded-lg bg-red-100 text-red-700 flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
-                      <mat-icon class="text-base text-red-600">report_problem</mat-icon>
+                  <div
+                    class="border rounded-xl p-3.5 sm:p-4 text-xs sm:text-sm flex items-start gap-3"
+                    [class.bg-amber-50/90]="isWarnOnly"
+                    [class.border-amber-300]="isWarnOnly"
+                    [class.text-amber-950]="isWarnOnly"
+                    [class.bg-red-50/90]="isHighRed"
+                    [class.border-red-200]="isHighRed"
+                    [class.text-red-950]="isHighRed">
+                    <div
+                      class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 shadow-2xs"
+                      [class.bg-amber-100]="isWarnOnly"
+                      [class.text-amber-700]="isWarnOnly"
+                      [class.bg-red-100]="isHighRed"
+                      [class.text-red-700]="isHighRed">
+                      <mat-icon class="text-base" [class.text-amber-600]="isWarnOnly" [class.text-red-600]="isHighRed">{{ isWarnOnly ? 'warning' : 'report_problem' }}</mat-icon>
                     </div>
                     <div class="space-y-1.5 flex-1">
                       <div class="flex items-center justify-between flex-wrap gap-1.5">
-                        <div class="font-bold text-red-900 flex items-center gap-1.5">
-                          <span>Why this medication is red flagged:</span>
+                        <div class="font-bold flex items-center gap-1.5" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed">
+                          <span>{{ isWarnOnly ? ('Safety warning — risk score ' + risk.score + '/10:') : 'Why this medication is red flagged:' }}</span>
                         </div>
-                        <span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-red-200/80 text-red-900">
+                        <span
+                          class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded"
+                          [class.bg-amber-200/80]="isWarnOnly"
+                          [class.text-amber-950]="isWarnOnly"
+                          [class.bg-red-200/80]="isHighRed"
+                          [class.text-red-900]="isHighRed">
                           {{ flag.categoryBadge }}
                         </span>
                       </div>
-                      <p class="text-red-900/95 font-medium leading-relaxed">
+                      <p class="font-medium leading-relaxed" [class.text-amber-950/95]="isWarnOnly" [class.text-red-900/95]="isHighRed">
                         {{ flag.explanation }}
                       </p>
                       @if (flag.prrDetails) {
-                        <div class="mt-2 pt-2 border-t border-red-200/60 space-y-1 text-[11px] text-red-800">
+                        <div
+                          class="mt-2 pt-2 border-t space-y-1 text-[11px]"
+                          [class.border-amber-200/80]="isWarnOnly"
+                          [class.text-amber-900]="isWarnOnly"
+                          [class.border-red-200/60]="isHighRed"
+                          [class.text-red-800]="isHighRed">
                           <div class="flex flex-wrap items-center gap-2">
                             <span class="font-semibold flex items-center gap-1">
                               <mat-icon class="text-xs">query_stats</mat-icon>
                               FDA Safety Data:
                             </span>
-                            <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                            <span
+                              class="font-mono bg-white/80 border px-1.5 py-0.5 rounded font-bold"
+                              [class.border-amber-300]="isWarnOnly"
+                              [class.text-amber-950]="isWarnOnly"
+                              [class.border-red-200]="isHighRed"
+                              [class.text-red-900]="isHighRed">
                               {{ flag.prrDetails }}
                             </span>
                             @if (flag.rorDetails) {
-                              <span class="font-mono bg-white/80 border border-red-200 px-1.5 py-0.5 rounded text-red-900 font-bold">
+                              <span
+                                class="font-mono bg-white/80 border px-1.5 py-0.5 rounded font-bold"
+                                [class.border-amber-300]="isWarnOnly"
+                                [class.text-amber-950]="isWarnOnly"
+                                [class.border-red-200]="isHighRed"
+                                [class.text-red-900]="isHighRed">
                                 {{ flag.rorDetails }}
                               </span>
                             }
                           </div>
-                          <p class="text-[11px] text-red-800/80 leading-snug">
+                          <p class="text-[11px] leading-snug" [class.text-amber-900/80]="isWarnOnly" [class.text-red-800/80]="isHighRed">
                             PRR (Proportional Reporting Ratio) compares this drug&rsquo;s share of serious reports to the baseline average of all other prescription drugs (1.0x = average).
                           </p>
                         </div>
@@ -777,17 +814,22 @@
               @let isSevereInter = inter.severity.toLowerCase().includes('contraindicated') || inter.severity.toLowerCase().includes('major') || inter.severity.toLowerCase().includes('high');
               @let interRisk = getInteractionRiskScore(inter);
               @let interTone = getRiskToneClasses(interRisk.tone);
+              @let isHighRedInter = isSevereInter && interRisk.score >= 7;
+              @let isWarnInter = !isHighRedInter && interRisk.score >= 3;
               <div
                 class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white"
-                [class.border-2]="isSevereInter"
-                [class.border-red-500]="isSevereInter"
-                [class.ring-2]="isSevereInter"
-                [class.ring-red-100]="isSevereInter"
-                [class.shadow-md]="isSevereInter"
-                [class.shadow-red-50]="isSevereInter"
-                [class.border]="!isSevereInter"
-                [class.border-slate-200]="!isSevereInter"
-                [class.shadow-xs]="!isSevereInter">
+                [class.border-2]="isHighRedInter || isWarnInter"
+                [class.border-amber-500]="isWarnInter"
+                [class.ring-2]="isHighRedInter || isWarnInter"
+                [class.ring-amber-100]="isWarnInter"
+                [class.shadow-md]="isHighRedInter || isWarnInter"
+                [class.shadow-amber-50]="isWarnInter"
+                [class.border-red-500]="isHighRedInter"
+                [class.ring-red-100]="isHighRedInter"
+                [class.shadow-red-50]="isHighRedInter"
+                [class.border]="!isHighRedInter && !isWarnInter"
+                [class.border-slate-200]="!isHighRedInter && !isWarnInter"
+                [class.shadow-xs]="!isHighRedInter && !isWarnInter">
                 
                 <!-- Header Metadata & Numeric Risk Score -->
                 <div class="flex items-center justify-between flex-wrap gap-3">
@@ -820,22 +862,39 @@
                   </p>
                 </div>
 
-                <!-- Red Flag Explanation Callout Banner -->
-                @if (isSevereInter) {
-                  <div class="bg-red-50/90 border border-red-200 rounded-xl p-3.5 sm:p-4 text-xs sm:text-sm text-red-950 flex items-start gap-3">
-                    <div class="w-7 h-7 rounded-lg bg-red-100 text-red-700 flex items-center justify-center shrink-0 mt-0.5 shadow-2xs">
-                      <mat-icon class="text-base text-red-600">report_problem</mat-icon>
+                <!-- Flag / Warning Explanation Callout Banner -->
+                @if (isHighRedInter || isWarnInter) {
+                  <div
+                    class="border rounded-xl p-3.5 sm:p-4 text-xs sm:text-sm flex items-start gap-3"
+                    [class.bg-amber-50/90]="isWarnInter"
+                    [class.border-amber-300]="isWarnInter"
+                    [class.text-amber-950]="isWarnInter"
+                    [class.bg-red-50/90]="isHighRedInter"
+                    [class.border-red-200]="isHighRedInter"
+                    [class.text-red-950]="isHighRedInter">
+                    <div
+                      class="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 shadow-2xs"
+                      [class.bg-amber-100]="isWarnInter"
+                      [class.text-amber-700]="isWarnInter"
+                      [class.bg-red-100]="isHighRedInter"
+                      [class.text-red-700]="isHighRedInter">
+                      <mat-icon class="text-base" [class.text-amber-600]="isWarnInter" [class.text-red-600]="isHighRedInter">{{ isWarnInter ? 'warning' : 'report_problem' }}</mat-icon>
                     </div>
                     <div class="space-y-1.5 flex-1">
                       <div class="flex items-center justify-between flex-wrap gap-1.5">
-                        <div class="font-bold text-red-900 flex items-center gap-1.5">
-                          <span>Why this combination is red flagged:</span>
+                        <div class="font-bold flex items-center gap-1.5" [class.text-amber-950]="isWarnInter" [class.text-red-900]="isHighRedInter">
+                          <span>{{ isWarnInter ? 'Safety warning for this combination:' : 'Why this combination is red flagged:' }}</span>
                         </div>
-                        <span class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-red-200/80 text-red-900">
-                          Severe Drug Interaction
+                        <span
+                          class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded"
+                          [class.bg-amber-200/80]="isWarnInter"
+                          [class.text-amber-950]="isWarnInter"
+                          [class.bg-red-200/80]="isHighRedInter"
+                          [class.text-red-900]="isHighRedInter">
+                          {{ isWarnInter ? (interRisk.tier + ' Interaction') : 'Severe Drug Interaction' }}
                         </span>
                       </div>
-                      <p class="text-red-900/95 font-medium leading-relaxed">
+                      <p class="font-medium leading-relaxed" [class.text-amber-950/95]="isWarnInter" [class.text-red-900/95]="isHighRedInter">
                         {{ inter.plainExplanation }}
                       </p>
                     </div>
@@ -889,10 +948,10 @@
             @for (prrFinding of patientPrrOnlyFindings(); track prrFinding.id) {
               @let prrRisk = getRiskScoreByName(prrFinding.medicineName, prrFinding.genericName);
               @let prrTone = getRiskToneClasses(prrRisk.tone);
-              @let isWarnOnly = prrFinding.isWarningOnly;
+              @let isWarnOnly = prrFinding.isWarningOnly || prrRisk.score < 7;
               <div
                 class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white border-2 ring-2 shadow-md"
-                [class.border-amber-400]="isWarnOnly"
+                [class.border-amber-500]="isWarnOnly"
                 [class.ring-amber-100]="isWarnOnly"
                 [class.shadow-amber-50]="isWarnOnly"
                 [class.border-red-500]="!isWarnOnly"
@@ -949,7 +1008,7 @@
                         {{ isWarnOnly ? ('Safety warning — risk score ' + prrRisk.score + '/10:') : ('Why this medication received a ' + prrRisk.score + '/10 risk score:') }}
                       </span>
                       <span class="text-xs font-semibold" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
-                        {{ isWarnOnly ? 'Moderate Side-Effect Warning' : 'Disproportionately High Side-Effect Rate' }}
+                        {{ isWarnOnly ? (prrRisk.tier + ' Warning') : 'Disproportionately High Side-Effect Rate' }}
                       </span>
                     </div>
                     <p class="font-medium leading-relaxed" [class.text-amber-950/95]="isWarnOnly" [class.text-red-900/95]="!isWarnOnly">
@@ -5728,10 +5787,10 @@
                       @let showGeneticDetails = hasGeneticProfile() && cs.hasMetabolizerDefect;
                       @let modalRisk = getMedicationRiskAssessment(m.medication);
                       @let modalTone = getRiskToneClasses(modalRisk.tone);
-                      @let isWarnOnly = isMedicationWarningOnly(m.medication, cs);
+                      @let isWarnOnly = modalRisk.score < 7 || isMedicationWarningOnly(m.medication, cs);
                       <div
                         class="p-5 rounded-2xl bg-white border-2 shadow-sm space-y-3.5 transition-all"
-                        [class.border-amber-400]="isWarnOnly"
+                        [class.border-amber-500]="isWarnOnly"
                         [class.border-red-500]="!isWarnOnly">
                         <!-- Card Header -->
                         <div
@@ -5753,7 +5812,7 @@
                               <div class="flex items-baseline gap-2 flex-wrap">
                                 <span class="font-black text-slate-900 text-base">{{ m.medication.name }}</span>
                                 <span class="text-xs font-bold" [class]="modalTone.tierText">
-                                  &middot; {{ isWarnOnly ? 'Safety Warning' : modalRisk.tier }}
+                                  &middot; {{ isWarnOnly ? (modalRisk.tier + ' Warning') : modalRisk.tier }}
                                 </span>
                               </div>
                               <div class="text-xs text-slate-500 font-mono mt-0.5">
@@ -5777,11 +5836,16 @@
                         <!-- Pharmacological / Safety Breakdown -->
                         @if (showGeneticDetails) {
                           <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                            <div class="p-3 rounded-xl bg-red-50/60 border border-red-200/80 space-y-1">
-                              <strong class="font-bold text-red-950 block text-[11px] uppercase tracking-wider">
+                            <div
+                              class="p-3 rounded-xl border space-y-1"
+                              [class.bg-amber-50/70]="isWarnOnly"
+                              [class.border-amber-200/90]="isWarnOnly"
+                              [class.bg-red-50/60]="!isWarnOnly"
+                              [class.border-red-200/80]="!isWarnOnly">
+                              <strong class="font-bold block text-[11px] uppercase tracking-wider" [class.text-amber-950]="isWarnOnly" [class.text-red-950]="!isWarnOnly">
                                 Biochemical &amp; Genetic Driver
                               </strong>
-                              <p class="text-red-900 leading-relaxed text-[11px]">
+                              <p class="leading-relaxed text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
                                 Primary clearance enzyme: <strong>{{ cs.gene }} ({{ cs.phenotype || 'Altered Metabolizer' }})</strong>.
                                 Documented variants impede hepatic elimination, elevating systemic drug exposure at standard doses.
                               </p>

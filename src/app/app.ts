@@ -1255,8 +1255,8 @@ export class App implements OnInit {
 
   /**
    * Returns true when a flagged medication should use amber/orange caution styling
-   * instead of a high-risk red marker: risk score < 5 AND no blocked metabolic pathway
-   * (either no DNA report uploaded or no metabolizer defect for this drug).
+   * instead of a high-risk red marker: risk score < 7 (Moderate or Elevated Risk) AND
+   * no blocked metabolic pathway (either no DNA report uploaded or no metabolizer defect for this drug).
    */
   isMedicationWarningOnly(
     med: UserConfirmedMedication | { id?: string; name: string; genericName?: string },
@@ -1271,6 +1271,20 @@ export class App implements OnInit {
   readonly hasAnyHighRiskRedContraindication = computed(() => {
     return this.contraindicatedMedications().some(
       (cm) => !this.isMedicationWarningOnly(cm.medication, cm.contraindicationStatus)
+    );
+  });
+
+  readonly hasAnyHighRiskFinding = computed(() => {
+    const highDna = this.patientDnaFindings().some(
+      (f) => this.getRiskScoreByName(f.medicineName, f.genericName).score >= 7
+    );
+    if (highDna) return true;
+    const highInter = this.patientInteractionFindings().some(
+      (i) => this.getInteractionRiskScore(i).score >= 7
+    );
+    if (highInter) return true;
+    return this.patientPrrOnlyFindings().some(
+      (p) => this.getRiskScoreByName(p.medicineName, p.genericName).score >= 7
     );
   });
 

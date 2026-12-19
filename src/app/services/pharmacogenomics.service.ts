@@ -3814,8 +3814,9 @@ export class PharmacogenomicsAdvisor {
       primaryReason = `Metabolic Contraindication: Inability to Metabolize via ${gene} (${phenotype})`;
       fullExplanation = `${name} is contraindicated because the patient cannot properly metabolize this medication due to documented ${gene} (${phenotype}) status. Standard dosing causes toxic drug accumulation or therapeutic failure.`;
     } else if (hasHighPrr && warningOnly) {
-      badgeLabel = 'SAFETY WARNING • MODERATE SIDE-EFFECT SIGNAL';
-      primaryReason = `Safety Warning: Above-Average Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
+      const tierTag = riskAssessment.tier === 'Elevated Risk' ? 'ELEVATED RISK' : 'MODERATE SIGNAL';
+      badgeLabel = `SAFETY WARNING • ${tierTag}`;
+      primaryReason = `Safety Warning (${riskAssessment.tier}): Above-Average Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
       fullExplanation = `${name} carries a safety warning because FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal; χ²: ${chiSquare ?? 'N/A'}).`;
     } else if (hasHighPrr) {
       badgeLabel = 'ELEVATED ADVERSE SIDE-EFFECT RATE';

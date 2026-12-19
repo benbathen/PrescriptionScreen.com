@@ -233,16 +233,16 @@ export function classifyRiskTier(
 export type FlagSeverityVisual = 'high_red' | 'warning_amber' | 'none';
 
 /**
- * Returns true when a flagged medication should display a yellow/orange caution warning
+ * Returns true when a flagged medication should display an orangish-yellow (amber) caution warning
  * instead of a high-risk red marker:
- *  - its prescribing risk score is strictly less than 5, AND
- *  - either no DNA report has been uploaded or the medication has no blocked metabolic pathways.
+ *  - its prescribing risk score is strictly less than 7 (i.e. Low, Moderate, or Elevated Risk — NOT High/Critical Risk).
+ * High-risk red styling is reserved strictly for High Risk (7–8/10) and Critical Risk (9–10/10).
  */
 export function isWarningOnlyFlag(
   score: number,
-  hasBlockedMetabolicPathway: boolean
+  _hasBlockedMetabolicPathway: boolean = false
 ): boolean {
-  return score < 5 && !hasBlockedMetabolicPathway;
+  return score < 7;
 }
 
 /**

@@ -240,15 +240,12 @@ export class PdfExportService {
     const getRiskPalette = (
       score: number,
       isWarningOnly: boolean = false,
-      hasBlockedMetabolicPathway: boolean = false
+      _hasBlockedMetabolicPathway: boolean = false
     ): { accent: RgbColor; accentDark: RgbColor; bg: RgbColor; border: RgbColor } => {
-      if (isWarningOnly) {
-        return { accent: AMBER, accentDark: AMBER_DARK, bg: AMBER_BG, border: AMBER_BORDER };
-      }
-      if (score >= 7 || hasBlockedMetabolicPathway) {
+      if (score >= 7 && !isWarningOnly) {
         return { accent: CRIMSON, accentDark: CRIMSON_DARK, bg: CRIMSON_BG, border: CRIMSON_BORDER };
       }
-      if (score >= 3) {
+      if (isWarningOnly || score >= 3) {
         return { accent: AMBER, accentDark: AMBER_DARK, bg: AMBER_BG, border: AMBER_BORDER };
       }
       return { accent: EMERALD, accentDark: TEAL_DARK, bg: [240, 253, 244], border: [187, 247, 208] };

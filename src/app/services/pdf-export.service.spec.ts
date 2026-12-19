@@ -99,7 +99,7 @@ function extractPdfRenderedText(doc: any): string {
       }
     }
   }
-  return pages.join('\n');
+  return pages.join('\n').replace(/\\\(/g, '(').replace(/\\\)/g, ')');
 }
 
 describe('PdfExportService — Genetic Data Gating', () => {
