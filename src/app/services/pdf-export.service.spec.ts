@@ -197,4 +197,82 @@ describe('PdfExportService — Genetic Data Gating', () => {
     expect(pdfText).toContain('LABORATORY-REPORTED GENETIC FINDINGS');
     expect(pdfText).toContain('CPIC');
   });
+
+  it('wraps long medication names, custom titles, and risk scores cleanly within page width', async () => {
+    const packet = buildBasePacket(false);
+    packet.title =
+      'COMPREHENSIVE MULTI-MEDICATION PHYSICIAN DISCUSSION PACKET & SAFETY SURVEILLANCE EVALUATION REPORT';
+    const longMed: Medication = {
+      id: 'med-long',
+      name: 'Venlafaxine Hydrochloride Extended-Release Capsules (Effexor XR)',
+      genericName: 'Venlafaxine Hydrochloride Extended-Release',
+      dose: '150mg extended-release oral capsule',
+      frequency: 'Once daily in the morning with food',
+      route: 'Oral',
+      status: 'active',
+      indication: 'Generalized Anxiety Disorder and Major Depressive Disorder',
+    };
+    packet.confirmedMedications[0].medication = longMed;
+
+    const doc = await service.buildDiscussionPacketDocument({
+      packet,
+      medications: [longMed],
+      dnaFindings: [],
+      interactions: [],
+      questions: ['Should we discuss tapering or switching to a lower-risk alternative?'],
+      medicalHistory: 'Generalized Anxiety Disorder',
+      patient: { name: 'Long Name Verification Patient', dateOfBirth: '1985-05-15' },
+      prrFindings: [],
+      hasGeneticData: false,
+    });
+
+    const pdfText = extractPdfRenderedText(doc);
+    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1);
+    expect(pdfText).toContain('Venlafaxine');
+    expect(pdfText).toContain('7/10');
+  });
+
+  it('sanitizes χ² and non-Latin-1 Unicode symbols so jsPDF never emits wide-spaced UTF-16BE text or Ç² garbling', async () => {
+    const packet = buildBasePacket(false);
+    packet.confirmedMedications[0].medication = {
+      id: 'med-atorva',
+      name: 'Bupropion (Wellbutrin)',
+      genericName: 'Bupropion',
+      dose: '150mg',
+      frequency: 'Daily',
+      route: 'Oral',
+      status: 'active',
+      indication: 'Depression',
+    };
+    packet.confirmedMedications[0].contraindicationStatus!.primaryReason =
+      'Disproportionately High Adverse Side-Effect Rate (5.6x baseline average; PRR 5.6x, χ²: 2828.57)';
+    packet.confirmedMedications[0].contraindicationStatus!.fullExplanation =
+      'Serious side effects are reported ≥ 5.6x more often (χ²: 2828.57) → review with clinician.';
+    packet.confirmedMedications[0].contraindicationStatus!.reasons = [
+      'Live FDA FAERS/AEMS Signal: PRR 5.60 (χ²: 2828.57, cases: 822) across 20.6M+ records.',
+    ];
+
+    const doc = await service.buildDiscussionPacketDocument({
+      packet,
+      medications: [packet.confirmedMedications[0].medication],
+      dnaFindings: [],
+      interactions: [],
+      questions: ['Should we review lower-risk alternatives?'],
+      medicalHistory: 'None documented',
+      patient: { name: 'Unicode Test Patient' },
+      prrFindings: [],
+      hasGeneticData: false,
+    });
+
+    const pdfText = extractPdfRenderedText(doc);
+    // Must replace χ² with clean Chi-sq and never produce garbled UTF-16BE null bytes or Ç
+    expect(pdfText).toContain('Chi-sq: 2828.57');
+    expect(pdfText).not.toContain('χ');
+    expect(pdfText).not.toContain('Ç');
+    expect(pdfText).not.toMatch(/\\000|FEFF/);
+    // Must not duplicate generic name "(Bupropion)" after "BUPROPION (WELLBUTRIN)"
+    expect(pdfText).not.toContain('BUPROPION (WELLBUTRIN) (Bupropion)');
+  });
 });
+
+

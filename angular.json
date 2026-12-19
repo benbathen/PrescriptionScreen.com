@@ -88,10 +88,7 @@
               "externalDependencies": [
                 "@google/genai",
                 "stripe",
-                "express",
-                "jspdf",
-                "jspdf-autotable",
-                "pdfjs-dist"
+                "express"
               ]
             }
           },

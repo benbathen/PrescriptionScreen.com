@@ -45,6 +45,7 @@ import {
   calculateMedicationRiskScore,
   MedicationRiskAssessment,
 } from './utils/medication-risk-score';
+import { searchLocalMedicationAutocomplete } from './utils/medication-autocomplete';
 import {
   PrrCalculatorService,
   PUBLISHED_BENCHMARKS,
@@ -1613,26 +1614,18 @@ export class App implements OnInit {
 
     this.showRecordMedSuggestions.set(true);
 
-    // 1. Instant local pharmacopeia catalog matching
-    const catalog = Object.values(this.dis.drugCatalog());
-    const localMatches: FdaMedicationSuggestion[] = catalog
-      .filter((d) => {
-        const n = d.name.toLowerCase();
-        const g = (d.genericName || '').toLowerCase();
-        const b = (d.brandNames || []).map((x) => x.toLowerCase());
-        return n.includes(q) || g.includes(q) || b.some((brand) => brand.includes(q));
-      })
-      .map((d) => ({
-        id: d.id,
-        name: d.name,
-        genericName: d.genericName,
-        brandNames: d.brandNames,
-        therapeuticClass: d.therapeuticClass,
-        classDisplayName: d.classDisplayName,
-        cypEnzymesInvolved: d.cypEnzymesInvolved,
-        commonIndications: d.commonIndications,
-        source: 'FDA / Clinical Pan-Pharmacopeia',
-      }));
+    // 1. Instant local pharmacopeia + curated catalog matching
+    const localMatches: FdaMedicationSuggestion[] = searchLocalMedicationAutocomplete(q, 10).map((d) => ({
+      id: d.id,
+      name: d.name,
+      genericName: d.genericName,
+      brandNames: d.brandNames,
+      therapeuticClass: d.therapeuticClass,
+      classDisplayName: d.classDisplayName,
+      cypEnzymesInvolved: d.cypEnzymesInvolved,
+      commonIndications: d.commonIndications,
+      source: 'FDA / Clinical Pan-Pharmacopeia',
+    }));
 
     this.recordMedSuggestions.set(localMatches);
 
@@ -1642,8 +1635,8 @@ export class App implements OnInit {
     }
 
     if (q.length >= 2) {
-      this.isSearchingFdaMeds.set(true);
       this.recordMedSearchDebounceTimer = setTimeout(async () => {
+        this.isSearchingFdaMeds.set(true);
         try {
           const resp = await fetch(`/api/openfda/search-drugs?q=${encodeURIComponent(q)}`);
           if (resp.ok) {
@@ -1651,7 +1644,7 @@ export class App implements OnInit {
             const results: FdaMedicationSuggestion[] = data.results || [];
             const merged = [...localMatches];
             for (const r of results) {
-              const rName = r.name.toLowerCase();
+              const rName = (r.name || '').toLowerCase();
               const rGen = (r.genericName || '').toLowerCase();
               if (
                 !merged.some(
@@ -1670,7 +1663,7 @@ export class App implements OnInit {
         } finally {
           this.isSearchingFdaMeds.set(false);
         }
-      }, 200);
+      }, 550);
     } else {
       this.isSearchingFdaMeds.set(false);
     }

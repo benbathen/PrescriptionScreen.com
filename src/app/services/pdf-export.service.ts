@@ -45,6 +45,65 @@ interface NormalizedRedFlagCard {
   riskTier: string;
 }
 
+type RgbColor = [number, number, number];
+
+/**
+ * Sanitizes text for jsPDF's standard built-in Type1 Helvetica font (Latin-1 / WinAnsi).
+ *
+ * CRITICAL: In jsPDF 2.x, passing ANY character with charCode > 255 (such as Greek chi 'χ'
+ * in 'χ²', '≥', '→', or emojis) causes jsPDF to fall back to raw UTF-16BE byte encoding on
+ * that entire line, rendering wide gaps between every ASCII letter ('D i s p r o p o r t...')
+ * and garbling glyphs ('Ç²'), which doubles line width and overflows right-hand borders.
+ *
+ * Converting all symbols to clean ASCII / Latin-1 (<= 255) completely prevents this bug.
+ */
+export function sanitizePdfText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  let text = String(raw);
+  if (!text) return '';
+
+  text = text
+    // Statistical / mathematical symbols
+    .replace(/[χΧ][²2]/g, 'Chi-sq')
+    .replace(/[χΧ]/g, 'Chi')
+    .replace(/≥/g, '>=')
+    .replace(/≤/g, '<=')
+    .replace(/≠/g, '!=')
+    .replace(/≈/g, '~')
+    .replace(/±/g, '+/-')
+    .replace(/×/g, 'x')
+    .replace(/÷/g, '/')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3')
+    // Arrows
+    .replace(/[→⇒➔➜]/g, '->')
+    .replace(/[←⇐]/g, '<-')
+    .replace(/[↔⇔]/g, '<->')
+    // Punctuation & typography outside strict Latin-1 (0x00-0xFF)
+    .replace(/[•▪▸►●]/g, '\u00B7') // Latin-1 middle dot (charCode 183)
+    .replace(/—/g, ' - ')
+    .replace(/[–−]/g, '-')
+    .replace(/…/g, '...')
+    .replace(/[‘’‚]/g, "'")
+    .replace(/[“”„]/g, '"')
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\uFEFF\u200C\u200D]/g, '');
+
+  // Strip any remaining non-Latin-1 codepoints (> 255) so jsPDF can NEVER enter UTF-16BE mode
+  let clean = '';
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 10 || code === 13 || (code >= 32 && code <= 126) || (code >= 160 && code <= 255)) {
+      clean += text[i];
+    }
+  }
+
+  return clean
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .trim();
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -103,7 +162,7 @@ export class PdfExportService {
         : cypTiles.length > 0 || safeLabFindings.length > 0 || rawDnaFindings.length > 0;
     const safeDnaFindings = hasGeneticData ? rawDnaFindings : [];
 
-    // Consolidate ALL red-flagged / contraindicated medications from packet, medications, DNA findings, and PRR signals
+    // Consolidate ALL red-flagged / elevated-risk medications from packet, medications, DNA findings, and PRR signals
     const redFlagCards = this.collectRedFlaggedMedications(
       safeConfirmedMeds,
       safeMeds,
@@ -113,11 +172,7 @@ export class PdfExportService {
       safeInteractions
     );
 
-    const redFlagKeySet = new Set<string>();
-    for (const rf of redFlagCards) {
-      redFlagKeySet.add(rf.name.trim().toLowerCase());
-      if (rf.genericName) redFlagKeySet.add(rf.genericName.trim().toLowerCase());
-    }
+    const hasCnsOrPsychiatricMed = this.hasPsychiatricOrCnsMedication(safeMeds, redFlagCards);
 
     // Create Letter portrait document (215.9 x 279.4 mm)
     const { jsPDF } = await import('jspdf');
@@ -131,28 +186,84 @@ export class PdfExportService {
     const pageWidth = doc.internal.pageSize.getWidth(); // 215.9 mm
     const pageHeight = doc.internal.pageSize.getHeight(); // 279.4 mm
     const margin = 14;
-    const contentWidth = pageWidth - margin * 2; // ~187.9 mm
+    const contentWidth = pageWidth - margin * 2; // 187.9 mm
     const bottomMargin = 18;
     const topMargin = 16;
-    let y = 14;
+    let y = 13;
+
+    // Color Palette (Executive Clinical Editorial)
+    const INK_PRIMARY: RgbColor = [15, 23, 42]; // slate-900
+    const INK_SECONDARY: RgbColor = [51, 65, 85]; // slate-700
+    const INK_MUTED: RgbColor = [100, 116, 139]; // slate-500
+    const TEAL_DARK: RgbColor = [15, 118, 110]; // teal-700
+    const TEAL_LIGHT_BG: RgbColor = [240, 253, 250]; // teal-50
+    const TEAL_BORDER: RgbColor = [153, 246, 228]; // teal-200
+    const BORDER_SUBTLE: RgbColor = [226, 232, 240]; // slate-200
+    const SURFACE_SOFT: RgbColor = [248, 250, 252]; // slate-50
+    const CRIMSON: RgbColor = [185, 28, 28]; // red-700
+    const CRIMSON_DARK: RgbColor = [153, 27, 27]; // red-800
+    const CRIMSON_BG: RgbColor = [254, 242, 242]; // red-50
+    const CRIMSON_BORDER: RgbColor = [252, 165, 165]; // red-300
+    const AMBER: RgbColor = [180, 83, 9]; // amber-700
+    const AMBER_DARK: RgbColor = [120, 53, 15]; // amber-900
+    const AMBER_BG: RgbColor = [255, 251, 235]; // amber-50
+    const AMBER_BORDER: RgbColor = [252, 211, 77]; // amber-300
+    const EMERALD: RgbColor = [21, 128, 61]; // green-700
+
+    // Safe text helpers — EVERY string passes through sanitizePdfText before measurement or drawing
+    const splitLines = (value: unknown, maxWidth: number): string[] => {
+      const cleaned = sanitizePdfText(value);
+      if (!cleaned) return [];
+      return doc.splitTextToSize(cleaned, Math.max(10, maxWidth));
+    };
+
+    const putText = (
+      value: string | string[],
+      xPos: number,
+      yPos: number,
+      options?: { align?: 'left' | 'center' | 'right' }
+    ): void => {
+      const payload = Array.isArray(value)
+        ? value.map((line) => sanitizePdfText(line))
+        : sanitizePdfText(value);
+      if (options) {
+        doc.text(payload, xPos, yPos, options);
+      } else {
+        doc.text(payload, xPos, yPos);
+      }
+    };
+
+    const measureWidth = (value: unknown): number => doc.getTextWidth(sanitizePdfText(value));
+
+    const getRiskPalette = (
+      score: number
+    ): { accent: RgbColor; accentDark: RgbColor; bg: RgbColor; border: RgbColor } => {
+      if (score >= 7) {
+        return { accent: CRIMSON, accentDark: CRIMSON_DARK, bg: CRIMSON_BG, border: CRIMSON_BORDER };
+      }
+      if (score >= 4) {
+        return { accent: AMBER, accentDark: AMBER_DARK, bg: AMBER_BG, border: AMBER_BORDER };
+      }
+      return { accent: EMERALD, accentDark: TEAL_DARK, bg: [240, 253, 244], border: [187, 247, 208] };
+    };
 
     // Helper: Draw running header on subsequent pages
     const drawRunningHeader = (): void => {
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text(
+      doc.setFontSize(7.2);
+      doc.setTextColor(...INK_MUTED);
+      putText(
         hasGeneticData
-          ? 'PRESCRIPTION SCREEN | HEALTHCARE PROFESSIONAL DISCUSSION PACKET & GENOMIC DOSSIER'
-          : 'PRESCRIPTION SCREEN | HEALTHCARE PROFESSIONAL DISCUSSION PACKET & SAFETY BRIEFING',
+          ? 'PRESCRIPTION SCREEN  |  HEALTHCARE PROFESSIONAL DISCUSSION PACKET & GENOMIC DOSSIER'
+          : 'PRESCRIPTION SCREEN  |  HEALTHCARE PROFESSIONAL DISCUSSION PACKET & SAFETY BRIEFING',
         margin,
         9
       );
       doc.setFont('helvetica', 'normal');
-      doc.text('CONFIDENTIAL MEDICAL RECORD', pageWidth - margin, 9, { align: 'right' });
-      doc.setDrawColor(226, 232, 240);
+      putText('CONFIDENTIAL MEDICAL RECORD', pageWidth - margin, 9, { align: 'right' });
+      doc.setDrawColor(...BORDER_SUBTLE);
       doc.setLineWidth(0.3);
-      doc.line(margin, 11, pageWidth - margin, 11);
+      doc.line(margin, 11.2, pageWidth - margin, 11.2);
     };
 
     // Helper: Ensure vertical space or add a new page
@@ -169,176 +280,240 @@ export class PdfExportService {
       text: string,
       fontSize: number,
       fontStyle: 'normal' | 'bold' | 'italic',
-      colorRgb: [number, number, number],
+      colorRgb: RgbColor,
       maxWidth: number,
       lineSpacingMm: number,
       xPos: number = margin
     ): number => {
       doc.setFont('helvetica', fontStyle);
       doc.setFontSize(fontSize);
-      doc.setTextColor(colorRgb[0], colorRgb[1], colorRgb[2]);
-      const lines = doc.splitTextToSize(text, maxWidth);
+      doc.setTextColor(...colorRgb);
+      const lines = splitLines(text, maxWidth);
       const totalBlockHeight = lines.length * lineSpacingMm;
       ensureSpace(totalBlockHeight + 2);
-      doc.text(lines, xPos, y + fontSize * 0.32);
+      putText(lines, xPos, y + fontSize * 0.34);
       y += totalBlockHeight;
       return totalBlockHeight;
     };
 
-    // Helper: Section title bar
+    // Helper: Editorial section header with crisp clinical teal left accent bar
     const drawSectionHeader = (title: string, subtitle?: string): void => {
-      ensureSpace(16);
-      y += 3;
-      const boxH = subtitle ? 11 : 8;
-      doc.setFillColor(241, 245, 249);
-      doc.roundedRect(margin, y, contentWidth, boxH, 1.5, 1.5, 'F');
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.3);
-      doc.roundedRect(margin, y, contentWidth, boxH, 1.5, 1.5, 'S');
-
+      const innerHeaderW = contentWidth - 7;
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9.5);
-      doc.setTextColor(15, 23, 42);
-      doc.text(title, margin + 4, y + 5.5);
+      const titleLines = splitLines(title, innerHeaderW);
 
+      let subLines: string[] = [];
       if (subtitle) {
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.5);
-        doc.setTextColor(100, 116, 139);
-        doc.text(subtitle, margin + 4, y + 9.2);
-        y += 14;
-      } else {
-        y += 11;
+        subLines = splitLines(subtitle, innerHeaderW);
       }
+
+      const headerH =
+        titleLines.length * 4.1 + (subLines.length > 0 ? 1.0 + subLines.length * 3.3 : 0) + 3.2;
+
+      ensureSpace(headerH + 8);
+      y += 2.5;
+
+      // Left teal editorial bar
+      doc.setFillColor(...TEAL_DARK);
+      doc.roundedRect(margin, y, 1.8, headerH - 1.5, 0.7, 0.7, 'F');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...INK_PRIMARY);
+      putText(titleLines, margin + 4.5, y + 3.4);
+
+      if (subLines.length > 0) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        doc.setTextColor(...INK_MUTED);
+        putText(subLines, margin + 4.5, y + 3.4 + titleLines.length * 4.1 + 0.3);
+      }
+
+      // Clean subtle hairline underline
+      doc.setDrawColor(...BORDER_SUBTLE);
+      doc.setLineWidth(0.3);
+      doc.line(margin, y + headerH, pageWidth - margin, y + headerH);
+
+      y += headerH + 3.5;
     };
 
     // =========================================================================
-    // 1. OFFICIAL COVER HEADER BANNER
+    // 1. EXECUTIVE COVER HEADER BANNER
     // =========================================================================
-    doc.setFillColor(15, 23, 42); // slate-900
-    doc.roundedRect(margin, y, contentWidth, 26, 2.5, 2.5, 'F');
-
-    // Red pill badge in header
-    doc.setFillColor(220, 38, 38);
-    doc.roundedRect(margin + 5, y + 4, 38, 5, 1, 1, 'F');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
-    doc.setTextColor(255, 255, 255);
-    doc.text('CLINICAL RISK DOSSIER', margin + 7.5, y + 7.5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(203, 213, 225);
-    doc.text('Prepared for Prescribing Physician, Pharmacist & Healthcare Team', margin + 47, y + 7.5);
-
-    // Main Title
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(13);
-    doc.setTextColor(255, 255, 255);
     const defaultTitle = hasGeneticData
-      ? 'PHYSICIAN DISCUSSION PACKET & GENOMIC RED FLAG DOSSIER'
-      : 'PHYSICIAN DISCUSSION PACKET & MEDICATION SAFETY BRIEFING';
+      ? 'Physician Discussion Packet & Genomic Safety Dossier'
+      : 'Physician Discussion Packet & Medication Safety Briefing';
+    const rawPacketTitle = sanitizePdfText(packet.title || '');
     const resolvedTitle =
-      packet.title && (hasGeneticData || !/genomic|dna|pharmacogenom/i.test(packet.title))
-        ? packet.title
+      rawPacketTitle &&
+      rawPacketTitle.toLowerCase() !== 'medication information and source summary' &&
+      (hasGeneticData || !/genomic|dna|pharmacogenom/i.test(rawPacketTitle))
+        ? rawPacketTitle
         : defaultTitle;
-    doc.text(resolvedTitle, margin + 5, y + 15);
 
-    // Meta right column
+    const coverBottomSubtitle = hasGeneticData
+      ? 'Prescription Screen Pharmacogenomic Decision Support  \u00B7  CPIC Level A & FDA FAERS Surveillance'
+      : 'Prescription Screen Medication Safety Briefing  \u00B7  FDA FAERS & Drug-Interaction Review';
+
+    const metaColW = 54;
+    const leftTitleMaxW = contentWidth - metaColW - 14;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12.2);
+    const coverTitleLines = splitLines(resolvedTitle, leftTitleMaxW);
+
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(203, 213, 225);
-    doc.text(
-      `EVALUATION DATE: ${packet.generatedDate || new Date().toLocaleDateString()}`,
-      pageWidth - margin - 5,
-      y + 15,
-      { align: 'right' }
-    );
-    doc.text(
-      `RECORD REF: ${patient?.mrn || packet.patientProfile?.mrn || 'N/A'}`,
-      pageWidth - margin - 5,
-      y + 21,
-      { align: 'right' }
-    );
+    doc.setFontSize(7.4);
+    const coverSubLines = splitLines(coverBottomSubtitle, leftTitleMaxW);
 
-    doc.setFontSize(7.5);
+    const titleStartOffset = 12.2;
+    const titleBlockH = coverTitleLines.length * 5.0;
+    const subBlockH = coverSubLines.length * 3.4;
+    const bannerH = Math.max(27, titleStartOffset + titleBlockH + 1.4 + subBlockH + 3.8);
+
+    // Dark slate background with left clinical teal bar
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(margin, y, contentWidth, bannerH, 2.5, 2.5, 'F');
+    doc.setFillColor(20, 184, 166); // teal-500 accent strip
+    doc.roundedRect(margin, y, 2.8, bannerH, 1.2, 1.2, 'F');
+
+    // Top-left dossier pill + audience label
+    const pillLabel = hasGeneticData ? 'CLINICAL GENOMIC DOSSIER' : 'MEDICATION SAFETY BRIEFING';
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    const pillW = Math.min(measureWidth(pillLabel) + 6, 48);
+    doc.setFillColor(15, 118, 110);
+    doc.roundedRect(margin + 6.5, y + 4.0, pillW, 4.8, 1.0, 1.0, 'F');
+    doc.setTextColor(255, 255, 255);
+    putText(pillLabel, margin + 6.5 + pillW / 2, y + 7.2, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
     doc.setTextColor(148, 163, 184);
-    doc.text(
-      hasGeneticData
-        ? 'Prescription Screen Pharmacogenomic Decision Support Matrix • Level A Clinical Consensus'
-        : 'Prescription Screen Medication Safety Briefing • FDA FAERS & Drug Interaction Review',
-      margin + 5,
-      y + 21
+    const audienceText = splitLines(
+      'Prepared for Prescribing Physician, Pharmacist & Care Team',
+      contentWidth - pillW - 68
     );
+    putText(audienceText[0] || '', margin + 9.5 + pillW, y + 7.2);
 
-    y += 29;
+    // Main title
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12.2);
+    doc.setTextColor(255, 255, 255);
+    putText(coverTitleLines, margin + 6.5, y + titleStartOffset + 3.2);
+
+    // Bottom subtitle
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.4);
+    doc.setTextColor(148, 163, 184);
+    putText(coverSubLines, margin + 6.5, y + titleStartOffset + 3.2 + titleBlockH + 1.0);
+
+    // Right metadata block
+    const dateVal = sanitizePdfText(packet.generatedDate || new Date().toLocaleDateString());
+    const mrnVal = sanitizePdfText(patient?.mrn || packet.patientProfile?.mrn || 'Not Assigned');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(94, 234, 212); // teal-300
+    putText('EVALUATION DATE', pageWidth - margin - 5.5, y + 7.0, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
+    doc.setTextColor(241, 245, 249);
+    putText(splitLines(dateVal, metaColW)[0] || dateVal, pageWidth - margin - 5.5, y + 11.0, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(94, 234, 212);
+    putText('RECORD REFERENCE', pageWidth - margin - 5.5, y + 16.5, { align: 'right' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    doc.setTextColor(203, 213, 225);
+    putText(splitLines(mrnVal, metaColW)[0] || mrnVal, pageWidth - margin - 5.5, y + 20.5, { align: 'right' });
+
+    y += bannerH + 4;
 
     // =========================================================================
-    // 2. PATIENT DEMOGRAPHICS (& HEPATIC METABOLISM PROFILE WHEN DNA PROVIDED)
+    // 2. PATIENT SUMMARY STRIP (& HEPATIC CYP PROFILE WHEN DNA PROVIDED)
     // =========================================================================
     const showCypStrip = hasGeneticData && cypTiles.length > 0;
     const tileRows = cypTiles.length > 3 ? 2 : 1;
-    const summaryBoxHeight = !showCypStrip ? 14 : tileRows === 2 ? 42 : 31;
+    const summaryBoxHeight = !showCypStrip ? 16 : tileRows === 2 ? 45 : 33.5;
 
     ensureSpace(summaryBoxHeight + 4);
-    doc.setFillColor(248, 250, 252);
+    doc.setFillColor(...SURFACE_SOFT);
     doc.roundedRect(margin, y, contentWidth, summaryBoxHeight, 2, 2, 'F');
-    doc.setDrawColor(226, 232, 240);
+    doc.setDrawColor(...BORDER_SUBTLE);
     doc.setLineWidth(0.3);
     doc.roundedRect(margin, y, contentWidth, summaryBoxHeight, 2, 2, 'S');
 
-    // Row 1: Demographics
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text('PATIENT IDENTIFIER:', margin + 4, y + 5);
-    doc.text('DEMOGRAPHICS:', margin + 50, y + 5);
-    doc.text('PRIMARY INDICATION:', margin + 98, y + 5);
-    doc.text('EVALUATED REGIMENS:', margin + 144, y + 5);
+    // Subtle vertical dividers between the 4 summary columns
+    const colOffsets = [0, 47, 94, 141];
+    doc.setDrawColor(...BORDER_SUBTLE);
+    doc.setLineWidth(0.2);
+    for (let c = 1; c < colOffsets.length; c++) {
+      doc.line(margin + colOffsets[c], y + 3, margin + colOffsets[c], y + 13);
+    }
 
+    // Labels
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...INK_MUTED);
+    putText('PATIENT IDENTIFIER', margin + 4, y + 5.6);
+    putText('DEMOGRAPHICS', margin + 50, y + 5.6);
+    putText('PRIMARY INDICATION', margin + 97, y + 5.6);
+    putText('EVALUATED REGIMEN', margin + 144, y + 5.6);
+
+    // Values
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
-    doc.setTextColor(15, 23, 42);
-    const ptNameLine = doc.splitTextToSize(
+    doc.setTextColor(...INK_PRIMARY);
+    const ptNameLine = splitLines(
       patient?.name || packet.patientProfile?.name || 'Verified Patient Record',
-      43
+      41
     );
-    doc.text(ptNameLine[0] || 'Verified Patient Record', margin + 4, y + 9.2);
+    putText(ptNameLine[0] || 'Verified Patient Record', margin + 4, y + 10.6);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
+    doc.setTextColor(...INK_SECONDARY);
     const ageVal = patient?.age || packet.patientProfile?.age;
     const genderVal = patient?.gender || packet.patientProfile?.gender;
     const dobVal = patient?.dateOfBirth || packet.patientProfile?.dateOfBirth;
     const dobText = dobVal
       ? `${dobVal}${ageVal ? ` (${ageVal}y${genderVal ? ', ' + genderVal : ''})` : ''}`
-      : `${ageVal ? `${ageVal} yrs` : 'N/A'}${genderVal ? ', ' + genderVal : ''}`;
-    doc.text(doc.splitTextToSize(dobText, 45)[0] || 'N/A', margin + 50, y + 9.2);
+      : `${ageVal ? `${ageVal} yrs` : 'Not specified'}${genderVal ? ', ' + genderVal : ''}`;
+    putText(splitLines(dobText, 41)[0] || 'Not specified', margin + 50, y + 10.6);
 
-    const diagText = doc.splitTextToSize(medicalHistory || 'None documented', 43);
-    doc.text(diagText[0] || 'None documented', margin + 98, y + 9.2);
+    const diagText = splitLines(medicalHistory || 'Not documented', 41);
+    putText(diagText[0] || 'Not documented', margin + 97, y + 10.6);
 
+    const medNoun = safeMeds.length === 1 ? 'medication' : 'medications';
     const regimenSummary =
       redFlagCards.length > 0
-        ? `${safeMeds.length} meds (${redFlagCards.length} RED-FLAGGED)`
-        : `${safeMeds.length} evaluated prescriptions`;
+        ? `${safeMeds.length} ${medNoun} (${redFlagCards.length} flagged)`
+        : `${safeMeds.length} ${medNoun} reviewed`;
     doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.0);
     if (redFlagCards.length > 0) {
-      doc.setTextColor(185, 28, 28);
+      const topScore = redFlagCards[0].riskScore;
+      doc.setTextColor(...(topScore >= 7 ? CRIMSON : AMBER));
     } else {
-      doc.setTextColor(15, 23, 42);
+      doc.setTextColor(...EMERALD);
     }
-    doc.text(doc.splitTextToSize(regimenSummary, 42)[0] || regimenSummary, margin + 144, y + 9.2);
+    putText(splitLines(regimenSummary, 41)[0] || regimenSummary, margin + 144, y + 10.6);
 
     // Row 2: Hepatic CYP Metabolism Summary Strip (ONLY when pharmacogenomic data is present)
     if (showCypStrip) {
-      doc.setDrawColor(226, 232, 240);
-      doc.line(margin + 4, y + 13, pageWidth - margin - 4, y + 13);
+      doc.setDrawColor(...BORDER_SUBTLE);
+      doc.line(margin + 4, y + 14.5, pageWidth - margin - 4, y + 14.5);
 
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7.5);
-      doc.setTextColor(15, 118, 110);
-      doc.text('HEPATIC CYP METABOLISM PROFILE (DNA GENOTYPING):', margin + 4, y + 17);
+      doc.setFontSize(6.8);
+      doc.setTextColor(...TEAL_DARK);
+      putText('HEPATIC CYP METABOLISM PROFILE (DNA GENOTYPING)', margin + 4, y + 18.8);
 
       const colW = (contentWidth - 8) / 3;
       const visibleTiles = cypTiles.slice(0, 6);
@@ -346,440 +521,585 @@ export class PdfExportService {
         const row = Math.floor(idx / 3);
         const col = idx % 3;
         const tileX = margin + 4 + colW * col;
-        const tileY = y + 19 + row * 11;
+        const tileY = y + 20.8 + row * 11.2;
 
-        if (tile.isDefective) {
-          doc.setFillColor(254, 242, 242);
-          doc.setDrawColor(252, 165, 165);
-        } else {
-          doc.setFillColor(241, 245, 249);
-          doc.setDrawColor(226, 232, 240);
-        }
-        doc.setLineWidth(0.2);
-        doc.roundedRect(tileX, tileY, colW - 2, 9.5, 1, 1, 'FD');
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...(tile.isDefective ? CRIMSON_BORDER : BORDER_SUBTLE));
+        doc.setLineWidth(0.25);
+        doc.roundedRect(tileX, tileY, colW - 2.2, 9.6, 1.2, 1.2, 'FD');
+
+        // Left status indicator bar inside tile
+        doc.setFillColor(...(tile.isDefective ? CRIMSON : TEAL_DARK));
+        doc.roundedRect(tileX, tileY, 1.3, 9.6, 0.5, 0.5, 'F');
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.2);
-        doc.setTextColor(tile.isDefective ? 153 : 51, tile.isDefective ? 27 : 65, tile.isDefective ? 27 : 85);
+        doc.setTextColor(...(tile.isDefective ? CRIMSON_DARK : INK_PRIMARY));
         const topLine = tile.genotype ? `${tile.gene}: ${tile.genotype}` : tile.gene;
-        doc.text(doc.splitTextToSize(topLine, colW - 6)[0] || topLine, tileX + 2, tileY + 3.8);
+        putText(splitLines(topLine, colW - 7)[0] || topLine, tileX + 3.2, tileY + 4.0);
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.3);
-        doc.setTextColor(tile.isDefective ? 185 : 71, tile.isDefective ? 28 : 85, tile.isDefective ? 28 : 105);
-        doc.text(
-          doc.splitTextToSize(tile.phenotype || 'Documented locus', colW - 6)[0] || '',
-          tileX + 2,
-          tileY + 7.6
+        doc.setFontSize(6.4);
+        doc.setTextColor(...(tile.isDefective ? CRIMSON : INK_MUTED));
+        putText(
+          splitLines(tile.phenotype || 'Documented locus', colW - 7)[0] || '',
+          tileX + 3.2,
+          tileY + 7.7
         );
       });
     }
 
-    y += summaryBoxHeight + 4;
+    y += summaryBoxHeight + 4.5;
 
     // =========================================================================
-    // 3. CLINICAL IMPERATIVE: OVERCOMING DIAGNOSTIC SKEPTICISM
+    // 3. CLINICAL CONTEXT BRIEFING (CONCISE, MEDICATION-AWARE, POLISHED)
     // =========================================================================
-    ensureSpace(68);
-    doc.setFillColor(255, 251, 235); // amber-50
-    doc.setDrawColor(245, 158, 11); // amber-500
-    doc.setLineWidth(0.5);
-    doc.roundedRect(margin, y, contentWidth, 68, 2, 2, 'FD');
-
-    // Header inside alert box
-    doc.setFillColor(217, 119, 6); // amber-600
-    doc.roundedRect(margin + 4, y + 4, 6, 6, 1, 1, 'F');
+    const briefBadgeText = hasGeneticData
+      ? 'PHARMACOKINETIC & SAFETY CONTEXT'
+      : 'MEDICATION SAFETY CONTEXT';
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(255, 255, 255);
-    doc.text('!', margin + 6.3, y + 8.5);
+    doc.setFontSize(5.8);
+    const briefBadgeW = Math.min(measureWidth(briefBadgeText) + 6, 62);
+    const briefBadgeX = pageWidth - margin - 4.5 - briefBadgeW;
+
+    const briefHeading = hasCnsOrPsychiatricMed
+      ? 'PHYSICIAN BRIEFING: DISTINGUISHING DRUG EFFECTS FROM SYMPTOMS'
+      : 'PHYSICIAN BRIEFING: CLINICAL SAFETY & SURVEILLANCE CONTEXT';
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.setTextColor(120, 53, 15);
-    doc.text('PHYSICIAN BRIEFING: OVERCOMING DIAGNOSTIC SKEPTICISM', margin + 12.5, y + 8.3);
-
-    // Dynamically sized red badge anchored inside the right margin (prevents right-edge overflow)
-    const alertBadgeText = 'IATROGENIC TOXICITY, NOT PSYCHIATRIC PROGRESSION';
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(5.5);
-    const alertBadgeTextW = doc.getTextWidth(alertBadgeText);
-    const alertBadgeW = Math.min(alertBadgeTextW + 5, 65);
-    const alertBadgeX = pageWidth - margin - 4 - alertBadgeW;
-    doc.setFillColor(220, 38, 38);
-    doc.roundedRect(alertBadgeX, y + 4.5, alertBadgeW, 5, 1, 1, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.text(alertBadgeText, alertBadgeX + alertBadgeW / 2, y + 7.9, { align: 'center' });
+    doc.setFontSize(8.5);
+    const briefHeadingMaxW = Math.max(60, contentWidth - briefBadgeW - 16);
+    const briefHeadingLines = splitLines(briefHeading, briefHeadingMaxW);
+    const briefHeaderH = Math.max(6.5, briefHeadingLines.length * 3.8 + 1.2);
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(146, 64, 14);
+    doc.setFontSize(7.3);
     const briefingText = hasGeneticData
-      ? "Clinicians routinely assume that emerging motor restlessness, nocturnal pacing, agitation, and severe bruxism represent an escalation of a patient's underlying disorder. In patients taking interacting or genetically contraindicated medications, pharmacogenetic testing and multi-national pharmacovigilance data demonstrate an objective, pharmacokinetic mechanism of drug accumulation."
-      : "Clinicians routinely assume that emerging motor restlessness, agitation, insomnia, or behavioral changes represent worsening of an underlying condition. Multi-national FDA adverse-event surveillance and drug-interaction screening provide objective safety context to evaluate whether symptoms may be medication-related adverse effects.";
-    const bLines = doc.splitTextToSize(briefingText, contentWidth - 8);
-    doc.text(bLines, margin + 4, y + 14);
+      ? hasCnsOrPsychiatricMed
+        ? "Emerging motor restlessness, agitation, insomnia, or behavioral changes are frequently mistaken for progression of an underlying disorder. Pharmacogenetic testing combined with multi-national FDA adverse-event surveillance provides objective pharmacokinetic context to evaluate medication-induced toxicity."
+        : "Unexpected side effects or dose intolerance can stem from altered hepatic enzyme clearance rather than baseline disease progression. Pharmacogenetic genotyping paired with FDA pharmacovigilance data provides objective clinical context for dose adjustment or alternative selection."
+      : hasCnsOrPsychiatricMed
+        ? "Emerging motor restlessness, agitation, insomnia, or mood shifts are frequently attributed to an underlying condition. Multi-national FDA adverse-event surveillance and drug-interaction screening provide objective safety context to evaluate whether symptoms may reflect medication-related adverse effects."
+        : "Adverse medication reactions can closely mimic new or worsening medical symptoms. Independent FDA pharmacovigilance disproportionality data and drug-interaction screening provide objective safety context to inform prescribing and monitoring decisions.";
+    const bLines = splitLines(briefingText, contentWidth - 10);
 
-    // 4 Clinical Pillars (2x2 grid inside box)
-    const pillarW = (contentWidth - 12) / 2;
-    const pY = y + 21;
+    const pillarW = (contentWidth - 13) / 2;
+    const pillarTextW = pillarW - 6;
 
-    // Pillar 1
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(251, 191, 36);
-    doc.setLineWidth(0.2);
-    doc.roundedRect(margin + 4, pY, pillarW, 20, 1.5, 1.5, 'FD');
+    const pillarDefs = [
+      {
+        num: '1',
+        title: hasGeneticData
+          ? 'Pharmacokinetic Accumulation (AUC)'
+          : 'Disproportionate Side-Effect Signals',
+        body: hasGeneticData
+          ? 'Reduced-function alleles lower intrinsic hepatic clearance. Standard doses can produce 2x to 4x higher steady-state plasma concentrations, behaving physiologically like supratherapeutic dosing.'
+          : 'Proportional Reporting Ratios (PRR) compare a drug\'s share of serious adverse event reports against the baseline average of all other prescription drugs (1.0x = average; >= 2.0x flags elevated reporting).',
+      },
+      {
+        num: '2',
+        title: hasGeneticData
+          ? 'Phenoconversion & Co-Prescribing'
+          : 'Drug-Drug Interactions & Polypharmacy',
+        body: hasGeneticData
+          ? 'Co-prescribing strong enzyme inhibitors alongside substrates of compromised pathways can shut down backup elimination routes via phenoconversion, elevating systemic exposure.'
+          : 'Co-prescribed medications can interact pharmacokinetically or pharmacodynamically, compounding side-effect burden. Reviewing the full regimen helps distinguish additive drug effects from clinical decline.',
+      },
+      {
+        num: '3',
+        title: hasCnsOrPsychiatricMed
+          ? 'Akathisia & Paradoxical Reaction Risk'
+          : 'Recognizing Drug-Induced Adverse Effects',
+        body: hasCnsOrPsychiatricMed
+          ? 'Inner restlessness, pacing, insomnia, or bruxism may represent drug-induced akathisia or neuropsychiatric intolerance. Escalating dosage when akathisia is mistaken for anxiety can worsen adverse reactions.'
+          : 'New muscle pain, fatigue, organ lab abnormalities, or intolerance may reflect dose-dependent adverse drug reactions. Evaluating timing relative to medication starts or dose changes helps prevent prescribing cascades.',
+      },
+      {
+        num: '4',
+        title: hasGeneticData
+          ? 'CPIC Level A & Regulatory Surveillance'
+          : 'Multi-National Surveillance & FDA Labels',
+        body: hasGeneticData
+          ? 'CPIC Level A clinical guidelines provide actionable dose-reduction or alternative-drug guidance, complemented by openFDA FAERS, Health Canada Vigilance, and PMDA Japan surveillance data.'
+          : 'Independent regulatory databases (openFDA FAERS, Health Canada Vigilance, PMDA Japan) alongside official FDA prescribing information boxed warnings support evidence-based risk-benefit discussions.',
+      },
+    ];
+
+    const measuredPillars = pillarDefs.map((p) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      const tLines = splitLines(p.title, pillarTextW - 5.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      const bodyLines = splitLines(p.body, pillarTextW);
+      const cardH = Math.max(18.5, 4.2 + tLines.length * 3.3 + 1.0 + bodyLines.length * 2.95 + 2.4);
+      return { num: p.num, tLines, bodyLines, cardH };
+    });
+
+    const row1H = Math.max(measuredPillars[0].cardH, measuredPillars[1].cardH);
+    const row2H = Math.max(measuredPillars[2].cardH, measuredPillars[3].cardH);
+    const introOffset = 4.2 + briefHeaderH + 1.4;
+    const pillarsStartOffset = introOffset + bLines.length * 3.35 + 2.4;
+    const totalBriefBoxH = pillarsStartOffset + row1H + 2.5 + row2H + 4.2;
+
+    ensureSpace(totalBriefBoxH + 4);
+    // Clean refined briefing container
+    doc.setFillColor(250, 250, 249); // warm stone-50
+    doc.setDrawColor(...BORDER_SUBTLE);
+    doc.setLineWidth(0.35);
+    doc.roundedRect(margin, y, contentWidth, totalBriefBoxH, 2, 2, 'FD');
+    // Left amber/teal accent strip
+    doc.setFillColor(...(hasCnsOrPsychiatricMed ? AMBER : TEAL_DARK));
+    doc.roundedRect(margin, y, 2.0, totalBriefBoxH, 1.0, 1.0, 'F');
+
+    // Heading
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text(
-      hasGeneticData
-        ? '1. Pharmacokinetic Accumulation (AUC Surge)'
-        : '1. Disproportionate Side-Effect Signals (FDA FAERS)',
-      margin + 6,
-      pY + 4
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(71, 85, 105);
-    const p1 = hasGeneticData
-      ? 'Loss-of-function alleles in drug metabolizing enzymes reduce intrinsic clearance. Standard medication doses can yield steady-state AUC and plasma concentrations 2x to 4x normal population exposure, acting physiologically as supratherapeutic exposure.'
-      : 'Proportional Reporting Ratios (PRR) compare a drug\'s share of serious adverse event reports against the baseline average of all other prescription drugs (1.0x = average). Ratios >= 2.0x with chi-square >= 4.0 flag disproportionately high reporting rates even after adjusting for prescription volume.';
-    doc.text(doc.splitTextToSize(p1, pillarW - 4), margin + 6, pY + 7.5);
+    doc.setFontSize(8.5);
+    doc.setTextColor(...INK_PRIMARY);
+    putText(briefHeadingLines, margin + 5.5, y + 7.2);
 
-    // Pillar 2
-    doc.setFillColor(255, 255, 255);
-    doc.roundedRect(margin + 8 + pillarW, pY, pillarW, 20, 1.5, 1.5, 'FD');
+    // Subtle pill badge on right
+    doc.setFillColor(...(hasCnsOrPsychiatricMed ? AMBER_BG : TEAL_LIGHT_BG));
+    doc.setDrawColor(...(hasCnsOrPsychiatricMed ? AMBER_BORDER : TEAL_BORDER));
+    doc.setLineWidth(0.25);
+    doc.roundedRect(briefBadgeX, y + 4.0, briefBadgeW, 4.8, 1.0, 1.0, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text(
-      hasGeneticData
-        ? '2. Phenoconversion & Pathway Collapse'
-        : '2. Drug-Drug Interactions & Polypharmacy Burden',
-      margin + 10 + pillarW,
-      pY + 4
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(71, 85, 105);
-    const p2 = hasGeneticData
-      ? 'When strong enzyme inhibitors are co-prescribed with substrates of compromised pathways, phenoconversion can completely shut down backup elimination routes, trapping parent drugs in circulation.'
-      : 'Co-prescribed medications can interact pharmacokinetically or pharmacodynamically, compounding serotonergic, central nervous system, or cardiovascular adverse effects. Reviewing the complete active regimen helps distinguish additive drug burden from disease progression.';
-    doc.text(doc.splitTextToSize(p2, pillarW - 4), margin + 10 + pillarW, pY + 7.5);
+    doc.setFontSize(5.8);
+    doc.setTextColor(...(hasCnsOrPsychiatricMed ? AMBER_DARK : TEAL_DARK));
+    putText(briefBadgeText, briefBadgeX + briefBadgeW / 2, y + 7.2, { align: 'center' });
 
-    // Pillar 3
-    const pY2 = pY + 22;
-    doc.setFillColor(255, 255, 255);
-    doc.roundedRect(margin + 4, pY2, pillarW, 20, 1.5, 1.5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text('3. Akathisia Misdiagnosis Danger', margin + 6, pY2 + 4);
+    // Intro text
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(71, 85, 105);
-    const p3 =
-      'Severe inner motor restlessness, pacing, insomnia, and bruxism can represent drug-induced akathisia or adverse neuropsychiatric reactions. Mistaking akathisia for refractory anxiety and INCREASING dosage is a dangerous clinical trap precipitating severe adverse events.';
-    doc.text(doc.splitTextToSize(p3, pillarW - 4), margin + 6, pY2 + 7.5);
+    doc.setFontSize(7.3);
+    doc.setTextColor(...INK_SECONDARY);
+    putText(bLines, margin + 5.5, y + introOffset + 2.4);
 
-    // Pillar 4
-    doc.setFillColor(255, 255, 255);
-    doc.roundedRect(margin + 8 + pillarW, pY2, pillarW, 20, 1.5, 1.5, 'FD');
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(15, 23, 42);
-    doc.text(
-      hasGeneticData
-        ? '4. CPIC Level A & Surveillance PRR Signals'
-        : '4. Multi-National Surveillance & FDA Boxed Warnings',
-      margin + 10 + pillarW,
-      pY2 + 4
-    );
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(71, 85, 105);
-    const p4 = hasGeneticData
-      ? 'CPIC Level A guidelines explicitly mandate dose reductions or switching to alternative drugs when metabolic bottlenecks occur. Regulatory databases (openFDA FAERS, Health Canada, PMDA) provide objective disproportionality metrics to inform safety decisions.'
-      : 'Independent regulatory databases (openFDA FAERS, Health Canada Vigilance, PMDA Japan) alongside official FDA prescribing information boxed warnings provide objective safety signals to support informed risk-benefit conversations with patients.';
-    doc.text(doc.splitTextToSize(p4, pillarW - 4), margin + 10 + pillarW, pY2 + 7.5);
+    // 4 Pillars (2x2 clean white cards with circular number chips)
+    const pY1 = y + pillarsStartOffset;
+    const pY2 = pY1 + row1H + 2.5;
+    const pillarPositions = [
+      { x: margin + 5.5, yPos: pY1, h: row1H },
+      { x: margin + 8.5 + pillarW, yPos: pY1, h: row1H },
+      { x: margin + 5.5, yPos: pY2, h: row2H },
+      { x: margin + 8.5 + pillarW, yPos: pY2, h: row2H },
+    ];
 
-    y += 72;
+    measuredPillars.forEach((mp, idx) => {
+      const pos = pillarPositions[idx];
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(...BORDER_SUBTLE);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(pos.x, pos.yPos, pillarW, pos.h, 1.5, 1.5, 'FD');
+
+      // Numbered circle badge
+      doc.setFillColor(...TEAL_LIGHT_BG);
+      doc.setDrawColor(...TEAL_BORDER);
+      doc.setLineWidth(0.2);
+      doc.circle(pos.x + 4.5, pos.yPos + 4.2, 2.0, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.2);
+      doc.setTextColor(...TEAL_DARK);
+      putText(mp.num, pos.x + 4.5, pos.yPos + 4.9, { align: 'center' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      doc.setTextColor(...INK_PRIMARY);
+      putText(mp.tLines, pos.x + 8.0, pos.yPos + 4.8);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.5);
+      doc.setTextColor(...INK_MUTED);
+      putText(mp.bodyLines, pos.x + 3.0, pos.yPos + 5.0 + mp.tLines.length * 3.3 + 0.6);
+    });
+
+    y += totalBriefBoxH + 5;
 
     // =========================================================================
-    // 4. RED-FLAGGED CONTRAINDICATED PRESCRIPTIONS (DYNAMIC HEIGHT CARDS)
+    // 4. ELEVATED-RISK PRESCRIPTIONS (EXECUTIVE CARDS WITH 1-10 RISK METER)
     // =========================================================================
+    // Keep section header glued to its first card (or empty-state banner)
+    ensureSpace(redFlagCards.length > 0 ? 86 : 28);
     drawSectionHeader(
       `ELEVATED-RISK PRESCRIPTIONS (${redFlagCards.length}): RISK SCORES (1-10) & CLINICAL EVIDENCE`,
-      'Prescribing risk scale: 1 = Lowest Risk, 10 = Highest Risk — review elevated scores with prescribing physician'
+      'Prescribing risk scale: 1 = Lowest Risk, 10 = Highest Risk  \u00B7  Review elevated scores with prescribing physician'
     );
 
     if (redFlagCards.length === 0) {
       ensureSpace(14);
       doc.setFillColor(240, 253, 244);
-      doc.roundedRect(margin, y, contentWidth, 10, 1.5, 1.5, 'F');
+      doc.setDrawColor(187, 247, 208);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(margin, y, contentWidth, 11, 1.8, 1.8, 'FD');
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
-      doc.setTextColor(22, 101, 52);
-      doc.text('No current medications carry an elevated prescribing risk flag for this patient.', margin + 4, y + 6);
-      y += 14;
+      doc.setTextColor(...EMERALD);
+      putText('No current medications carry an elevated prescribing risk flag for this patient.', margin + 5, y + 6.7);
+      y += 15;
     } else {
       for (const rf of redFlagCards) {
-        const innerW = contentWidth - 8;
-        const scoreBadgeText = `RISK ${rf.riskScore}/10 • ${rf.riskTier.toUpperCase()}`;
+        const pal = getRiskPalette(rf.riskScore);
+        const cardInnerX = margin + 6.5;
+        const innerW = contentWidth - 11.5;
 
-        // Pre-compute badge width
+        // Deduplicate drug title (avoids "BUPROPION (WELLBUTRIN) (Bupropion)")
+        const cleanName = sanitizePdfText(rf.name);
+        const cleanGeneric = sanitizePdfText(rf.genericName);
+        const nameAlreadyHasGeneric =
+          !cleanGeneric ||
+          cleanName.toLowerCase() === cleanGeneric.toLowerCase() ||
+          cleanName.toLowerCase().includes(cleanGeneric.toLowerCase());
+        const titleBase = nameAlreadyHasGeneric
+          ? cleanName.toUpperCase()
+          : `${cleanName.toUpperCase()} (${cleanGeneric})`;
+        const titleWithStatus = rf.isDiscontinued ? `${titleBase} [PRIOR / DISCONTINUED]` : titleBase;
+
+        // Right-hand visual risk meter + badge width
+        const scoreBadgeText = `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.2);
-        const badgeW = Math.min(doc.getTextWidth(scoreBadgeText) + 6, 62);
-
-        // Pre-compute wrapped text lines for dynamic card sizing
-        const titleBase =
-          rf.genericName && rf.genericName.toLowerCase() !== rf.name.toLowerCase()
-            ? `[!] ${rf.name.toUpperCase()} (${rf.genericName})`
-            : `[!] ${rf.name.toUpperCase()}`;
-        const titleWithStatus = rf.isDiscontinued ? `${titleBase} [PRIOR / DISCONTINUED]` : titleBase;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.8);
-        const titleMaxW = contentWidth - badgeW - 12;
-        const titleLines = doc.splitTextToSize(titleWithStatus, titleMaxW);
-        const headerH = Math.max(9, titleLines.length * 3.8 + 4);
-
-        const regimenText = `Regimen: ${rf.dose || 'As documented'} • ${rf.route || 'Oral'} • ${rf.frequency || 'As directed'}${rf.isDiscontinued ? '  (Documented Prior / Discontinued Exposure)' : ''}`;
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.3);
-        const regimenLines = doc.splitTextToSize(regimenText, innerW);
+        const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 56);
+        const meterW = 19.5; // 10 mini segments
+        const rightClusterW = badgeW + meterW + 4;
 
         doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.2);
+        const titleMaxW = Math.max(48, contentWidth - rightClusterW - 14);
+        const titleLines = splitLines(titleWithStatus, titleMaxW);
+        const headerH = Math.max(10.5, titleLines.length * 4.0 + 5.0);
+
+        const regimenText = `Regimen: ${rf.dose || 'As documented'}  \u00B7  ${rf.route || 'Oral'}  \u00B7  ${
+          rf.frequency || 'As directed'
+        }${rf.isDiscontinued ? '  (Prior / Discontinued Exposure)' : ''}`;
+        doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.2);
-        const reasonLines = doc.splitTextToSize(`Primary Red Flag: ${rf.primaryReason}`, innerW);
+        const regimenLines = splitLines(regimenText, innerW);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        const reasonLines = splitLines(`Primary Safety Finding: ${rf.primaryReason}`, innerW);
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.9);
+        doc.setFontSize(7.1);
         const pathwayText = rf.gene
           ? `Implicated Pathway: ${rf.gene}${rf.phenotype ? ` (${rf.phenotype})` : ''}. ${rf.fullExplanation}`
           : rf.fullExplanation;
-        const pathwayLines = doc.splitTextToSize(pathwayText, innerW);
+        const pathwayLines = splitLines(pathwayText, innerW);
 
-        const extraReasonLines: string[] = [];
-        for (const r of rf.reasons.slice(0, 3)) {
-          const wrapped = doc.splitTextToSize(`• ${r}`, innerW - 2);
-          extraReasonLines.push(...wrapped);
+        // Deduplicated supporting evidence bullets (avoid echoing identical PRR copy verbatim)
+        const bulletItems: string[][] = [];
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        const seenBulletNorm = new Set<string>();
+        for (const rawR of rf.reasons.slice(0, 3)) {
+          const cleanR = sanitizePdfText(rawR);
+          if (!cleanR) continue;
+          const norm = cleanR.toLowerCase();
+          if (seenBulletNorm.has(norm)) continue;
+          seenBulletNorm.add(norm);
+          bulletItems.push(splitLines(cleanR, innerW - 5));
         }
 
         let prrLines: string[] = [];
         if (typeof rf.prrValue === 'number' && !Number.isNaN(rf.prrValue)) {
-          const prrText = `FDA Safety Signal: PRR ${rf.prrValue.toFixed(2)}x${
-            typeof rf.chiSquare === 'number' ? ` (Yates Chi-square: ${rf.chiSquare.toFixed(1)})` : ''
-          } — Serious side effects are reported roughly ${rf.prrValue.toFixed(1)}x more often than the baseline average of all other prescription drugs (1.0x = average; >= 2.0x = elevated signal).`;
+          const prrText = `FDA FAERS Signal: PRR ${rf.prrValue.toFixed(2)}x${
+            typeof rf.chiSquare === 'number' ? ` (Yates Chi-sq: ${rf.chiSquare.toFixed(1)})` : ''
+          } - Serious side effects are reported roughly ${rf.prrValue.toFixed(
+            1
+          )}x more often than the baseline average across all other prescription drugs (1.0x = average; >= 2.0x = elevated signal).`;
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.9);
-          prrLines = doc.splitTextToSize(prrText, innerW);
+          doc.setFontSize(6.8);
+          prrLines = splitLines(prrText, innerW - 4);
         }
 
         let bwLines: string[] = [];
         if (rf.boxedWarningSummary) {
-          const trimmedBw =
-            rf.boxedWarningSummary.length > 260
-              ? rf.boxedWarningSummary.slice(0, 257).trim() + '...'
-              : rf.boxedWarningSummary;
+          const cleanBw = sanitizePdfText(rf.boxedWarningSummary);
+          const trimmedBw = cleanBw.length > 260 ? cleanBw.slice(0, 257).trim() + '...' : cleanBw;
           doc.setFont('helvetica', 'normal');
-          doc.setFontSize(6.6);
-          bwLines = doc.splitTextToSize(`FDA Package Insert Boxed Warning: ${trimmedBw}`, innerW);
+          doc.setFontSize(6.7);
+          bwLines = splitLines(trimmedBw, innerW - 6);
         }
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.9);
-        const recLines = doc.splitTextToSize(`Clinical Recommendation: ${rf.recommendation}`, innerW);
-
-        // Compute total card height dynamically
-        let cardHeight = headerH + 3;
-        cardHeight += regimenLines.length * 3.4 + 1.2;
-        cardHeight += reasonLines.length * 3.4 + 1.2;
-        cardHeight += pathwayLines.length * 3.2 + 1.2;
-        if (extraReasonLines.length > 0) cardHeight += extraReasonLines.length * 3.0 + 1.2;
-        if (prrLines.length > 0) cardHeight += prrLines.length * 3.3 + 1.2;
-        if (bwLines.length > 0) cardHeight += bwLines.length * 3.1 + 1.2;
-        cardHeight += recLines.length * 3.3 + 3.5;
-
-        ensureSpace(cardHeight + 4);
-
-        // Outer Card
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(220, 38, 38);
-        doc.setLineWidth(0.55);
-        doc.roundedRect(margin, y, contentWidth, cardHeight, 2, 2, 'FD');
-
-        // Header Strip
-        doc.setFillColor(254, 242, 242);
-        doc.roundedRect(margin + 0.3, y + 0.3, contentWidth - 0.6, headerH, 1.8, 1.8, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(8.8);
-        doc.setTextColor(153, 27, 27);
-        doc.text(titleLines, margin + 4, y + 5.2);
-
-        // Right Badge (dynamically anchored inside card right padding)
-        const badgeX = pageWidth - margin - 4 - badgeW;
-        doc.setFillColor(220, 38, 38);
-        doc.roundedRect(badgeX, y + 2, badgeW, 5, 1, 1, 'F');
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.0);
-        doc.setTextColor(255, 255, 255);
-        doc.text(scoreBadgeText, badgeX + badgeW / 2, y + 5.3, { align: 'center' });
-
-        // Card Body
-        let cy = y + headerH + 3.8;
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.3);
-        doc.setTextColor(51, 65, 85);
-        doc.text(regimenLines, margin + 4, cy);
-        cy += regimenLines.length * 3.4 + 1.2;
-
-        doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.2);
-        doc.setTextColor(185, 28, 28);
-        doc.text(reasonLines, margin + 4, cy);
-        cy += reasonLines.length * 3.4 + 1.2;
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.9);
-        doc.setTextColor(51, 65, 85);
-        doc.text(pathwayLines, margin + 4, cy);
-        cy += pathwayLines.length * 3.2 + 1.2;
+        doc.setFontSize(7.0);
+        const recLines = splitLines(rf.recommendation, innerW - 6);
 
-        if (extraReasonLines.length > 0) {
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(6.6);
-          doc.setTextColor(71, 85, 105);
-          doc.text(extraReasonLines, margin + 5.5, cy);
-          cy += extraReasonLines.length * 3.0 + 1.2;
-        }
+        // Compute dynamic inset heights & total card height
+        const prrBoxH = prrLines.length > 0 ? prrLines.length * 3.2 + 4.0 : 0;
+        const bwBoxH = bwLines.length > 0 ? 4.2 + bwLines.length * 3.1 + 2.6 : 0;
+        const recBoxH = 4.2 + recLines.length * 3.25 + 2.8;
 
-        if (prrLines.length > 0) {
-          doc.setFont('helvetica', 'bold');
-          doc.setFontSize(6.9);
-          doc.setTextColor(185, 28, 28);
-          doc.text(prrLines, margin + 4, cy);
-          cy += prrLines.length * 3.3 + 1.2;
-        }
+        const bulletsTotalH = bulletItems.reduce((acc, lines) => acc + lines.length * 3.1 + 1.0, 0);
 
-        if (bwLines.length > 0) {
-          doc.setFont('helvetica', 'normal');
-          doc.setFontSize(6.6);
-          doc.setTextColor(120, 53, 15);
-          doc.text(bwLines, margin + 4, cy);
-          cy += bwLines.length * 3.1 + 1.2;
-        }
+        let cardHeight = headerH + 3.2;
+        cardHeight += regimenLines.length * 3.2 + 1.8;
+        cardHeight += reasonLines.length * 3.45 + 1.4;
+        cardHeight += pathwayLines.length * 3.35 + 1.8;
+        if (bulletsTotalH > 0) cardHeight += bulletsTotalH + 1.2;
+        if (prrBoxH > 0) cardHeight += prrBoxH + 2.2;
+        if (bwBoxH > 0) cardHeight += bwBoxH + 2.2;
+        cardHeight += recBoxH + 3.8;
 
+        ensureSpace(cardHeight + 4.5);
+
+        // Outer Card Shell
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...pal.border);
+        doc.setLineWidth(0.4);
+        doc.roundedRect(margin, y, contentWidth, cardHeight, 2, 2, 'FD');
+
+        // Soft Tinted Header Band
+        doc.setFillColor(...pal.bg);
+        doc.roundedRect(margin + 0.3, y + 0.3, contentWidth - 0.6, headerH, 1.8, 1.8, 'F');
+        // Square off bottom corners of header band cleanly
+        doc.rect(margin + 0.3, y + headerH - 1.6, contentWidth - 0.6, 1.8, 'F');
+        doc.setDrawColor(...pal.border);
+        doc.setLineWidth(0.25);
+        doc.line(margin + 2.2, y + headerH + 0.2, pageWidth - margin - 0.3, y + headerH + 0.2);
+
+        // Left Risk Accent Bar (spans entire card height)
+        doc.setFillColor(...pal.accent);
+        doc.roundedRect(margin, y, 2.2, cardHeight, 1.0, 1.0, 'F');
+
+        // Card Title
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.9);
-        doc.setTextColor(15, 118, 110);
-        doc.text(recLines, margin + 4, cy);
+        doc.setFontSize(9.2);
+        doc.setTextColor(...pal.accentDark);
+        putText(titleLines, cardInnerX, y + 6.4);
 
-        y += cardHeight + 4;
+        // Right-side 10-segment visual risk bar + pill badge
+        const badgeX = pageWidth - margin - 4 - badgeW;
+        const badgeY = y + (headerH - 5.4) / 2;
+        doc.setFillColor(...pal.accent);
+        doc.roundedRect(badgeX, badgeY, badgeW, 5.4, 1.2, 1.2, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.2);
+        doc.setTextColor(255, 255, 255);
+        putText(scoreBadgeText, badgeX + badgeW / 2, badgeY + 3.7, { align: 'center' });
+
+        // 10-segment mini risk meter just to the left of the badge
+        const meterStartX = badgeX - meterW - 2.5;
+        const meterY = badgeY + 1.0;
+        for (let seg = 1; seg <= 10; seg++) {
+          const sx = meterStartX + (seg - 1) * 1.95;
+          if (seg <= rf.riskScore) {
+            doc.setFillColor(...pal.accent);
+          } else {
+            doc.setFillColor(226, 232, 240);
+          }
+          doc.roundedRect(sx, meterY, 1.35, 3.4, 0.3, 0.3, 'F');
+        }
+
+        // Card Body
+        let cy = y + headerH + 4.2;
+
+        // Regimen metadata line
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.2);
+        doc.setTextColor(...INK_MUTED);
+        putText(regimenLines, cardInnerX, cy);
+        cy += regimenLines.length * 3.2 + 1.8;
+
+        // Primary Finding
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.4);
+        doc.setTextColor(...pal.accentDark);
+        putText(reasonLines, cardInnerX, cy);
+        cy += reasonLines.length * 3.45 + 1.4;
+
+        // Clinical explanation
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.1);
+        doc.setTextColor(...INK_SECONDARY);
+        putText(pathwayLines, cardInnerX, cy);
+        cy += pathwayLines.length * 3.35 + 1.8;
+
+        // Vector-dot bullet points
+        if (bulletItems.length > 0) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.8);
+          for (const lines of bulletItems) {
+            doc.setFillColor(...pal.accent);
+            doc.circle(cardInnerX + 1.2, cy - 1.0, 0.65, 'F');
+            doc.setTextColor(...INK_MUTED);
+            putText(lines, cardInnerX + 3.8, cy);
+            cy += lines.length * 3.1 + 1.0;
+          }
+          cy += 1.2;
+        }
+
+        // FDA Safety Signal shaded strip
+        if (prrLines.length > 0) {
+          doc.setFillColor(...pal.bg);
+          doc.setDrawColor(...pal.border);
+          doc.setLineWidth(0.2);
+          doc.roundedRect(cardInnerX, cy - 2.6, innerW, prrBoxH, 1.2, 1.2, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.8);
+          doc.setTextColor(...pal.accentDark);
+          putText(prrLines, cardInnerX + 2.2, cy + 0.6);
+          cy += prrBoxH + 2.2;
+        }
+
+        // FDA Boxed Warning inset box
+        if (bwLines.length > 0) {
+          doc.setFillColor(...AMBER_BG);
+          doc.setDrawColor(...AMBER_BORDER);
+          doc.setLineWidth(0.25);
+          doc.roundedRect(cardInnerX, cy - 2.6, innerW, bwBoxH, 1.2, 1.2, 'FD');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(6.2);
+          doc.setTextColor(...AMBER_DARK);
+          putText('FDA PACKAGE INSERT BOXED WARNING', cardInnerX + 3, cy + 0.8);
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.7);
+          doc.setTextColor(146, 64, 14);
+          putText(bwLines, cardInnerX + 3, cy + 4.4);
+          cy += bwBoxH + 2.2;
+        }
+
+        // Clinical Recommendation footer strip
+        doc.setFillColor(...TEAL_LIGHT_BG);
+        doc.setDrawColor(...TEAL_BORDER);
+        doc.setLineWidth(0.25);
+        doc.roundedRect(cardInnerX, cy - 2.6, innerW, recBoxH, 1.2, 1.2, 'FD');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.2);
+        doc.setTextColor(...TEAL_DARK);
+        putText('CLINICAL RECOMMENDATION', cardInnerX + 3, cy + 0.8);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.0);
+        doc.setTextColor(17, 94, 89); // teal-800
+        putText(recLines, cardInnerX + 3, cy + 4.4);
+
+        y += cardHeight + 4.5;
       }
     }
 
     // =========================================================================
-    // 5. LABORATORY-REPORTED GENETIC & BIOMARKER FINDINGS TABLE (ONLY WHEN DNA PRESENT)
+    // 5. LABORATORY-REPORTED GENETIC FINDINGS TABLE (ONLY WHEN DNA PRESENT)
     // =========================================================================
     if (hasGeneticData && safeLabFindings.length > 0) {
+      // Ensure section header + table header + at least the first row stay together
+      ensureSpace(36);
       drawSectionHeader(
         'LABORATORY-REPORTED GENETIC FINDINGS (ACCORDANCE EVIDENCE)',
         'Verified molecular testing results from accredited reference laboratories'
       );
 
-      ensureSpace(12);
-      // Table Header
+      ensureSpace(14);
       doc.setFillColor(241, 245, 249);
-      doc.rect(margin, y, contentWidth, 6, 'F');
+      doc.setDrawColor(...BORDER_SUBTLE);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(margin, y, contentWidth, 6.8, 1.2, 1.2, 'FD');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7);
-      doc.setTextColor(15, 23, 42);
-      doc.text('GENE', margin + 2.5, y + 4.2);
-      doc.text('GENOTYPE', margin + 23, y + 4.2);
-      doc.text('PHENOTYPE / ACTIVITY', margin + 50, y + 4.2);
-      doc.text('TESTING LAB', margin + 102, y + 4.2);
-      doc.text('SOURCE EVIDENCE', margin + 137, y + 4.2);
-      y += 7;
+      doc.setFontSize(6.8);
+      doc.setTextColor(...INK_PRIMARY);
+      putText('GENE', margin + 2.5, y + 4.6);
+      putText('GENOTYPE', margin + 23, y + 4.6);
+      putText('PHENOTYPE / ACTIVITY', margin + 50, y + 4.6);
+      putText('TESTING LAB', margin + 102, y + 4.6);
+      putText('SOURCE EVIDENCE', margin + 137, y + 4.6);
+      y += 7.2;
 
-      for (const lab of safeLabFindings) {
+      safeLabFindings.forEach((lab, rowIdx) => {
+        const isAltered = this.isPhenotypeAltered(lab.reportedPhenotype || '');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.1);
+        const geneLines = splitLines(lab.gene || '', 19);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.9);
+        const genoLines = splitLines(lab.reportedGenotype || 'Reported', 24.5);
+
+        doc.setFont('helvetica', isAltered ? 'bold' : 'normal');
+        doc.setFontSize(6.9);
+        const phenoLines = splitLines(lab.reportedPhenotype || 'Documented', 49);
+
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.8);
-        const genoLines = doc.splitTextToSize(lab.reportedGenotype || 'Reported', 25);
-        const phenoLines = doc.splitTextToSize(lab.reportedPhenotype || 'Documented', 49);
-        const labLines = doc.splitTextToSize(
+        const labLines = splitLines(
           `${lab.labName || 'Reference Lab'}${lab.reportDate ? ` (${lab.reportDate})` : ''}`,
-          33
+          32.5
         );
-        const srcLines = doc.splitTextToSize(
+        const srcLines = splitLines(
           lab.exactSupportingText || 'Reported pharmacogenomic allele',
-          contentWidth - 139
+          contentWidth - 139.5
         );
 
         const maxLines = Math.min(
           4,
-          Math.max(1, genoLines.length, phenoLines.length, labLines.length, srcLines.length)
+          Math.max(1, geneLines.length, genoLines.length, phenoLines.length, labLines.length, srcLines.length)
         );
-        const rowH = maxLines * 3.3 + 3.2;
+        const rowH = maxLines * 3.35 + 3.6;
 
         ensureSpace(rowH + 2);
 
-        const isAltered = this.isPhenotypeAltered(lab.reportedPhenotype || '');
+        if (rowIdx % 2 === 1) {
+          doc.setFillColor(...SURFACE_SOFT);
+          doc.rect(margin, y, contentWidth, rowH, 'F');
+        }
+
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7);
-        doc.setTextColor(isAltered ? 153 : 15, isAltered ? 27 : 23, isAltered ? 27 : 42);
-        doc.text(lab.gene || '', margin + 2.5, y + 3.8);
+        doc.setFontSize(7.1);
+        doc.setTextColor(...(isAltered ? CRIMSON_DARK : INK_PRIMARY));
+        putText(geneLines.slice(0, 3), margin + 2.5, y + 4.1);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.9);
+        doc.setTextColor(...INK_PRIMARY);
+        putText(genoLines.slice(0, 3), margin + 23, y + 4.1);
+
+        doc.setFont('helvetica', isAltered ? 'bold' : 'normal');
+        doc.setTextColor(...(isAltered ? CRIMSON : INK_SECONDARY));
+        putText(phenoLines.slice(0, 3), margin + 50, y + 4.1);
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(6.8);
-        doc.setTextColor(15, 23, 42);
-        doc.text(genoLines.slice(0, 3), margin + 23, y + 3.8);
+        doc.setTextColor(...INK_MUTED);
+        putText(labLines.slice(0, 3), margin + 102, y + 4.1);
+        putText(srcLines.slice(0, 3), margin + 137, y + 4.1);
 
-        doc.setFont('helvetica', isAltered ? 'bold' : 'normal');
-        doc.setTextColor(isAltered ? 185 : 51, isAltered ? 28 : 65, isAltered ? 28 : 85);
-        doc.text(phenoLines.slice(0, 3), margin + 50, y + 3.8);
-
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(71, 85, 105);
-        doc.text(labLines.slice(0, 3), margin + 102, y + 3.8);
-        doc.text(srcLines.slice(0, 3), margin + 137, y + 3.8);
-
-        doc.setDrawColor(226, 232, 240);
-        doc.line(margin, y + rowH - 0.5, pageWidth - margin, y + rowH - 0.5);
+        doc.setDrawColor(...BORDER_SUBTLE);
+        doc.setLineWidth(0.2);
+        doc.line(margin, y + rowH, pageWidth - margin, y + rowH);
         y += rowH;
-      }
-      y += 3;
+      });
+      y += 4;
     }
 
     // =========================================================================
     // 6. COMPLETE EVALUATED PRESCRIPTION MATRIX (ACTIVE & PRIOR)
     // =========================================================================
+    // Ensure section header + table header + at least the first row stay together
+    ensureSpace(safeMeds.length > 0 ? 38 : 26);
     drawSectionHeader(
       'PRESCRIPTIONS EVALUATED (ACTIVE & DOCUMENTED PRIOR MEDICATIONS)',
       hasGeneticData
-        ? 'Verified medications, dosages, clearance pathways, and safety stratification'
-        : 'Verified medications, dosages, indications, and safety stratification'
+        ? 'Verified medications, dosages, clearance pathways, and 1-10 prescribing risk scores'
+        : 'Verified medications, dosages, indications, and 1-10 prescribing risk scores'
     );
 
     if (safeMeds.length === 0) {
       ensureSpace(12);
-      printWrapped('No prescriptions recorded in this evaluation.', 7.5, 'normal', [100, 116, 139], contentWidth, 4);
+      printWrapped('No prescriptions recorded in this evaluation.', 7.5, 'normal', INK_MUTED, contentWidth, 4);
     } else {
-      ensureSpace(10);
+      ensureSpace(12);
       doc.setFillColor(241, 245, 249);
-      doc.rect(margin, y, contentWidth, 6, 'F');
+      doc.setDrawColor(...BORDER_SUBTLE);
+      doc.setLineWidth(0.25);
+      doc.roundedRect(margin, y, contentWidth, 6.8, 1.2, 1.2, 'FD');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(7);
-      doc.setTextColor(15, 23, 42);
-      doc.text('MEDICATION & GENERIC', margin + 2.5, y + 4.2);
-      doc.text('DOSAGE & STATUS', margin + 62, y + 4.2);
-      doc.text(hasGeneticData ? 'CLEARANCE PATHWAY' : 'INDICATION / USE', margin + 110, y + 4.2);
-      doc.text('RISK SCORE (1-10)', margin + 150, y + 4.2);
-      y += 7;
+      doc.setFontSize(6.8);
+      doc.setTextColor(...INK_PRIMARY);
+      putText('MEDICATION & GENERIC', margin + 2.5, y + 4.6);
+      putText('DOSAGE & STATUS', margin + 62, y + 4.6);
+      putText(hasGeneticData ? 'CLEARANCE PATHWAY' : 'INDICATION / USE', margin + 110, y + 4.6);
+      putText('RISK SCORE (1-10)', margin + 150, y + 4.6);
+      y += 7.2;
 
-      for (const m of safeMeds) {
+      safeMeds.forEach((m, rowIdx) => {
         const matchedCm = safeConfirmedMeds.find(
           (cm) =>
             cm.medication.id === m.id ||
@@ -806,11 +1126,13 @@ export class PdfExportService {
         const isElevated = computedRisk.score >= 5 || Boolean(m.isContraindicated) || Boolean(matchedCm?.isContraindicated);
         const isDiscontinued = (m as any).status === 'discontinued';
 
+        const cleanName = sanitizePdfText(m.name);
+        const cleanGeneric = sanitizePdfText(m.genericName);
         const medLabel =
-          m.genericName && m.genericName.toLowerCase() !== m.name.toLowerCase()
-            ? `${m.name} (${m.genericName})`
-            : m.name;
-        const doseLabel = `${m.dose || 'As documented'} • ${m.route || 'Oral'} • ${
+          cleanGeneric && !cleanName.toLowerCase().includes(cleanGeneric.toLowerCase())
+            ? `${cleanName} (${cleanGeneric})`
+            : cleanName;
+        const doseLabel = `${m.dose || 'As documented'} \u00B7 ${m.route || 'Oral'} \u00B7 ${
           isDiscontinued ? 'Prior / Discontinued' : m.frequency || 'As directed'
         }`;
         const pathway = hasGeneticData
@@ -819,41 +1141,51 @@ export class PdfExportService {
         const statusText = `${computedRisk.score}/10 (${computedRisk.tier})${isDiscontinued ? ' [Prior]' : ''}`;
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.8);
-        const medLines = doc.splitTextToSize(medLabel, 57);
+        doc.setFontSize(7.1);
+        const medLines = splitLines(medLabel, 57);
+
         doc.setFont('helvetica', 'normal');
-        const doseLines = doc.splitTextToSize(doseLabel, 45);
-        const pathLines = doc.splitTextToSize(pathway, 37);
-        const statLines = doc.splitTextToSize(statusText, 36);
-
-        const maxLines = Math.max(1, medLines.length, doseLines.length, pathLines.length, statLines.length);
-        const rowH = maxLines * 3.3 + 3.2;
-        ensureSpace(rowH + 2);
-
-        doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.9);
-        doc.setTextColor(isElevated ? 185 : 15, isElevated ? 28 : 23, isElevated ? 28 : 42);
-        doc.text(medLines, margin + 2.5, y + 3.8);
-
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.7);
-        doc.setTextColor(51, 65, 85);
-        doc.text(doseLines, margin + 62, y + 3.8);
-        doc.text(pathLines, margin + 110, y + 3.8);
+        const doseLines = splitLines(doseLabel, 45);
+        const pathLines = splitLines(pathway, 37);
 
         doc.setFont('helvetica', isElevated ? 'bold' : 'normal');
-        doc.setTextColor(
-          computedRisk.score >= 7 ? 185 : computedRisk.score >= 5 ? 180 : 22,
-          computedRisk.score >= 7 ? 28 : computedRisk.score >= 5 ? 83 : 101,
-          computedRisk.score >= 7 ? 28 : computedRisk.score >= 5 ? 9 : 52
-        );
-        doc.text(statLines, margin + 150, y + 3.8);
+        doc.setFontSize(6.9);
+        const statLines = splitLines(statusText, contentWidth - 152.5);
 
-        doc.setDrawColor(241, 245, 249);
-        doc.line(margin, y + rowH - 0.5, pageWidth - margin, y + rowH - 0.5);
+        const maxLines = Math.max(1, medLines.length, doseLines.length, pathLines.length, statLines.length);
+        const rowH = maxLines * 3.4 + 3.8;
+        ensureSpace(rowH + 2);
+
+        if (rowIdx % 2 === 1) {
+          doc.setFillColor(...SURFACE_SOFT);
+          doc.rect(margin, y, contentWidth, rowH, 'F');
+        }
+
+        const riskPal = getRiskPalette(computedRisk.score);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.1);
+        doc.setTextColor(...(computedRisk.score >= 7 ? CRIMSON_DARK : computedRisk.score >= 4 ? AMBER_DARK : INK_PRIMARY));
+        putText(medLines, margin + 2.5, y + 4.2);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.9);
+        doc.setTextColor(...INK_SECONDARY);
+        putText(doseLines, margin + 62, y + 4.2);
+        putText(pathLines, margin + 110, y + 4.2);
+
+        doc.setFont('helvetica', isElevated ? 'bold' : 'normal');
+        doc.setFontSize(6.9);
+        doc.setTextColor(...riskPal.accent);
+        putText(statLines, margin + 150, y + 4.2);
+
+        doc.setDrawColor(...BORDER_SUBTLE);
+        doc.setLineWidth(0.2);
+        doc.line(margin, y + rowH, pageWidth - margin, y + rowH);
         y += rowH;
-      }
-      y += 4;
+      });
+      y += 4.5;
     }
 
     // =========================================================================
@@ -866,59 +1198,64 @@ export class PdfExportService {
       );
 
       for (const d of safeDnaFindings) {
-        const innerW = contentWidth - 8;
+        const innerW = contentWidth - 10;
+        const dName = sanitizePdfText(d.medicineName || d.gene);
+        const dGen = sanitizePdfText(d.genericName);
+        const dTitle =
+          dGen && !dName.toLowerCase().includes(dGen.toLowerCase()) ? `${dName} (${dGen})` : dName;
+
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.4);
-        const headerLines = doc.splitTextToSize(
-          `${d.medicineName || d.gene}${d.genericName && d.genericName !== d.medicineName ? ` (${d.genericName})` : ''} — Pathway: ${d.gene} (${d.phenotype})`,
-          innerW
-        );
+        doc.setFontSize(7.6);
+        const headerLines = splitLines(`${dTitle} - Pathway: ${d.gene} (${d.phenotype})`, innerW);
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.8);
-        const impactLines = doc.splitTextToSize(
+        doc.setFontSize(7.0);
+        const impactLines = splitLines(
           `Impact: ${d.plainPhenotypeDescription || d.whatItMeans || 'Altered hepatic clearance detected.'}`,
           innerW
         );
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.8);
-        const guideLines = doc.splitTextToSize(
+        doc.setFontSize(6.9);
+        const guideLines = splitLines(
           `Guidance: ${d.clinicalGuidance || 'Discuss dose adjustment or alternative therapy with prescriber.'}`,
           innerW
         );
 
         const cardH =
-          4 +
-          headerLines.length * 3.4 +
+          4.2 +
+          headerLines.length * 3.5 +
           1.2 +
-          impactLines.length * 3.2 +
+          impactLines.length * 3.3 +
           1.2 +
-          guideLines.length * 3.2 +
-          3;
+          guideLines.length * 3.3 +
+          3.2;
 
-        ensureSpace(cardH + 3);
-        doc.setFillColor(248, 250, 252);
-        doc.setDrawColor(226, 232, 240);
+        ensureSpace(cardH + 3.5);
+        doc.setFillColor(...SURFACE_SOFT);
+        doc.setDrawColor(...BORDER_SUBTLE);
         doc.setLineWidth(0.3);
         doc.roundedRect(margin, y, contentWidth, cardH, 1.5, 1.5, 'FD');
+        doc.setFillColor(...TEAL_DARK);
+        doc.roundedRect(margin, y, 1.8, cardH, 0.8, 0.8, 'F');
 
-        let cy = y + 4.5;
+        let cy = y + 4.6;
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.4);
-        doc.setTextColor(15, 23, 42);
-        doc.text(headerLines, margin + 4, cy);
-        cy += headerLines.length * 3.4 + 1.2;
+        doc.setFontSize(7.6);
+        doc.setTextColor(...INK_PRIMARY);
+        putText(headerLines, margin + 5, cy);
+        cy += headerLines.length * 3.5 + 1.2;
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.8);
-        doc.setTextColor(71, 85, 105);
-        doc.text(impactLines, margin + 4, cy);
-        cy += impactLines.length * 3.2 + 1.2;
+        doc.setFontSize(7.0);
+        doc.setTextColor(...INK_SECONDARY);
+        putText(impactLines, margin + 5, cy);
+        cy += impactLines.length * 3.3 + 1.2;
 
         doc.setFont('helvetica', 'bold');
-        doc.setTextColor(15, 118, 110);
-        doc.text(guideLines, margin + 4, cy);
+        doc.setFontSize(6.9);
+        doc.setTextColor(...TEAL_DARK);
+        putText(guideLines, margin + 5, cy);
 
-        y += cardH + 3;
+        y += cardH + 3.2;
       }
       y += 2;
     }
@@ -937,172 +1274,234 @@ export class PdfExportService {
       );
 
       for (const inter of safeInteractions) {
-        const innerW = contentWidth - 8;
-        const sevLabel = `SEVERITY: ${(inter.severity || 'CLINICAL REVIEW').toUpperCase()}`;
+        const innerW = contentWidth - 10;
+        const sevLabel = `SEVERITY: ${sanitizePdfText(inter.severity || 'CLINICAL REVIEW').toUpperCase()}`;
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.5);
-        const sevW = doc.getTextWidth(sevLabel) + 4;
+        doc.setFontSize(6.3);
+        const sevW = measureWidth(sevLabel) + 6;
 
         doc.setFontSize(7.8);
-        const comboLines = doc.splitTextToSize(
-          `COMBINATION: ${(inter.medicineNames || 'Co-prescribed regimen').toUpperCase()}`,
-          innerW - sevW - 4
+        const comboLines = splitLines(
+          `COMBINATION: ${sanitizePdfText(inter.medicineNames || 'Co-prescribed regimen').toUpperCase()}`,
+          Math.max(40, innerW - sevW - 4)
         );
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.8);
-        const explLines = doc.splitTextToSize(`Mechanism: ${inter.plainExplanation || ''}`, innerW);
+        doc.setFontSize(7.0);
+        const explLines = splitLines(`Mechanism: ${inter.plainExplanation || ''}`, innerW);
         doc.setFont('helvetica', 'bold');
-        const actionLines = doc.splitTextToSize(`Prescriber Action: ${inter.suggestedAction || ''}`, innerW);
+        doc.setFontSize(6.9);
+        const actionLines = splitLines(`Prescriber Action: ${inter.suggestedAction || ''}`, innerW);
 
         const cardH =
-          4.5 +
-          comboLines.length * 3.5 +
-          1.2 +
-          explLines.length * 3.2 +
-          1.2 +
-          actionLines.length * 3.2 +
-          3;
+          4.6 +
+          comboLines.length * 3.6 +
+          1.4 +
+          explLines.length * 3.3 +
+          1.4 +
+          actionLines.length * 3.3 +
+          3.2;
 
-        ensureSpace(cardH + 3);
-        doc.setFillColor(254, 242, 242);
-        doc.setDrawColor(248, 113, 113);
-        doc.setLineWidth(0.3);
+        ensureSpace(cardH + 3.5);
+        doc.setFillColor(...CRIMSON_BG);
+        doc.setDrawColor(...CRIMSON_BORDER);
+        doc.setLineWidth(0.35);
         doc.roundedRect(margin, y, contentWidth, cardH, 1.5, 1.5, 'FD');
+        doc.setFillColor(...CRIMSON);
+        doc.roundedRect(margin, y, 2.0, cardH, 0.8, 0.8, 'F');
 
-        let cy = y + 4.8;
+        let cy = y + 5.0;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.8);
-        doc.setTextColor(153, 27, 27);
-        doc.text(comboLines, margin + 4, cy);
+        doc.setTextColor(...CRIMSON_DARK);
+        putText(comboLines, margin + 5, cy);
 
-        doc.setFontSize(6.5);
-        doc.setTextColor(185, 28, 28);
-        doc.text(sevLabel, pageWidth - margin - 4, y + 4.8, { align: 'right' });
+        // Severity pill
+        const sevX = pageWidth - margin - 4 - sevW;
+        doc.setFillColor(...CRIMSON);
+        doc.roundedRect(sevX, y + 2.2, sevW, 4.6, 1.0, 1.0, 'F');
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(6.0);
+        doc.setTextColor(255, 255, 255);
+        putText(sevLabel, sevX + sevW / 2, y + 5.3, { align: 'center' });
 
-        cy += comboLines.length * 3.5 + 1.2;
+        cy += comboLines.length * 3.6 + 1.4;
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.8);
-        doc.setTextColor(71, 85, 105);
-        doc.text(explLines, margin + 4, cy);
-        cy += explLines.length * 3.2 + 1.2;
+        doc.setFontSize(7.0);
+        doc.setTextColor(...INK_SECONDARY);
+        putText(explLines, margin + 5, cy);
+        cy += explLines.length * 3.3 + 1.4;
 
         doc.setFont('helvetica', 'bold');
-        doc.setTextColor(15, 118, 110);
-        doc.text(actionLines, margin + 4, cy);
+        doc.setFontSize(6.9);
+        doc.setTextColor(...TEAL_DARK);
+        putText(actionLines, margin + 5, cy);
 
-        y += cardH + 3;
+        y += cardH + 3.2;
       }
       y += 2;
     }
 
     // =========================================================================
-    // 8. PHYSICIAN-SUPERVISED DEPRESCRIBING PROTOCOL
+    // 8. PHYSICIAN-SUPERVISED DEPRESCRIBING & SAFETY PROTOCOL
     // =========================================================================
-    ensureSpace(46);
-    drawSectionHeader(
-      'SAFE PHYSICIAN-SUPERVISED DEPRESCRIBING PROTOCOL',
-      'Mandatory clinical guidance: Tapering methodology and discontinuation precautions'
+    const taperInnerW = contentWidth - 11;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.8);
+    const taperWarnLines = splitLines(
+      'IMPORTANT SAFETY NOTICE: DO NOT STOP PRESCRIBED MEDICATIONS ABRUPTLY',
+      taperInnerW
     );
 
-    doc.setFillColor(255, 241, 242); // rose-50
-    doc.setDrawColor(244, 63, 94); // rose-500
-    doc.setLineWidth(0.4);
-    doc.roundedRect(margin, y, contentWidth, 32, 2, 2, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.0);
+    const taperBullets = [
+      hasCnsOrPsychiatricMed
+        ? 'Abrupt discontinuation of psychiatric or CNS-active medications can trigger severe withdrawal symptoms (including Antidepressant Discontinuation Syndrome, autonomic rebound, and acute mood instability).'
+        : 'Abruptly stopping a prescribed medication without medical guidance can cause rebound symptoms or leave the underlying health condition untreated.',
+      hasCnsOrPsychiatricMed
+        ? 'Supervised Tapering: When medication changes are clinically appropriate, discuss a gradual physician-supervised taper schedule (such as 10% to 25% reductions every 2 to 4 weeks) while monitoring symptoms closely.'
+        : 'Supervised Adjustment: Before changing a dose or switching therapies, review baseline labs, symptom timing, and therapeutic goals with your prescribing physician or pharmacist.',
+      hasGeneticData
+        ? 'Clinical Alternatives: If ongoing therapy is indicated, discuss alternative medications that bypass impaired CYP clearance pathways alongside evidence-based non-pharmacological options.'
+        : 'Clinical Alternatives: If ongoing therapy is indicated, discuss alternative medications with a more favorable side-effect profile or evidence-based non-pharmacological options under physician supervision.',
+    ];
+    const wrappedTaperBullets = taperBullets.map((b) => splitLines(b, taperInnerW - 4));
 
+    const taperBoxH =
+      5.0 +
+      taperWarnLines.length * 3.7 +
+      2.0 +
+      wrappedTaperBullets.reduce((acc, lines) => acc + lines.length * 3.3 + 1.8, 0) +
+      2.2;
+
+    // Keep Section 8 header glued to the safety notice box
+    ensureSpace(taperBoxH + 20);
+    drawSectionHeader(
+      'SAFE PHYSICIAN-SUPERVISED MEDICATION ADJUSTMENT PROTOCOL',
+      'Mandatory safety guidance: Discontinuation precautions and supervised alternatives'
+    );
+    doc.setFillColor(255, 241, 242); // rose-50
+    doc.setDrawColor(253, 164, 175); // rose-300
+    doc.setLineWidth(0.35);
+    doc.roundedRect(margin, y, contentWidth, taperBoxH, 2, 2, 'FD');
+    doc.setFillColor(190, 18, 60); // rose-700
+    doc.roundedRect(margin, y, 2.2, taperBoxH, 1.0, 1.0, 'F');
+
+    let ty = y + 5.6;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(190, 18, 60);
-    doc.text('CRITICAL WARNING: DO NOT DISCONTINUE RED-FLAGGED MEDICATIONS ABRUPTLY', margin + 4, y + 5.5);
+    doc.setFontSize(7.8);
+    doc.setTextColor(159, 18, 57);
+    putText(taperWarnLines, margin + 5.5, ty);
+    ty += taperWarnLines.length * 3.7 + 2.0;
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.setTextColor(71, 85, 105);
-    const taper1 =
-      '• Abrupt cessation precipitates severe Antidepressant Discontinuation Syndrome (FINISH criteria), acute autonomic instability, cholinergic rebound, electric-shock sensations, and catastrophic rebound dysphoria.';
-    doc.text(doc.splitTextToSize(taper1, contentWidth - 8), margin + 4, y + 10);
+    doc.setFontSize(7.0);
+    for (const lines of wrappedTaperBullets) {
+      doc.setFillColor(190, 18, 60);
+      doc.circle(margin + 6.7, ty - 1.0, 0.65, 'F');
+      doc.setTextColor(...INK_SECONDARY);
+      putText(lines, margin + 9.2, ty);
+      ty += lines.length * 3.3 + 1.8;
+    }
 
-    const taper2 =
-      '• Recommended Taper Protocol: Formulate a slow, hyperbolic physician-supervised taper schedule (10% to 25% dose reduction every 2 to 4 weeks using liquid titration or compounding if necessary) while monitoring autonomic signs.';
-    doc.text(doc.splitTextToSize(taper2, contentWidth - 8), margin + 4, y + 17);
-
-    const taper3 = hasGeneticData
-      ? '• Recommended Alternatives: If ongoing pharmacotherapy is clinically indicated, select agents that bypass impaired CYP pathways (such as Desvenlafaxine or Levomilnacipran) or non-pharmacological modalities (e.g. CBT, neuromodulation).'
-      : '• Clinical Alternatives: If ongoing pharmacotherapy is clinically indicated, evaluate alternative agents with a more favorable adverse-event profile or evidence-based non-pharmacological modalities (e.g., CBT) under physician supervision.';
-    doc.text(doc.splitTextToSize(taper3, contentWidth - 8), margin + 4, y + 24);
-
-    y += 36;
+    y += taperBoxH + 5;
 
     // =========================================================================
     // 9. RECOMMENDED QUESTIONS FOR PATIENT-PHYSICIAN CONSULTATION
     // =========================================================================
-    ensureSpace(35);
-    drawSectionHeader(
-      'STRUCTURED TOPICS & QUESTIONS FOR PRESCRIBING PHYSICIAN',
-      'Checklist for patient to bring into doctor consultation'
-    );
+    if (safeQuestions.length > 0) {
+      drawSectionHeader(
+        'STRUCTURED TOPICS & QUESTIONS FOR PRESCRIBING PHYSICIAN',
+        'Bring this checklist to your appointment to guide a focused medication review'
+      );
 
-    for (let i = 0; i < safeQuestions.length; i++) {
-      const qText = `${i + 1}. ${safeQuestions[i]}`;
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(7.2);
-      const qLines = doc.splitTextToSize(qText, contentWidth - 10);
-      const needed = qLines.length * 4 + 2;
-      ensureSpace(needed + 2);
+      for (let i = 0; i < safeQuestions.length; i++) {
+        const qText = `${i + 1}. ${safeQuestions[i]}`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        const qLines = splitLines(qText, contentWidth - 11);
+        const needed = qLines.length * 3.8 + 3.0;
+        ensureSpace(needed + 2);
 
-      doc.setFillColor(255, 255, 255);
-      doc.setDrawColor(203, 213, 225);
-      doc.rect(margin + 2, y + 1, 3.5, 3.5, 'S'); // checkbox
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(...TEAL_DARK);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(margin + 1.5, y + 0.6, 3.6, 3.6, 0.6, 0.6, 'FD');
 
-      doc.setTextColor(30, 41, 59);
-      doc.text(qLines, margin + 8, y + 3.8);
-      y += needed;
+        doc.setTextColor(...INK_PRIMARY);
+        putText(qLines, margin + 8.0, y + 3.5);
+        y += needed;
+      }
+      y += 3.5;
     }
-    y += 4;
 
     // =========================================================================
     // 10. METHODOLOGY, REGULATORY SURVEILLANCE & LEGAL DISCLAIMER
     // =========================================================================
-    ensureSpace(28);
-    drawSectionHeader('METHODOLOGY, REGULATORY SURVEILLANCE CITATIONS & LEGAL NOTICE');
-
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
+    doc.setFontSize(6.8);
     const citations = hasGeneticData
       ? 'Sources Consulted: Clinical Pharmacogenetics Implementation Consortium (CPIC Level A Guidelines), PharmGKB Knowledgebase, FDA FAERS Adverse Event Reporting System (US), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), DPWG Dutch Pharmacogenetics Working Group.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.'
       : 'Sources Consulted: FDA FAERS Adverse Event Reporting System (US), openFDA Drug Product Labeling (SPL), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), and peer-reviewed pharmacovigilance disproportionality literature.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.';
-    const cLines = doc.splitTextToSize(citations, contentWidth);
-    doc.text(cLines, margin, y + 4);
-    y += cLines.length * 3.5 + 4;
+    const cLines = splitLines(citations, contentWidth);
+    const citationsH = cLines.length * 3.4 + 4;
+    ensureSpace(citationsH + 18);
+    drawSectionHeader('METHODOLOGY, REGULATORY SURVEILLANCE CITATIONS & LEGAL NOTICE');
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(...INK_MUTED);
+    putText(cLines, margin, y + 2.4);
+    y += citationsH;
 
     // =========================================================================
-    // 11. RUNNING FOOTERS ON ALL PAGES (ZERO-OVERLAP LAYOUT)
+    // 11. RUNNING FOOTERS ON ALL PAGES (CLEAN ZERO-OVERLAP LAYOUT)
     // =========================================================================
     const totalPages = doc.getNumberOfPages();
-    const generatedStamp = `Generated ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-    })}`;
+    const generatedStamp = sanitizePdfText(
+      `Generated ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`
+    );
     for (let i = 1; i <= totalPages; i++) {
       doc.setPage(i);
-      doc.setDrawColor(226, 232, 240);
+      doc.setDrawColor(...BORDER_SUBTLE);
       doc.setLineWidth(0.3);
-      doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
+      doc.line(margin, pageHeight - 11.5, pageWidth - margin, pageHeight - 11.5);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(6.6);
-      doc.setTextColor(148, 163, 184);
-      doc.text('CONFIDENTIAL MEDICAL RECORD • PRESCRIPTION SCREEN', margin, pageHeight - 7);
+      doc.setTextColor(...INK_MUTED);
+      putText('CONFIDENTIAL MEDICAL RECORD  \u00B7  PRESCRIPTION SCREEN', margin, pageHeight - 7);
 
       doc.setFont('helvetica', 'normal');
-      doc.text(`${generatedStamp}  |  `, pageWidth - margin - 18, pageHeight - 7, { align: 'right' });
+      putText(`${generatedStamp}  |  `, pageWidth - margin - 18, pageHeight - 7, { align: 'right' });
 
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 116, 139);
-      doc.text(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: 'right' });
+      doc.setTextColor(...INK_SECONDARY);
+      putText(`Page ${i} of ${totalPages}`, pageWidth - margin, pageHeight - 7, { align: 'right' });
     }
 
     return doc;
+  }
+
+  private hasPsychiatricOrCnsMedication(
+    meds: Medication[],
+    cards: NormalizedRedFlagCard[]
+  ): boolean {
+    const cnsPattern =
+      /ssri|snri|antidepressant|bupropion|wellbutrin|zyban|lexapro|escitalopram|citalopram|celexa|venlafaxine|effexor|desvenlafaxine|pristiq|sertraline|zoloft|fluoxetine|prozac|paroxetine|paxil|duloxetine|cymbalta|fluvoxamine|mirtazapine|trazodone|amitriptyline|vortioxetine|zolpidem|ambien|alprazolam|xanax|clonazepam|klonopin|lorazepam|ativan|diazepam|valium|triazolam|quetiapine|seroquel|aripiprazole|abilify|risperidone|olanzapine|ziprasidone|gabapentin|levetiracetam|topiramate|varenicline|chantix|amphetamine|adderall|methylphenidate|ritalin|atomoxetine|strattera|montelukast|singulair|lithium|lamotrigine/i;
+
+    for (const m of meds) {
+      const hay = `${m.name || ''} ${m.genericName || ''} ${m.indication || ''}`;
+      if (cnsPattern.test(hay)) return true;
+    }
+    for (const c of cards) {
+      const hay = `${c.name || ''} ${c.genericName || ''} ${c.primaryReason || ''}`;
+      if (cnsPattern.test(hay)) return true;
+    }
+    return false;
   }
 
   private getMatchingInteractionSeverities(
@@ -1188,8 +1587,8 @@ export class PdfExportService {
         rawPrimaryReason && (hasGeneticData || !geneticPattern.test(rawPrimaryReason))
           ? rawPrimaryReason
           : useGeneticDefect
-            ? 'Red-flagged due to impaired metabolic clearance and/or adverse event disproportionality.'
-            : 'Red-flagged due to a disproportionately high rate of serious adverse side-effect reports compared to the baseline average.';
+            ? 'Elevated risk due to impaired metabolic clearance and/or adverse event disproportionality.'
+            : 'Disproportionately high rate of serious adverse side-effect reports compared to the baseline average.';
 
       const rawFullExplanation = cs?.fullExplanation || '';
       const safeFullExplanation =
@@ -1334,7 +1733,6 @@ export class PdfExportService {
     const tiles: { gene: string; genotype: string; phenotype: string; isDefective: boolean }[] = [];
     const seen = new Set<string>();
 
-    // Priority 1: Actual laboratory findings (sorted so impaired/altered genes appear first)
     const sortedLabs = [...labFindings].sort((a, b) => {
       const aDef = this.isPhenotypeAltered(a.reportedPhenotype || '') ? 0 : 1;
       const bDef = this.isPhenotypeAltered(b.reportedPhenotype || '') ? 0 : 1;
@@ -1354,7 +1752,6 @@ export class PdfExportService {
       });
     }
 
-    // Priority 2: Defective entries from enzymeMetabolism map
     if (tiles.length === 0 && enzymeMetabolism) {
       for (const entry of Object.values(enzymeMetabolism)) {
         if (!entry.isDefective) continue;
@@ -1370,7 +1767,6 @@ export class PdfExportService {
       }
     }
 
-    // Priority 3: Fallback to dnaFindings (using actual fields present on PatientFriendlyDnaFinding)
     if (tiles.length === 0) {
       for (const df of dnaFindings) {
         const gene = (df.gene || '').trim().toUpperCase();

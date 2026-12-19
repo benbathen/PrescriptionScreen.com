@@ -38,6 +38,12 @@ import {
   PMDA_JADER_DATABASE,
 } from './app/utils/pharmacovigilance-dataset';
 import { calculatePrrDeterministic } from './app/utils/prr-math';
+import {
+  AutocompleteDrugRecord,
+  formatDrugTitleCase,
+  sanitizeDrugSearchQuery,
+  searchLocalMedicationAutocomplete,
+} from './app/utils/medication-autocomplete';
 import type {
   SourceQueryResult,
   ReactionReportingStats,
@@ -666,35 +672,135 @@ app.get('/api/openfda/label', async (req: ExpressRequest, res: ExpressResponse) 
   }
 });
 
-// 2b. Auto-Complete Search
+// 2b. Auto-Complete Search (Curated Catalog + Live Cached openFDA NDC Index)
+const drugAutocompleteCache = new Map<string, { results: AutocompleteDrugRecord[]; timestamp: number }>();
+const DRUG_AUTOCOMPLETE_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const DRUG_AUTOCOMPLETE_CACHE_MAX_SIZE = 250;
+
 app.get('/api/openfda/search-drugs', async (req: ExpressRequest, res: ExpressResponse) => {
-  const q = (req.query['q'] as string)?.trim().toLowerCase();
-  if (!q || q.length < 1) {
+  const rawQ = typeof req.query['q'] === 'string' ? req.query['q'] : '';
+  const cleanQuery = sanitizeDrugSearchQuery(rawQ);
+  const qLower = cleanQuery.toLowerCase();
+
+  if (qLower.length < 2) {
     res.json({ results: [] });
     return;
   }
 
-  const localCatalog = Object.values(PAN_PHARMACOPEIA_DRUGS);
-  const matchedLocal = localCatalog
-    .filter((d) => {
-      const n = d.name.toLowerCase();
-      const g = (d.genericName || '').toLowerCase();
-      const b = (d.brandNames || []).map((x) => x.toLowerCase());
-      return n.includes(q) || g.includes(q) || b.some((brand) => brand.includes(q));
-    })
-    .map((d) => ({
-      id: d.id,
-      name: d.name,
-      genericName: d.genericName,
-      brandNames: d.brandNames,
-      therapeuticClass: d.therapeuticClass,
-      classDisplayName: d.classDisplayName,
-      cypEnzymesInvolved: d.cypEnzymesInvolved,
-      commonIndications: d.commonIndications,
-      source: 'FDA / Clinical Pan-Pharmacopeia',
-    }));
+  const cached = drugAutocompleteCache.get(qLower);
+  if (cached && Date.now() - cached.timestamp < DRUG_AUTOCOMPLETE_CACHE_TTL_MS) {
+    res.json({ results: cached.results });
+    return;
+  }
 
-  res.json({ results: matchedLocal.slice(0, 10) });
+  // 1. Ranked local catalog matches (PAN_PHARMACOPEIA_DRUGS + curated common Rx/OTC drugs)
+  const localMatches = searchLocalMedicationAutocomplete(cleanQuery, 8);
+  const merged: AutocompleteDrugRecord[] = [...localMatches];
+  const seenKeys = new Set<string>();
+  for (const item of localMatches) {
+    seenKeys.add(item.genericName.toLowerCase().trim());
+    for (const b of item.brandNames) {
+      seenKeys.add(b.toLowerCase().trim());
+    }
+  }
+
+  // 2. Live openFDA NDC prefix lookup for complete Rx/OTC medication coverage
+  try {
+    const primaryToken = cleanQuery.split(/\s+/)[0] || cleanQuery;
+    if (primaryToken.length >= 2 && merged.length < 10) {
+      const encodedTerm = encodeURIComponent(primaryToken);
+      const ndcUrl = getFdaUrl(
+        `/drug/ndc.json?search=brand_name:${encodedTerm}*+generic_name:${encodedTerm}*&limit=15`
+      );
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      try {
+        const fdaResp = await fetch(ndcUrl, { signal: controller.signal });
+        if (fdaResp.ok) {
+          const fdaData = (await fdaResp.json()) as {
+            results?: Array<{
+              brand_name?: string;
+              generic_name?: string;
+              pharm_class?: string[];
+              dosage_form?: string;
+            }>;
+          };
+          const rawResults = Array.isArray(fdaData?.results) ? fdaData.results : [];
+          for (const item of rawResults) {
+            if (merged.length >= 12) break;
+            const rawBrand = (item.brand_name || '').trim();
+            const rawGeneric = (item.generic_name || '').trim();
+            if (!rawBrand && !rawGeneric) continue;
+
+            // Keep concise generic/brand names (skip overly long multi-ingredient strings)
+            const brandFormatted = rawBrand ? formatDrugTitleCase(rawBrand) : '';
+            const genericFormatted = rawGeneric ? formatDrugTitleCase(rawGeneric) : brandFormatted;
+            if (genericFormatted.length > 70 && brandFormatted.length > 70) continue;
+
+            const normalizedGeneric = (rawGeneric || rawBrand)
+              .toLowerCase()
+              .replace(/\b(hydrochloride|hcl|sodium|potassium|tartrate|succinate|maleate|fumarate|mesylate|calcium|sulfate|acetate|besylate|er|xr|sr|cr)\b/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            const normalizedBrand = rawBrand.toLowerCase().trim();
+
+            if (
+              (normalizedGeneric && seenKeys.has(normalizedGeneric)) ||
+              (normalizedBrand && seenKeys.has(normalizedBrand))
+            ) {
+              continue;
+            }
+
+            if (normalizedGeneric) seenKeys.add(normalizedGeneric);
+            if (normalizedBrand) seenKeys.add(normalizedBrand);
+
+            const distinctBrand =
+              brandFormatted && brandFormatted.toLowerCase() !== genericFormatted.toLowerCase()
+                ? brandFormatted
+                : '';
+            const displayName = distinctBrand
+              ? `${genericFormatted} (${distinctBrand})`
+              : genericFormatted;
+            const pharmClass =
+              Array.isArray(item.pharm_class) && item.pharm_class[0]
+                ? item.pharm_class[0].replace(/\s*\[[^\]]+\]\s*/g, '').trim()
+                : item.dosage_form
+                  ? formatDrugTitleCase(item.dosage_form)
+                  : 'FDA Registered Medication';
+
+            merged.push({
+              id: `openfda-${(normalizedGeneric || normalizedBrand).replace(/[^a-z0-9]+/g, '-')}`,
+              name: genericFormatted,
+              displayName,
+              genericName: (rawGeneric || rawBrand).toLowerCase(),
+              brandName: distinctBrand,
+              brandNames: distinctBrand ? [distinctBrand] : [],
+              therapeuticClass: 'openfda',
+              classDisplayName: pharmClass,
+              cypEnzymesInvolved: [],
+              commonIndications: [],
+              source: 'openfda',
+            });
+          }
+        }
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  } catch {
+    // Graceful fallback: return local curated catalog matches if openFDA is slow or unavailable
+  }
+
+  const finalResults = merged.slice(0, 12);
+  if (drugAutocompleteCache.size >= DRUG_AUTOCOMPLETE_CACHE_MAX_SIZE) {
+    const oldestKey = drugAutocompleteCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      drugAutocompleteCache.delete(oldestKey);
+    }
+  }
+  drugAutocompleteCache.set(qLower, { results: finalResults, timestamp: Date.now() });
+
+  res.json({ results: finalResults });
 });
 
 // 3. Drug Interaction Check

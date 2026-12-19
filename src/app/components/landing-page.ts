@@ -15,9 +15,12 @@ import {
 import { isPlatformBrowser } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
-import { DrugInteractionService } from '../services/drug-interaction.service';
 import { AnalyticsService } from '../services/analytics.service';
 import { PRICING_CONFIG } from '../config/pricing.config';
+import {
+  AutocompleteDrugRecord,
+  searchLocalMedicationAutocomplete,
+} from '../utils/medication-autocomplete';
 
 export interface LandingMedicationEntry {
   name: string;
@@ -28,6 +31,7 @@ export interface LandingMedicationEntry {
 export type DemoScenarioId = 'polypharmacy' | 'pgx' | 'visit_prep';
 
 interface MedicationSuggestion {
+  key: string;
   label: string;
   genericName: string;
   brandSummary: string;
@@ -249,9 +253,9 @@ interface MedicationSuggestion {
                     </label>
                     <div class="relative">
                       <input
+                        #heroMedInput
                         id="hero-med-input"
                         type="text"
-                        [value]="medQuery()"
                         (input)="onMedQueryInput($event)"
                         (keydown)="onMedInputKeydown($event)"
                         (focus)="onMedInputFocus()"
@@ -259,22 +263,22 @@ interface MedicationSuggestion {
                         role="combobox"
                         autocomplete="off"
                         aria-autocomplete="list"
-                        [attr.aria-expanded]="showSuggestions() && suggestions().length > 0"
+                        [attr.aria-expanded]="showSuggestions() && (suggestions().length > 0 || isSearchingOpenFda())"
                         aria-controls="hero-med-suggestions"
                         [attr.aria-activedescendant]="activeSuggestionIndex() >= 0 ? 'hero-med-opt-' + activeSuggestionIndex() : null"
-                        placeholder="e.g., Escitalopram, Lexapro, Lisinopril, Warfarin..."
+                        placeholder="e.g., Effexor, Escitalopram, Lexapro, Lisinopril, Warfarin..."
                         class="w-full min-h-[46px] pl-10 pr-4 py-2 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20" />
                       <mat-icon class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xl pointer-events-none">search</mat-icon>
                     </div>
 
                     <!-- Autocomplete Dropdown -->
-                    @if (showSuggestions() && (suggestions().length > 0 || isSearchingOpenFda())) {
+                    @if (showSuggestions() && (suggestions().length > 0 || isSearchingOpenFda() || (medQuery().trim().length >= 2 && hasCompletedSearch()))) {
                       <ul
                         id="hero-med-suggestions"
                         role="listbox"
                         aria-label="Medication suggestions"
                         class="absolute left-0 right-0 mt-1.5 z-30 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-md divide-y divide-slate-100">
-                        @for (opt of suggestions(); track opt.label + opt.genericName; let idx = $index) {
+                        @for (opt of suggestions(); track opt.key; let idx = $index) {
                           <li
                             [id]="'hero-med-opt-' + idx"
                             role="option"
@@ -289,14 +293,26 @@ interface MedicationSuggestion {
                               }
                             </div>
                             <span class="text-xs font-medium text-slate-500 shrink-0">
-                              {{ opt.source === 'catalog' ? 'Supported Rule Set' : 'FDA Index' }}
+                              {{ opt.source === 'catalog' ? 'Clinical Catalog' : 'FDA Index' }}
                             </span>
                           </li>
                         }
                         @if (isSearchingOpenFda()) {
                           <li class="px-4 py-2.5 text-xs text-slate-500 flex items-center gap-2">
                             <mat-icon class="text-sm animate-spin text-teal-700">progress_activity</mat-icon>
-                            <span>Checking openFDA drug names...</span>
+                            <span>Searching FDA medication index...</span>
+                          </li>
+                        } @else if (suggestions().length === 0 && medQuery().trim().length >= 2) {
+                          <li
+                            role="option"
+                            aria-selected="false"
+                            (mousedown)="selectCustomTypedMedication($event)"
+                            class="px-4 py-3 cursor-pointer flex items-center justify-between gap-3 min-h-[44px] bg-white hover:bg-slate-50 text-slate-800">
+                            <div class="min-w-0">
+                              <div class="text-sm font-semibold truncate">Add "{{ medQuery().trim() }}"</div>
+                              <div class="text-xs text-slate-500 truncate">No exact match found — use your entered medication name</div>
+                            </div>
+                            <span class="text-xs font-semibold text-teal-700 shrink-0">Add</span>
                           </li>
                         }
                       </ul>
@@ -310,10 +326,11 @@ interface MedicationSuggestion {
                         Dosage <span class="font-normal text-slate-500">(Optional)</span>
                       </label>
                       <input
+                        #heroDosageInput
                         id="hero-dosage-input"
                         type="text"
-                        [value]="dosageInput()"
                         (input)="onDosageInput($event)"
+                        (blur)="onDosageBlur()"
                         (keydown.enter)="addCurrentMedication()"
                         placeholder="e.g., 10 mg daily"
                         class="w-full min-h-[46px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-hidden focus:border-teal-700 focus:ring-2 focus:ring-teal-700/20" />
@@ -959,7 +976,6 @@ interface MedicationSuggestion {
 })
 export class LandingPage implements OnInit, OnDestroy {
   private readonly platformId = inject(PLATFORM_ID);
-  private readonly dis = inject(DrugInteractionService);
   private readonly analytics = inject(AnalyticsService);
 
   readonly pricing = PRICING_CONFIG;
@@ -977,6 +993,16 @@ export class LandingPage implements OnInit, OnDestroy {
   readonly activeSuggestionIndex = signal<number>(-1);
   readonly openFdaSuggestions = signal<MedicationSuggestion[]>([]);
   readonly isSearchingOpenFda = signal<boolean>(false);
+  readonly hasCompletedSearch = signal<boolean>(false);
+
+  private readonly heroMedInputRef = viewChild<ElementRef<HTMLInputElement>>('heroMedInput');
+  private readonly heroDosageInputRef = viewChild<ElementRef<HTMLInputElement>>('heroDosageInput');
+  private rawMedInputValue = '';
+  private rawDosageInputValue = '';
+  private readonly medSearchDebounceMs = 600;
+  private readonly dosageDebounceMs = 550;
+  private openFdaAbortController: AbortController | null = null;
+  private openFdaRequestSeq = 0;
 
   // UI state
   readonly mobileMenuOpen = signal<boolean>(false);
@@ -1053,43 +1079,45 @@ export class LandingPage implements OnInit, OnDestroy {
     },
   ];
 
-  private openFdaDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private medInputDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private dosageDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private blurHideTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly suggestions = computed<MedicationSuggestion[]>(() => {
-    const q = this.medQuery().trim().toLowerCase();
+    const q = this.medQuery().trim();
     if (q.length < 2) return [];
 
-    const localCatalog = Object.values(this.dis.drugCatalog());
-    const localMatches: MedicationSuggestion[] = [];
-    const seen = new Set<string>();
+    const localRecords = searchLocalMedicationAutocomplete(q, 8);
+    const merged: MedicationSuggestion[] = [];
+    const seenKeys = new Set<string>();
 
-    for (const drug of localCatalog) {
-      const nameLower = drug.name.toLowerCase();
-      const genLower = drug.genericName.toLowerCase();
-      const brandMatch = drug.brandNames.some((b) => b.toLowerCase().includes(q));
-      if (nameLower.includes(q) || genLower.includes(q) || brandMatch) {
-        seen.add(genLower);
-        const brands = drug.brandNames.slice(0, 3).join(', ');
-        localMatches.push({
-          label: drug.name,
-          genericName: drug.genericName,
-          brandSummary: brands ? `Brand names: ${brands} · ${drug.classDisplayName}` : drug.classDisplayName,
-          source: 'catalog',
-        });
-      }
-      if (localMatches.length >= 6) break;
+    for (const drug of localRecords) {
+      const normGen = drug.genericName.toLowerCase().trim();
+      const key = `catalog:${normGen}`;
+      if (seenKeys.has(normGen)) continue;
+      seenKeys.add(normGen);
+
+      const brands = drug.brandNames.slice(0, 3).join(', ');
+      merged.push({
+        key,
+        label: drug.displayName,
+        genericName: normGen,
+        brandSummary: brands ? `Brand names: ${brands} · ${drug.classDisplayName}` : drug.classDisplayName,
+        source: 'catalog',
+      });
     }
 
     for (const fda of this.openFdaSuggestions()) {
-      const key = fda.genericName.toLowerCase();
-      if (!seen.has(key) && localMatches.length < 10) {
-        seen.add(key);
-        localMatches.push(fda);
-      }
+      const normGen = fda.genericName.toLowerCase().trim();
+      const normLabel = fda.label.toLowerCase().trim();
+      if (seenKeys.has(normGen) || seenKeys.has(normLabel)) continue;
+      if (merged.length >= 10) break;
+      seenKeys.add(normGen);
+      seenKeys.add(normLabel);
+      merged.push(fda);
     }
 
-    return localMatches;
+    return merged;
   });
 
   constructor() {
@@ -1113,8 +1141,10 @@ export class LandingPage implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    if (this.openFdaDebounceTimer) clearTimeout(this.openFdaDebounceTimer);
+    if (this.medInputDebounceTimer) clearTimeout(this.medInputDebounceTimer);
+    if (this.dosageDebounceTimer) clearTimeout(this.dosageDebounceTimer);
     if (this.blurHideTimer) clearTimeout(this.blurHideTimer);
+    if (this.openFdaAbortController) this.openFdaAbortController.abort();
   }
 
   onEscapePressed(): void {
@@ -1196,28 +1226,84 @@ export class LandingPage implements OnInit, OnDestroy {
 
   onMedQueryInput(event: Event): void {
     const val = (event.target as HTMLInputElement).value;
-    this.medQuery.set(val);
+    this.rawMedInputValue = val;
     this.checkerMessage.set(null);
     this.activeSuggestionIndex.set(-1);
-    this.showSuggestions.set(val.trim().length >= 2);
-    this.scheduleOpenFdaSearch(val.trim());
+
+    if (this.medInputDebounceTimer) {
+      clearTimeout(this.medInputDebounceTimer);
+      this.medInputDebounceTimer = null;
+    }
+    if (this.openFdaAbortController) {
+      this.openFdaAbortController.abort();
+      this.openFdaAbortController = null;
+    }
+
+    const trimmed = val.trim();
+    if (trimmed.length < 2) {
+      this.medQuery.set(val);
+      this.openFdaSuggestions.set([]);
+      this.isSearchingOpenFda.set(false);
+      this.hasCompletedSearch.set(false);
+      this.showSuggestions.set(false);
+      return;
+    }
+
+    // Wait for the user to pause typing before updating suggestions and hitting the FDA autocomplete API
+    this.hasCompletedSearch.set(false);
+    this.isSearchingOpenFda.set(false);
+    this.medInputDebounceTimer = setTimeout(() => {
+      this.medQuery.set(this.rawMedInputValue);
+      const activeQuery = this.rawMedInputValue.trim();
+      if (activeQuery.length < 2) {
+        this.showSuggestions.set(false);
+        return;
+      }
+      this.showSuggestions.set(true);
+      void this.fetchOpenFdaSuggestions(activeQuery);
+    }, this.medSearchDebounceMs);
   }
 
   onDosageInput(event: Event): void {
-    this.dosageInput.set((event.target as HTMLInputElement).value);
+    const val = (event.target as HTMLInputElement).value;
+    this.rawDosageInputValue = val;
+    if (this.dosageDebounceTimer) {
+      clearTimeout(this.dosageDebounceTimer);
+    }
+    this.dosageDebounceTimer = setTimeout(() => {
+      this.dosageInput.set(this.rawDosageInputValue);
+    }, this.dosageDebounceMs);
+  }
+
+  onDosageBlur(): void {
+    if (this.dosageDebounceTimer) {
+      clearTimeout(this.dosageDebounceTimer);
+      this.dosageDebounceTimer = null;
+    }
+    const liveDosage = this.heroDosageInputRef()?.nativeElement.value ?? this.rawDosageInputValue;
+    this.rawDosageInputValue = liveDosage;
+    this.dosageInput.set(liveDosage);
   }
 
   onMedInputFocus(): void {
-    if (this.blurHideTimer) clearTimeout(this.blurHideTimer);
-    if (this.medQuery().trim().length >= 2) {
+    if (this.blurHideTimer) {
+      clearTimeout(this.blurHideTimer);
+      this.blurHideTimer = null;
+    }
+    const liveVal = (this.heroMedInputRef()?.nativeElement.value ?? this.rawMedInputValue).trim();
+    if (liveVal.length >= 2) {
+      this.medQuery.set(this.heroMedInputRef()?.nativeElement.value ?? this.rawMedInputValue);
       this.showSuggestions.set(true);
+      if (this.suggestions().length === 0 && !this.isSearchingOpenFda()) {
+        void this.fetchOpenFdaSuggestions(liveVal);
+      }
     }
   }
 
   onMedInputBlur(): void {
     this.blurHideTimer = setTimeout(() => {
       this.showSuggestions.set(false);
-    }, 180);
+    }, 220);
   }
 
   onMedInputKeydown(event: KeyboardEvent): void {
@@ -1254,59 +1340,139 @@ export class LandingPage implements OnInit, OnDestroy {
     this.applySuggestion(opt);
   }
 
-  private applySuggestion(opt: MedicationSuggestion): void {
-    this.addMedicationItem({
-      name: opt.label,
-      dosage: this.dosageInput().trim(),
-      genericName: opt.genericName,
-    });
+  selectCustomTypedMedication(event: MouseEvent): void {
+    event.preventDefault();
+    this.addCurrentMedication();
+  }
+
+  private clearCheckerInputs(): void {
+    if (this.medInputDebounceTimer) {
+      clearTimeout(this.medInputDebounceTimer);
+      this.medInputDebounceTimer = null;
+    }
+    if (this.dosageDebounceTimer) {
+      clearTimeout(this.dosageDebounceTimer);
+      this.dosageDebounceTimer = null;
+    }
+    if (this.openFdaAbortController) {
+      this.openFdaAbortController.abort();
+      this.openFdaAbortController = null;
+    }
+    this.rawMedInputValue = '';
+    this.rawDosageInputValue = '';
     this.medQuery.set('');
     this.dosageInput.set('');
     this.openFdaSuggestions.set([]);
+    this.isSearchingOpenFda.set(false);
+    this.hasCompletedSearch.set(false);
     this.showSuggestions.set(false);
     this.activeSuggestionIndex.set(-1);
+
+    const medEl = this.heroMedInputRef()?.nativeElement;
+    if (medEl) medEl.value = '';
+    const dosageEl = this.heroDosageInputRef()?.nativeElement;
+    if (dosageEl) dosageEl.value = '';
   }
 
-  private scheduleOpenFdaSearch(query: string): void {
-    if (this.openFdaDebounceTimer) clearTimeout(this.openFdaDebounceTimer);
-    if (!isPlatformBrowser(this.platformId) || query.length < 3) {
+  private getLiveMedInputValue(): string {
+    return (this.heroMedInputRef()?.nativeElement.value ?? this.rawMedInputValue ?? this.medQuery()).trim();
+  }
+
+  private getLiveDosageInputValue(): string {
+    return (this.heroDosageInputRef()?.nativeElement.value ?? this.rawDosageInputValue ?? this.dosageInput()).trim();
+  }
+
+  private applySuggestion(opt: MedicationSuggestion): void {
+    this.addMedicationItem({
+      name: opt.label,
+      dosage: this.getLiveDosageInputValue(),
+      genericName: opt.genericName,
+    });
+    this.clearCheckerInputs();
+  }
+
+  private async fetchOpenFdaSuggestions(query: string): Promise<void> {
+    if (!isPlatformBrowser(this.platformId) || query.length < 2) {
       this.openFdaSuggestions.set([]);
       this.isSearchingOpenFda.set(false);
+      this.hasCompletedSearch.set(true);
       return;
     }
+
+    if (this.openFdaAbortController) {
+      this.openFdaAbortController.abort();
+    }
+    const controller = new AbortController();
+    this.openFdaAbortController = controller;
+    const reqId = ++this.openFdaRequestSeq;
+
     this.isSearchingOpenFda.set(true);
-    this.openFdaDebounceTimer = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/openfda/search-drugs?q=${encodeURIComponent(query)}`);
-        if (!res.ok) {
-          this.openFdaSuggestions.set([]);
-          return;
-        }
-        const data = await res.json();
-        const rawList: Array<{ genericName?: string; brandName?: string; displayName?: string }> =
-          Array.isArray(data?.results) ? data.results : [];
-        const mapped: MedicationSuggestion[] = rawList.slice(0, 6).map((item) => {
-          const gen = (item.genericName || item.displayName || '').trim();
-          const brand = (item.brandName || '').trim();
-          const label = brand && brand.toLowerCase() !== gen.toLowerCase() ? `${gen} (${brand})` : gen || brand;
-          return {
-            label: label.replace(/\b\w/g, (c) => c.toUpperCase()),
-            genericName: gen.toLowerCase() || brand.toLowerCase(),
-            brandSummary: brand ? `Brand: ${brand}` : 'openFDA Registered Drug',
-            source: 'openfda' as const,
-          };
-        }).filter((m) => Boolean(m.label));
-        this.openFdaSuggestions.set(mapped);
-      } catch {
+    try {
+      const res = await fetch(`/api/openfda/search-drugs?q=${encodeURIComponent(query)}`, {
+        signal: controller.signal,
+      });
+      if (reqId !== this.openFdaRequestSeq) return;
+
+      if (!res.ok) {
         this.openFdaSuggestions.set([]);
-      } finally {
-        this.isSearchingOpenFda.set(false);
+        return;
       }
-    }, 260);
+
+      const data = (await res.json()) as { results?: Array<Partial<AutocompleteDrugRecord>> };
+      if (reqId !== this.openFdaRequestSeq) return;
+
+      const rawList = Array.isArray(data?.results) ? data.results : [];
+      const mapped: MedicationSuggestion[] = [];
+      const seenKeys = new Set<string>();
+
+      for (const item of rawList.slice(0, 10)) {
+        const gen = (item.genericName || item.name || '').trim();
+        const brands = Array.isArray(item.brandNames)
+          ? item.brandNames.filter((b): b is string => Boolean(b && b.trim()))
+          : [];
+        const primaryBrand = (item.brandName || brands[0] || '').trim();
+        const label = (
+          item.displayName ||
+          (primaryBrand && gen && primaryBrand.toLowerCase() !== gen.toLowerCase()
+            ? `${item.name || gen} (${primaryBrand})`
+            : item.name || gen || primaryBrand)
+        ).trim();
+
+        if (!label) continue;
+        const normGeneric = (gen || label).toLowerCase().trim();
+        const dedupKey = `${item.source || 'openfda'}:${normGeneric}:${label.toLowerCase()}`;
+        if (seenKeys.has(dedupKey)) continue;
+        seenKeys.add(dedupKey);
+
+        const brandSummary = brands.length > 0
+          ? `Brand: ${brands.slice(0, 3).join(', ')}${item.classDisplayName ? ` · ${item.classDisplayName}` : ''}`
+          : item.classDisplayName || 'openFDA Registered Medication';
+
+        mapped.push({
+          key: dedupKey,
+          label,
+          genericName: normGeneric,
+          brandSummary,
+          source: item.source === 'catalog' ? 'catalog' : 'openfda',
+        });
+      }
+
+      this.openFdaSuggestions.set(mapped);
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      if (reqId === this.openFdaRequestSeq) {
+        this.openFdaSuggestions.set([]);
+      }
+    } finally {
+      if (reqId === this.openFdaRequestSeq) {
+        this.isSearchingOpenFda.set(false);
+        this.hasCompletedSearch.set(true);
+      }
+    }
   }
 
   addCurrentMedication(): void {
-    const raw = this.medQuery().trim();
+    const raw = this.getLiveMedInputValue();
     if (!raw) {
       this.checkerMessage.set('Please type a medication name (for example, Escitalopram or Lisinopril) before clicking Add.');
       return;
@@ -1317,12 +1483,9 @@ export class LandingPage implements OnInit, OnDestroy {
     }
     this.addMedicationItem({
       name: raw,
-      dosage: this.dosageInput().trim(),
+      dosage: this.getLiveDosageInputValue(),
     });
-    this.medQuery.set('');
-    this.dosageInput.set('');
-    this.openFdaSuggestions.set([]);
-    this.showSuggestions.set(false);
+    this.clearCheckerInputs();
   }
 
   quickAddMedication(name: string): void {
@@ -1347,18 +1510,16 @@ export class LandingPage implements OnInit, OnDestroy {
 
   clearAllMedications(): void {
     this.medications.set([]);
-    this.medQuery.set('');
-    this.dosageInput.set('');
+    this.clearCheckerInputs();
     this.checkerMessage.set(null);
   }
 
   submitFreeCheck(): void {
     // If user typed a medication and clicked Check without hitting Add first, include it automatically
-    const pendingName = this.medQuery().trim();
+    const pendingName = this.getLiveMedInputValue();
     if (pendingName.length >= 2 && pendingName.length <= 100) {
-      this.addMedicationItem({ name: pendingName, dosage: this.dosageInput().trim() });
-      this.medQuery.set('');
-      this.dosageInput.set('');
+      this.addMedicationItem({ name: pendingName, dosage: this.getLiveDosageInputValue() });
+      this.clearCheckerInputs();
     }
 
     const list = this.medications();
@@ -1416,19 +1577,21 @@ export class LandingPage implements OnInit, OnDestroy {
 
     doc.setFillColor(15, 23, 42);
     doc.roundedRect(margin, y, contentWidth, 26, 2.5, 2.5, 'F');
+    doc.setFillColor(20, 184, 166);
+    doc.roundedRect(margin, y, 2.6, 26, 1.2, 1.2, 'F');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(94, 234, 212);
-    doc.text('FICTIONAL SAMPLE PACKET — NO REAL PATIENT DATA', margin + 5, y + 7.5);
+    doc.text('FICTIONAL SAMPLE PACKET - NO REAL PATIENT DATA', margin + 6.5, y + 7.5);
 
     doc.setFontSize(13);
     doc.setTextColor(255, 255, 255);
-    doc.text('Physician Discussion Packet (Sample Layout)', margin + 5, y + 15.5);
+    doc.text('Physician Discussion Packet (Sample Layout)', margin + 6.5, y + 15.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(203, 213, 225);
-    doc.text('Prescription Screen • CPIC Guidelines & openFDA FAERS Reference Summary', margin + 5, y + 21.5);
+    doc.text('Prescription Screen \u00B7 CPIC Guidelines & openFDA FAERS Reference Summary', margin + 6.5, y + 21.5);
     y += 32;
 
     doc.setFillColor(248, 250, 252);
@@ -1437,12 +1600,12 @@ export class LandingPage implements OnInit, OnDestroy {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(15, 23, 42);
-    doc.text('Fictional Example Patient: Jordan M. Sample (Synthetic Demonstration)', margin + 4, y + 7);
+    doc.text('Fictional Example Patient: Jordan M. Sample (Synthetic Demonstration)', margin + 4.5, y + 7);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
-    doc.text('Reviewed Medications: Escitalopram 10 mg daily, Bupropion 150 mg daily, Simvastatin 20 mg daily', margin + 4, y + 13.5);
-    doc.text('Optional PGx Profile (Fictional): CYP2C19 *1/*2 (Intermediate) • CYP2D6 *4/*41 • CYP2B6 *1/*6', margin + 4, y + 19.5);
+    doc.text('Reviewed Medications: Escitalopram 10 mg daily, Bupropion 150 mg daily, Simvastatin 20 mg daily', margin + 4.5, y + 13.5);
+    doc.text('Optional PGx Profile (Fictional): CYP2C19 *1/*2 (Intermediate) \u00B7 CYP2D6 *4/*41 \u00B7 CYP2B6 *1/*6', margin + 4.5, y + 19.5);
     y += 30;
 
     doc.setFont('helvetica', 'bold');
@@ -1452,27 +1615,29 @@ export class LandingPage implements OnInit, OnDestroy {
     y += 6;
 
     doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(185, 28, 28);
-    doc.roundedRect(margin, y, contentWidth, 32, 2, 2, 'FD');
+    doc.setDrawColor(252, 165, 165);
+    doc.roundedRect(margin, y, contentWidth, 34, 2, 2, 'FD');
+    doc.setFillColor(185, 28, 28);
+    doc.roundedRect(margin, y, 2.2, 34, 1, 1, 'F');
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.8);
     doc.setTextColor(153, 27, 27);
-    doc.text('Escitalopram (Lexapro) — CYP2C19 Guideline & Interaction Consideration', margin + 4, y + 7);
+    doc.text('Escitalopram (Lexapro) - CYP2C19 Guideline & Interaction Consideration', margin + 6, y + 7.5);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(51, 65, 85);
     doc.text(
       doc.splitTextToSize(
         'Published CPIC guidelines note altered CYP2C19 metabolism can affect systemic escitalopram exposure. Co-prescribing bupropion (a CYP2D6 inhibitor) warrants reviewing combined clearance pathways with a prescriber.',
-        contentWidth - 8
+        contentWidth - 10
       ),
-      margin + 4,
-      y + 13
+      margin + 6,
+      y + 13.5
     );
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 118, 110);
-    doc.text('Source: CPIC SSRI Guideline (cpicpgx.org) & openFDA FAERS reporting summary.', margin + 4, y + 27);
-    y += 38;
+    doc.text('Source: CPIC SSRI Guideline (cpicpgx.org) & openFDA FAERS reporting summary.', margin + 6, y + 28.5);
+    y += 40;
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
