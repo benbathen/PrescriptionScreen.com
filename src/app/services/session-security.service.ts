@@ -9,8 +9,8 @@ export class SessionSecurityService {
   private readonly platformId = inject(PLATFORM_ID);
   private readonly auditLog = inject(AuditLogService);
 
-  readonly TIMEOUT_SECONDS = 15 * 60; // 15 minutes per HIPAA § 164.312(a)(2)(iii)
-  readonly WARNING_THRESHOLD_SECONDS = 2 * 60; // 2 minutes warning
+  readonly TIMEOUT_SECONDS = 60 * 60; // 60-minute silent local inactivity auto-lock
+  readonly WARNING_THRESHOLD_SECONDS = 0; // Silent timeout without an anxiety-inducing countdown banner
 
   readonly timeRemainingSeconds = signal<number>(this.TIMEOUT_SECONDS);
   readonly isSessionLocked = signal<boolean>(false);
@@ -19,10 +19,7 @@ export class SessionSecurityService {
   private intervalId: ReturnType<typeof setInterval> | null = null;
   private lastActivityTimestamp = Date.now();
 
-  readonly isWarningShown = computed(() => {
-    const rem = this.timeRemainingSeconds();
-    return rem <= this.WARNING_THRESHOLD_SECONDS && rem > 0 && !this.isSessionLocked();
-  });
+  readonly isWarningShown = computed(() => false);
 
   readonly formattedTimeRemaining = computed(() => {
     const totalSec = Math.max(0, this.timeRemainingSeconds());

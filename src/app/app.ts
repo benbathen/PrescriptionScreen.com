@@ -84,7 +84,7 @@ import { HipaaPrivacyService } from './services/hipaa-privacy.service';
 import { AuditLogService } from './services/audit-log.service';
 import { SessionSecurityService } from './services/session-security.service';
 import { PaymentService } from './services/payment.service';
-import { AnalyticsService } from './services/analytics.service';
+import { AnalyticsService, type CheckoutCtaLocation } from './services/analytics.service';
 import { PRICING_CONFIG } from './config/pricing.config';
 import {
   LandingPage,
@@ -267,6 +267,7 @@ export class App implements OnInit {
   readonly expandedFindings = signal<Record<string, boolean>>({});
   readonly showSideEffectPatterns = signal<boolean>(false);
   readonly showDoctorReportModal = signal<boolean>(false);
+  readonly showSampleReportModal = signal<boolean>(false);
   readonly doctorReportViewMode = signal<'full_dossier' | 'patient_summary'>('full_dossier');
   readonly reportCopySuccess = signal<boolean>(false);
   readonly isGeneratingPdf = signal<boolean>(false);
@@ -276,9 +277,10 @@ export class App implements OnInit {
 
   // Quick medicine addition fields for patient flow (Step 1)
   readonly quickMedName = signal<string>('');
-  readonly quickMedDose = signal<string>('20 mg');
+  readonly quickMedDose = signal<string>('');
   readonly quickMedFreq = signal<string>('Once daily');
   readonly quickMedForm = signal<MedicationFormType>('pill');
+  readonly showOptionalMedDetails = signal<boolean>(false);
   readonly availableMedForms: { type: MedicationFormType; label: string; icon: string }[] = [
     { type: 'pill', label: 'Pill', icon: 'medication' },
     { type: 'capsule', label: 'Capsule', icon: 'radio_button_checked' },
@@ -1273,6 +1275,44 @@ export class App implements OnInit {
     );
   });
 
+  readonly step3SafetySummary = computed(() => {
+    const dna = this.patientDnaFindings();
+    const inter = this.patientInteractionFindings();
+    const prr = this.patientPrrOnlyFindings();
+
+    const highDnaCount = dna.filter((f) => {
+      const risk = this.getRiskScoreByName(f.medicineName, f.genericName);
+      return risk.isDualMetabolicAdrContraindicated || risk.score >= 7;
+    }).length;
+    const highInterCount = inter.filter((i) => this.getInteractionRiskScore(i).score >= 7).length;
+    const highPrrCount = prr.filter(
+      (p) => this.getRiskScoreByName(p.medicineName, p.genericName).score >= 7
+    ).length;
+
+    const totalAlerts = dna.length + inter.length + prr.length;
+    const highRiskCount = highDnaCount + highInterCount + highPrrCount;
+    const cautionCount = Math.max(0, totalAlerts - highRiskCount);
+
+    let unlockedSlot: 'dna' | 'interaction' | 'prr' | null = null;
+    if (dna.length > 0) {
+      unlockedSlot = 'dna';
+    } else if (inter.length > 0) {
+      unlockedSlot = 'interaction';
+    } else if (prr.length > 0) {
+      unlockedSlot = 'prr';
+    }
+
+    const lockedFindingsCount = Math.max(0, totalAlerts - (unlockedSlot ? 1 : 0));
+
+    return {
+      totalAlerts,
+      highRiskCount,
+      cautionCount,
+      unlockedSlot,
+      lockedFindingsCount,
+    };
+  });
+
   getRiskScoreByName(name: string, genericName?: string): MedicationRiskAssessment {
     const lower = (name || '').toLowerCase();
     const matched = this.currentMedications().find(
@@ -1553,10 +1593,24 @@ export class App implements OnInit {
     return getMedicationVisualInfo(med);
   }
 
+  toggleOptionalMedDetails() {
+    this.showOptionalMedDetails.update((v) => !v);
+  }
+
+  openSampleReportModal() {
+    this.showSampleReportModal.set(true);
+    this.analytics.trackSampleReportPreviewOpened();
+  }
+
+  closeSampleReportModal() {
+    this.showSampleReportModal.set(false);
+  }
+
   selectQuickMed(name: string, dose: string, form: MedicationFormType = 'pill') {
     this.quickMedName.set(name);
     this.quickMedDose.set(dose);
     this.quickMedForm.set(form);
+    this.quickAddMedicine('quick_suggestion');
   }
 
   keepSessionActive() {
@@ -1587,15 +1641,15 @@ export class App implements OnInit {
     this.auditLog.clearLogs();
   }
 
-  quickAddMedicine() {
+  quickAddMedicine(entryMethod: 'manual' | 'quick_suggestion' = 'manual') {
     const name = this.quickMedName().trim();
     if (!name) return;
-    const formType = this.quickMedForm();
+    const formType = this.quickMedForm() || 'pill';
     const newMed: UserConfirmedMedication = {
       id: 'med-' + Date.now(),
       name: name,
       genericName: name,
-      dose: this.quickMedDose().trim() || 'Standard dose',
+      dose: this.quickMedDose().trim() || 'Unspecified',
       frequency: this.quickMedFreq().trim() || 'Once daily',
       route: formType === 'inhaler' ? 'Inhalation' : formType === 'cream' ? 'Topical' : formType === 'injection' ? 'Subcutaneous' : 'Oral',
       indication: 'Patient entered',
@@ -1605,7 +1659,10 @@ export class App implements OnInit {
     };
     this.pgx.addMedication(newMed);
     this.quickMedName.set('');
+    this.quickMedDose.set('');
+    this.quickMedForm.set('pill');
     this.syncPatientToAllServices();
+    this.analytics.trackMedicationAdded(entryMethod);
     this.auditLog.recordEvent(
       'RECORD_MUTATED',
       `Medication "${newMed.name}" added to patient records.`,
@@ -1949,13 +2006,13 @@ export class App implements OnInit {
   }
 
   /**
-   * Initiates Stripe Checkout ($20.00 USD) using strictly anonymous metadata (ZERO PHI).
+   * Initiates Stripe Checkout using strictly anonymous metadata (ZERO PHI).
    */
-  proceedToStripeCheckout() {
+  proceedToStripeCheckout(ctaLocation: CheckoutCtaLocation = 'unknown') {
     // Persist screening data locally before redirecting to Stripe Checkout
     this.pgx.persistClinicalSessionSnapshotNow();
     const anonymousReportHash = this.computeAnonymousReportHash();
-    void this.payment.proceedToCheckout(anonymousReportHash);
+    void this.payment.proceedToCheckout(anonymousReportHash, ctaLocation);
   }
 
   /**
@@ -1972,8 +2029,8 @@ export class App implements OnInit {
     }
   }
 
-  openStripePurchaseModal() {
-    this.payment.openPurchaseModal();
+  openStripePurchaseModal(ctaLocation: CheckoutCtaLocation = 'unknown') {
+    this.payment.openPurchaseModal(ctaLocation);
   }
 
   closeStripePurchaseModal() {

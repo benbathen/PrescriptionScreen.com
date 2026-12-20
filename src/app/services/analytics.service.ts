@@ -18,6 +18,8 @@ export type ConversionEventName =
 
 export type CheckoutCtaLocation =
   | 'sidebar_card'
+  | 'step3_paywall_card'
+  | 'sample_preview_modal'
   | 'step4_panel'
   | 'doctor_report_header'
   | 'doctor_report_banner'
@@ -170,7 +172,29 @@ export class AnalyticsService {
   }
 
   /**
-   * Fires GA4 'view_item' when a user opens the $20 purchase modal / preview gate.
+   * Fires a zero-PHI GA4 funnel event when a visitor adds a medication in Step 1.
+   * Never transmits medication names, dosages, or clinical details.
+   */
+  trackMedicationAdded(entryMethod: 'manual' | 'quick_suggestion' = 'manual'): void {
+    this.sendGtagEvent('medication_added', {
+      event_category: 'funnel',
+      entry_method: entryMethod,
+    });
+  }
+
+  /**
+   * Fires a zero-PHI GA4 funnel event when a visitor opens the Sample Report Preview modal.
+   */
+  trackSampleReportPreviewOpened(): void {
+    this.sendGtagEvent('sample_report_preview_opened', {
+      event_category: 'funnel',
+      currency: 'USD',
+      value: PRICING_CONFIG.amountDollars,
+    });
+  }
+
+  /**
+   * Fires GA4 'view_item' when a user opens the purchase modal / preview gate.
    */
   trackCheckoutModalViewed(ctaLocation: CheckoutCtaLocation = 'unknown'): void {
     this.sendGtagEvent('view_item', {

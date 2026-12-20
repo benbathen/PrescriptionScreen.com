@@ -212,7 +212,7 @@ export class PaymentService {
     this.stopPendingReturnWatcher();
     if (!silent) {
       this.paymentSuccessMessage.set(
-        'Payment verified ($20.00 USD). Your complete Personalized Medication Report and printable Physician Discussion Packet are ready to download.'
+        `Payment verified (${this.PRICE_DISPLAY}). Your complete Personalized Medication Report and printable Physician Discussion Packet are ready to download.`
       );
     }
   }
@@ -449,7 +449,7 @@ export class PaymentService {
       if (this.isEmbeddedIframe() && this.isExternalStripeCheckoutUrl(data.url)) {
         this.checkoutUrl.set(data.url);
         this.checkoutNotice.set(
-          'Your secure Stripe Checkout session ($20.00 USD) is ready. Click below to complete payment in a new browser tab, then return here to unlock your report.'
+          `Your secure Stripe Checkout session (${this.PRICE_DISPLAY}) is ready. Click below to complete payment in a new browser tab, then return here to unlock your report.`
         );
         this.showPurchaseModal.set(true);
         this.isRedirectingToCheckout.set(false);
@@ -556,7 +556,7 @@ export class PaymentService {
   unlockReportForTesting(): void {
     if (!this.stripeConfig()?.devSimulationAllowed) {
       this.paymentErrorMessage.set(
-        'Simulated test unlocks are disabled. Please complete Stripe Checkout ($20.00 USD) to unlock your personalized report.'
+        `Simulated test unlocks are disabled. Please complete Stripe Checkout (${this.PRICE_DISPLAY}) to unlock your personalized report.`
       );
       return;
     }
@@ -566,7 +566,7 @@ export class PaymentService {
     this.checkoutNotice.set(null);
     this.stopPendingReturnWatcher();
     this.paymentSuccessMessage.set(
-      'Development test mode unlocked. Production deployments require a verified $20.00 USD Stripe payment.'
+      `Development test mode unlocked. Production deployments require a verified ${this.PRICE_DISPLAY} Stripe payment.`
     );
     this.closePurchaseModal();
   }

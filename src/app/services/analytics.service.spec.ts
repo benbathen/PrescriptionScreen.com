@@ -104,4 +104,40 @@ describe('AnalyticsService — GA4 Checkout Funnel Tracking', () => {
     expect(sentParams['medicationCountBucket']).toBeUndefined();
     expect(sentParams['transport_type']).toBe('beacon');
   });
+
+  it('fires zero-PHI GA4 medication_added and sample_report_preview_opened funnel events', () => {
+    service.trackMedicationAdded('quick_suggestion');
+    service.trackSampleReportPreviewOpened();
+    service.trackBeginCheckout('step3_paywall_card');
+
+    expect(gtagSpy).toHaveBeenCalledWith(
+      'event',
+      'medication_added',
+      expect.objectContaining({
+        event_category: 'funnel',
+        entry_method: 'quick_suggestion',
+        transport_type: 'beacon',
+      })
+    );
+
+    expect(gtagSpy).toHaveBeenCalledWith(
+      'event',
+      'sample_report_preview_opened',
+      expect.objectContaining({
+        event_category: 'funnel',
+        currency: 'USD',
+        value: 20,
+        transport_type: 'beacon',
+      })
+    );
+
+    expect(gtagSpy).toHaveBeenCalledWith(
+      'event',
+      'begin_checkout',
+      expect.objectContaining({
+        cta_location: 'step3_paywall_card',
+        transport_type: 'beacon',
+      })
+    );
+  });
 });
