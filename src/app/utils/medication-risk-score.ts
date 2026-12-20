@@ -30,11 +30,7 @@ export interface MedicationRiskAssessment {
   tone: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson';
   /** True when the ONLY elevated factor is a statistical FAERS reporting signal (never a clinical contraindication) */
   isStatisticalSignalOnly: boolean;
-  /**
-   * True when the patient has a blocked or reduced-function metabolic pathway for this drug
-   * AND the same drug carries a disproportionately high ADR reporting rate (PRR >= 2.0 / high PRR).
-   * Medications meeting both criteria are outlined in red and marked Contraindicated.
-   */
+  /** Deprecated compatibility field. Reporting disproportionality plus PGx is not a contraindication. */
   isDualMetabolicAdrContraindicated: boolean;
 }
 
@@ -101,16 +97,15 @@ export function isBlockedOrReducedMetabolicPhenotype(phenotype?: string | null):
 }
 
 /**
- * Computes a transparent, clinically validated 1–10 summary score for a medication
+ * Computes a transparent, heuristic 1–10 review-priority score (not clinically validated) for a medication
  * while strictly separating clinical evidence categories:
  *
  * CRITICAL CLINICAL GUARDRAILS:
  * - A statistical FAERS pharmacovigilance signal (PRR/ROR) ALONE is capped at +2 points
  *   (maximum total score 3/10 Moderate Risk, amber/warning-only) so a reporting disproportionality
  *   signal can NEVER alone create High Risk (7+), Critical Risk (9+), or a clinical contraindication.
- * - When a patient has BOTH a blocked/reduced metabolic pathway for a specific drug AND a
- *   disproportionately high ADR rate (PRR >= 2.0) for that same drug, the medication is flagged
- *   as Dual-Risk Contraindicated (score >= 7/10, red outline, Contraindicated badge).
+ * - Reporting disproportionality cannot establish a contraindication even with altered metabolism.
+ *   Published PBPK exposure findings are not points or multipliers.
  */
 export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationRiskAssessment {
   let rawScore = 1; // Baseline score for any prescription medication
@@ -191,9 +186,8 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
   }
 
   // 4. Actionable Pharmacogenomic Guidance (ONLY when verified genetic data exists)
-  const useGenetic = Boolean(input.hasMetabolizerDefect && input.hasGeneticData !== false);
-  const hasBlockedOrReducedPathway =
-    useGenetic && (input.phenotype ? isBlockedOrReducedMetabolicPhenotype(input.phenotype) : true);
+  const useGenetic = Boolean(input.hasMetabolizerDefect && input.hasGeneticData !== false &&
+    !['standard_use', 'untested', 'conflicting_results'].includes(input.pgxActionTier || ''));
 
   if (useGenetic) {
     const phenoLower = (input.phenotype || '').toLowerCase();
@@ -250,11 +244,9 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     });
   }
 
-  // Compound Rule: Blocked/Reduced metabolic pathway + Disproportionately high ADR rate => Contraindicated (Red, >= 7/10)
-  const isDualMetabolicAdrContraindicated = Boolean(hasBlockedOrReducedPathway && hasDisproportionateAdr);
-  if (isDualMetabolicAdrContraindicated && rawScore < 7) {
-    rawScore = 7;
-  }
+  // Leave the legacy field for callers, but do not manufacture a contraindication
+  // or raise the score based solely on the combination of a PGx and a FAERS signal.
+  const isDualMetabolicAdrContraindicated = false;
 
   const hasEstablishedClinicalFactor = factors.some(
     (f) => f.evidenceCategory !== 'statistical_pharmacovigilance'

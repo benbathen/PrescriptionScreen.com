@@ -155,7 +155,7 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
     expect(getFlagSeverityVisual(false, 5, false)).toBe('none');
   });
 
-  it('marks medications with BOTH blocked/reduced metabolic pathways AND disproportionately high ADR rates (PRR >= 2.0) as red Contraindicated (e.g., Fluoxetine, Escitalopram, Wellbutrin)', () => {
+  it('keeps PGx and ADR signals separate without automatic contraindication or forced score floor', () => {
     const fluoxetine = calculateMedicationRiskScore({
       medicationName: 'Fluoxetine (Prozac)',
       prrValue: 5.0,
@@ -167,11 +167,11 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       phenotype: 'Intermediate Metabolizer',
       pgxActionTier: 'caution_monitor',
     });
-    expect(fluoxetine.isDualMetabolicAdrContraindicated).toBe(true);
-    expect(fluoxetine.score).toBeGreaterThanOrEqual(7);
-    expect(fluoxetine.tone).toBe('red');
-    expect(isWarningOnlyFlag(fluoxetine.score, true, fluoxetine.isDualMetabolicAdrContraindicated)).toBe(false);
-    expect(getFlagSeverityVisual(true, fluoxetine.score, true, fluoxetine.isDualMetabolicAdrContraindicated)).toBe('high_red');
+    expect(fluoxetine.isDualMetabolicAdrContraindicated).toBe(false);
+    expect(fluoxetine.score).toBe(6);
+    expect(fluoxetine.tone).toBe('amber');
+    expect(isWarningOnlyFlag(fluoxetine.score, true, fluoxetine.isDualMetabolicAdrContraindicated)).toBe(true);
+    expect(getFlagSeverityVisual(true, fluoxetine.score, true, fluoxetine.isDualMetabolicAdrContraindicated)).toBe('warning_amber');
 
     const escitalopram = calculateMedicationRiskScore({
       medicationName: 'Escitalopram (Lexapro)',
@@ -184,9 +184,9 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       phenotype: 'Intermediate Metabolizer',
       pgxActionTier: 'caution_monitor',
     });
-    expect(escitalopram.isDualMetabolicAdrContraindicated).toBe(true);
-    expect(escitalopram.score).toBeGreaterThanOrEqual(7);
-    expect(escitalopram.tone).toBe('red');
+    expect(escitalopram.isDualMetabolicAdrContraindicated).toBe(false);
+    expect(escitalopram.score).toBe(6);
+    expect(escitalopram.tone).toBe('amber');
 
     const wellbutrin = calculateMedicationRiskScore({
       medicationName: 'Bupropion (Wellbutrin)',
@@ -199,9 +199,9 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       phenotype: 'Intermediate Metabolizer',
       pgxActionTier: 'caution_monitor',
     });
-    expect(wellbutrin.isDualMetabolicAdrContraindicated).toBe(true);
-    expect(wellbutrin.score).toBeGreaterThanOrEqual(7);
-    expect(wellbutrin.tone).toBe('red');
+    expect(wellbutrin.isDualMetabolicAdrContraindicated).toBe(false);
+    expect(wellbutrin.score).toBe(6);
+    expect(wellbutrin.tone).toBe('amber');
 
     // Negative control 1: Ultrarapid Metabolizer (faster clearance, NOT blocked/reduced) is NOT dual-blocked contraindicated
     const escUm = calculateMedicationRiskScore({

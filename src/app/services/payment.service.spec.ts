@@ -2,13 +2,26 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { PaymentService } from './payment.service';
 import { PRICING_CONFIG } from '../config/pricing.config';
+import { AnalyticsService } from './analytics.service';
 
 describe('PaymentService (Hardened $20 Freemium Stripe Flow)', () => {
   let service: PaymentService;
 
   beforeEach(() => {
     localStorage.clear();
-    TestBed.configureTestingModule({});
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: AnalyticsService,
+          useValue: {
+            track: vi.fn(),
+            trackCheckoutModalViewed: vi.fn(),
+            trackBeginCheckout: vi.fn(),
+            trackPurchaseCompleted: vi.fn(),
+          },
+        },
+      ],
+    });
     service = TestBed.inject(PaymentService);
   });
 
@@ -30,7 +43,19 @@ describe('PaymentService (Hardened $20 Freemium Stripe Flow)', () => {
   it('removes legacy spoofable localStorage unlock flag on startup', () => {
     localStorage.setItem('ps_medication_report_unlocked', 'true');
     TestBed.resetTestingModule();
-    TestBed.configureTestingModule({});
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: AnalyticsService,
+          useValue: {
+            track: vi.fn(),
+            trackCheckoutModalViewed: vi.fn(),
+            trackBeginCheckout: vi.fn(),
+            trackPurchaseCompleted: vi.fn(),
+          },
+        },
+      ],
+    });
     const freshService = TestBed.inject(PaymentService);
     expect(freshService.isReportUnlocked()).toBe(false);
     expect(localStorage.getItem('ps_medication_report_unlocked')).toBeNull();

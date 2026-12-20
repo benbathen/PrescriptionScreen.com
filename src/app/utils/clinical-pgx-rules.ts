@@ -15,6 +15,8 @@
  * - Conflicting lab results across multiple documents ('conflicting_results')
  */
 
+import { escitalopramPbpkEvidenceSummary } from './pbpk-exposure';
+
 export type GeneFunctionalRole =
   | 'metabolic_enzyme'
   | 'hepatic_uptake_transporter'
@@ -320,6 +322,43 @@ export function resolveCanonicalGenePhenotype(
     };
   }
 
+  // CYP2C19: exact supported diplotypes only; no substring inference, invented
+  // genotypes or automatic Normal Metabolizer for an unknown allele.
+  if (cleanGene === 'CYP2C19') {
+    const phenotypes: Record<string, CanonicalPhenotype> = {
+      'normal metabolizer': 'Normal Metabolizer', normal: 'Normal Metabolizer',
+      'extensive metabolizer': 'Normal Metabolizer', extensive: 'Normal Metabolizer',
+      nm: 'Normal Metabolizer', em: 'Normal Metabolizer',
+      'intermediate metabolizer': 'Intermediate Metabolizer', intermediate: 'Intermediate Metabolizer', im: 'Intermediate Metabolizer',
+      'poor metabolizer': 'Poor Metabolizer', poor: 'Poor Metabolizer', pm: 'Poor Metabolizer',
+      'rapid metabolizer': 'Rapid Metabolizer', rapid: 'Rapid Metabolizer', rm: 'Rapid Metabolizer',
+      'ultrarapid metabolizer': 'Ultrarapid Metabolizer', ultrarapid: 'Ultrarapid Metabolizer', um: 'Ultrarapid Metabolizer',
+      'ultra-rapid metabolizer': 'Ultrarapid Metabolizer',
+    };
+    const reported = Object.prototype.hasOwnProperty.call(phenotypes, p) ? phenotypes[p] : undefined;
+    const genotypeMissing = !g || /^(unknown|n\/a|untested|nottested|unspecified|unspecifiedgenotype|notevaluated)$/.test(g);
+    const phenotypeMissing = !p || /^(unknown|n\/a|not tested|untested|unspecified)$/.test(p);
+    const alleles = g.split('/');
+    const noFunction = new Set(['*2', '*3', '*4', '*5', '*6', '*7', '*8']);
+    let inferred: CanonicalPhenotype | undefined;
+    if (alleles.length === 2 && alleles.every(a => a === '*1' || a === '*17' || noFunction.has(a))) {
+      const loss = alleles.filter(a => noFunction.has(a)).length;
+      const increased = alleles.filter(a => a === '*17').length;
+      inferred = loss === 2 ? 'Poor Metabolizer' : loss === 1 ? 'Intermediate Metabolizer'
+        : increased === 2 ? 'Ultrarapid Metabolizer' : increased === 1 ? 'Rapid Metabolizer' : 'Normal Metabolizer';
+    }
+    const phenotype: CanonicalPhenotype =
+      (!genotypeMissing && !inferred) || (!phenotypeMissing && !reported) ||
+      (reported && inferred && reported !== inferred)
+      ? 'Indeterminate / Conflicting'
+      : inferred || reported || 'Indeterminate / Conflicting';
+    return {
+      phenotype, genotype: genotypeMissing ? '' : (rawGenotype || '').trim(),
+      isTested: true, isActionableVariant: phenotype !== 'Normal Metabolizer' && phenotype !== 'Indeterminate / Conflicting',
+      geneRole,
+    };
+  }
+
   // ---- 1. SLCO1B1 (Hepatic Uptake Transporter OATP1B1) ----
   if (geneRole === 'hepatic_uptake_transporter') {
     let phenotype: CanonicalPhenotype = 'Normal Function';
@@ -464,39 +503,7 @@ export function resolveCanonicalGenePhenotype(
     phenotype = 'Normal Metabolizer';
     isActionableVariant = false;
   } else {
-    if (cleanGene.includes('CYP2C19')) {
-      if (g.includes('*17/*17')) {
-        phenotype = 'Ultrarapid Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*1/*17') || g.includes('*17/*1')) {
-        phenotype = 'Rapid Metabolizer';
-        isActionableVariant = true;
-      } else if (
-        g.includes('*2/*2') ||
-        g.includes('*2/*3') ||
-        g.includes('*3/*2') ||
-        g.includes('*3/*3') ||
-        g.includes('*2/*4') ||
-        g.includes('*2/*8')
-      ) {
-        phenotype = 'Poor Metabolizer';
-        isActionableVariant = true;
-      } else if (
-        g.includes('*1/*2') ||
-        g.includes('*2/*1') ||
-        g.includes('*1/*3') ||
-        g.includes('*3/*1') ||
-        g.includes('*2/*17') ||
-        g.includes('*17/*2') ||
-        g.includes('*3/*17')
-      ) {
-        phenotype = 'Intermediate Metabolizer';
-        isActionableVariant = true;
-      } else {
-        phenotype = 'Normal Metabolizer';
-        isActionableVariant = false;
-      }
-    } else if (cleanGene.includes('CYP2D6')) {
+    if (cleanGene.includes('CYP2D6')) {
       if (
         /\*[12]x[n2-9]/i.test(g) ||
         /\*1\/\*1x/i.test(g) ||
@@ -672,7 +679,7 @@ export function resolveGeneStatusWithConflictDetection(
   }
 
   const distinctPhenotypes = new Set(validObs.map((o) => o.phenotype));
-  if (distinctPhenotypes.size > 1) {
+  if (distinctPhenotypes.size > 1 || distinctPhenotypes.has('Indeterminate / Conflicting')) {
     const summaryParts = validObs.map(
       (o) => `${o.source}: ${o.phenotype}${o.genotype ? ` (${o.genotype})` : ''}`
     );
@@ -684,7 +691,7 @@ export function resolveGeneStatusWithConflictDetection(
       isTested: true,
       isActionableVariant: false,
       hasConflict: true,
-      conflictSummary: `Conflicting ${cleanGene} results detected across records (${summaryParts.join(' vs. ')}). Clinical laboratory verification is required before acting on ${cleanGene} dosing guidance.`,
+      conflictSummary: `Unresolved or conflicting ${cleanGene} results detected (${summaryParts.join(' vs. ')}). Clinical laboratory verification is required before acting on ${cleanGene} dosing guidance.`,
       observations: validObs.map(({ phenotype, genotype, source }) => ({ phenotype, genotype, source })),
       source: 'Conflicting Laboratory Reports',
     };
@@ -855,7 +862,7 @@ export function getPharmacogeneForMedication(
       return {
         genericKey,
         primaryGene: 'CYP2D6',
-        drugRole: genericKey === 'venlafaxine' ? 'active_parent_with_active_metabolite' : 'active_parent_drug',
+        drugRole: genericKey === 'venlafaxine' || genericKey === 'fluoxetine' ? 'active_parent_with_active_metabolite' : 'active_parent_drug',
         guidelineCitation:
           'CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Antidepressant / Psychiatric Therapy (Bousman et al., 2023; Brown et al., 2019)',
         guidelineVersion: 'CPIC 2023 Update',
@@ -938,12 +945,14 @@ export function evaluateDrugSpecificPgx(
       mechanismSummary:
         geneRole === 'hepatic_uptake_transporter'
           ? `${medicationName} relies on the ${primaryGene} (OATP1B1) hepatic uptake transporter, which is not yet tested in the uploaded records.`
-          : `${medicationName} has established CPIC pharmacogenomic guidance for ${primaryGene}, which is not yet tested in the uploaded records.`,
+          : genericKey === 'fluoxetine'
+            ? 'CYP2D6 status is not documented. CPIC 2023 does not recommend genotype-based fluoxetine dosing.'
+            : `${medicationName} has established CPIC pharmacogenomic guidance for ${primaryGene}, which is not yet tested in the uploaded records.`,
       clinicalImplications:
         'Without a verified genetic test result for this gene, pharmacogenomic dose adjustments cannot be determined. Standard prescribing information applies unless clinical testing is ordered.',
       prescribingGuidance: `Consider discussing whether clinical ${primaryGene} genotyping is appropriate with your prescriber or pharmacist.`,
       patientQuestion: `Would a clinical ${primaryGene} pharmacogenomic test help inform my ${medicationName} therapy?`,
-      cpicLevel: 'CPIC Level A (Gene Not Tested)',
+      cpicLevel: genericKey === 'fluoxetine' ? 'CPIC Level C · No Recommendation' : 'CPIC Level A (Gene Not Tested)',
       guidelineCitation,
       guidelineVersion,
       guidelineUrl,
@@ -1014,10 +1023,10 @@ export function evaluateDrugSpecificPgx(
         clinicalImplications:
           'Lower plasma concentrations increase the probability of inadequate clinical response or therapeutic failure at standard doses.',
         prescribingGuidance:
-          'Per CPIC 2023 SSRI Guideline (Moderate recommendation): consider a clinically appropriate alternative antidepressant not predominantly metabolized by CYP2C19. If escitalopram is clinically appropriate and response is inadequate, consider titration to a higher maintenance dose with clinical monitoring.',
+          'Per CPIC 2023 SSRI Guideline (Strong recommendation): consider a clinically appropriate alternative antidepressant not predominantly metabolized by CYP2C19. If escitalopram is clinically appropriate and response is inadequate, consider titration to a higher maintenance dose with clinical monitoring.',
         patientQuestion:
           'Because my CYP2C19 ultrarapid metabolizer result can lower escitalopram blood levels, should we evaluate symptom response or consider an alternative antidepressant?',
-        cpicLevel: 'CPIC Level A · Moderate Recommendation',
+        cpicLevel: 'CPIC Level A · Strong Recommendation',
         guidelineCitation,
         guidelineVersion,
         guidelineUrl,
@@ -1074,14 +1083,14 @@ export function evaluateDrugSpecificPgx(
         pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
         badgeLabel: 'CYP2C19 Poor Metabolizer · Dose Reduction / Alternative',
         headline: 'CYP2C19 poor metabolism increases escitalopram exposure; dose reduction or an alternative SSRI is advised.',
-        mechanismSummary: `Escitalopram is an active parent drug predominantly cleared by CYP2C19. CYP2C19 Poor Metabolizer status${genoDisplay} reduces metabolic clearance, causing increased systemic plasma exposure (approximately 2-fold higher AUC).`,
+        mechanismSummary: `Escitalopram is an active parent drug cleared through several pathways, including CYP2C19 and CYP3A4. CYP2C19 Poor Metabolizer status${genoDisplay} can reduce clearance, leading to increased systemic exposure. ${escitalopramPbpkEvidenceSummary(pheno)}`,
         clinicalImplications:
           'Higher systemic exposure increases the risk of dose-dependent adverse effects, including QTc prolongation, sedation, or gastrointestinal and neuropsychiatric intolerance. This is an actionable dosing/selection precaution rather than an automatic absolute contraindication.',
         prescribingGuidance:
-          'Per CPIC 2023 SSRI Guideline (Moderate recommendation): consider a 50% reduction of the recommended starting dose and titrate to response (FDA labeling notes a 10 mg/day maximum for CYP2C19 poor metabolizers), or select a clinically appropriate alternative antidepressant not predominantly metabolized by CYP2C19.',
+          'Per CPIC 2023 SSRI Guideline (Strong recommendation): consider an alternative not predominantly metabolized by CYP2C19; if escitalopram is appropriate, the prescriber may consider lower initial dosing, slower titration and a 50% reduction of standard maintenance dosing. Review interacting drugs, age and organ function.',
         patientQuestion:
-          'Given my CYP2C19 poor metabolizer result, should my escitalopram dose be reduced (for example, capped at 10 mg/day) or should we consider an alternative antidepressant?',
-        cpicLevel: 'CPIC Level A · Moderate Recommendation',
+          'Given my CYP2C19 poor metabolizer result, should we review escitalopram exposure, dosing, interacting medications or alternative therapy?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation',
         guidelineCitation,
         guidelineVersion,
         guidelineUrl,
@@ -1585,6 +1594,25 @@ export function evaluateDrugSpecificPgx(
         cpicLevel: 'CPIC Level A · Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
       };
     }
+  }
+
+  // CPIC 2023: CYP2D6 changes the fluoxetine/norfluoxetine ratio but evidence
+  // does not establish genotype-based dose guidance for the combined active moieties.
+  if (genericKey === 'fluoxetine') {
+    return {
+      medicationName, genericKey, gene: primaryGene, geneRole, drugRole,
+      phenotype: pheno, genotype: status.genotype, isTested: true, hasConflict: false,
+      isActionable: false, isAbsoluteContraindication: false, clinicalActionTier: 'standard_use',
+      pharmacokineticDirection: 'altered_parent_metabolite_ratio',
+      badgeLabel: 'CYP2D6 · No Genotype-Based Dose Recommendation',
+      headline: 'Fluoxetine and norfluoxetine are both active; CYP2D6 alone cannot predict total active exposure.',
+      mechanismSummary: 'CYP2D6 may change the ratio of fluoxetine to norfluoxetine. A parent-only PBPK model is not applicable to this active-metabolite system.',
+      clinicalImplications: 'CPIC 2023 provides no CYP2D6-based dosing recommendation for fluoxetine. This is not evidence of safety; assess clinical history, drug interactions and symptoms separately.',
+      prescribingGuidance: 'Review standard labeling and individual clinical factors with the prescriber or pharmacist.',
+      patientQuestion: 'Could interacting medications or measured drug levels explain a tolerability concern?',
+      cpicLevel: 'CPIC Level C · No Recommendation',
+      guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+    };
   }
 
   // Generic safe fallback for other cataloged PGx medications (sertraline, paroxetine, fluoxetine, venlafaxine, bupropion, TPMT)

@@ -69,15 +69,15 @@ function buildBasePacket(withGeneticData: boolean): EvidenceSummaryPacket {
     ],
     laboratoryFindings: withGeneticData
       ? [
-          {
-            id: 'lab-1',
-            gene: 'CYP2D6',
-            reportedGenotype: '*4/*4',
-            reportedPhenotype: 'Poor Metabolizer',
-            labName: 'OneOme RightMed',
-            clinicalInterpretation: 'Reduced enzymatic conversion of venlafaxine to O-desmethylvenlafaxine.',
-          },
-        ]
+        {
+          id: 'lab-1',
+          gene: 'CYP2D6',
+          reportedGenotype: '*4/*4',
+          reportedPhenotype: 'Poor Metabolizer',
+          labName: 'OneOme RightMed',
+          clinicalInterpretation: 'Reduced enzymatic conversion of venlafaxine to O-desmethylvenlafaxine.',
+        },
+      ]
       : [],
     drugDrugInteractions: [],
     generalDiscussionQuestions: [
@@ -191,7 +191,8 @@ describe('PdfExportService — Genetic Data Gating', () => {
     const pdfText = extractPdfRenderedText(doc);
 
     expect(pdfText).toContain('7/10');
-    expect(pdfText).toContain('CONTRAINDICATED');
+    expect(pdfText).not.toContain('CONTRAINDICATED');
+    expect(pdfText).toContain('Primary Safety Finding:');
     expect(pdfText).toMatch(/Pharmacogenomic/i);
     expect(pdfText).toContain('CYP2D6');
     expect(pdfText).toContain('Poor Metabolizer');
@@ -333,7 +334,7 @@ describe('PdfExportService — Genetic Data Gating', () => {
     expect(pdfText).toContain('Safety Warning:');
   });
 
-  it('marks medications with blocked/reduced metabolic pathways + disproportionately high ADR signals (Fluoxetine, Escitalopram, Wellbutrin) as CONTRAINDICATED in the PDF', async () => {
+  it('does not manufacture a contraindication from reduced metabolism plus reporting signals in the PDF', async () => {
     const meds: Medication[] = [
       { id: 'm1', name: 'Bupropion (Wellbutrin)', genericName: 'Bupropion', dose: 'As documented', route: 'Oral', frequency: 'Daily', status: 'active' },
       { id: 'm2', name: 'Escitalopram (Lexapro)', genericName: 'Escitalopram', dose: 'As documented', route: 'Oral', frequency: 'Daily', status: 'active' },
@@ -427,12 +428,15 @@ describe('PdfExportService — Genetic Data Gating', () => {
     });
 
     const pdfText = extractPdfRenderedText(doc);
-    expect(pdfText).toContain('3 meds (3 contraindicated)');
-    expect(pdfText).toContain('CONTRAINDICATED');
-    expect(pdfText).toContain('7/10 (Contraindicated)');
-    expect(pdfText).toContain('[CONTRAINDICATED] Bupropion (Wellbutrin)');
-    expect(pdfText).toContain('[CONTRAINDICATED] Escitalopram (Lexapro)');
-    expect(pdfText).toContain('[CONTRAINDICATED] Fluoxetine (Prozac)');
+    expect(pdfText).not.toContain('3 meds (3 contraindicated)');
+    expect(pdfText).not.toContain('CONTRAINDICATED');
+    expect(pdfText).not.toContain('7/10 (Contraindicated)');
+    expect(pdfText).not.toContain('[CONTRAINDICATED] Bupropion (Wellbutrin)');
+    expect(pdfText).toContain('Bupropion (Wellbutrin)');
+    expect(pdfText).not.toContain('[CONTRAINDICATED] Escitalopram (Lexapro)');
+    expect(pdfText).toContain('Escitalopram (Lexapro)');
+    expect(pdfText).not.toContain('[CONTRAINDICATED] Fluoxetine (Prozac)');
+    expect(pdfText).toContain('Fluoxetine (Prozac)');
   });
 });
 
