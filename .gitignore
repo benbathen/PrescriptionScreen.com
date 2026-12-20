@@ -53,3 +53,13 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Large video assets
+/public/media/*.mp4
+/public/media/*.webm
+
+# Local development artifacts
+/PrescriptionScreen-PBPK.patch
+/PrescriptionScreen.com.zip
+/vitest-results.json
+/public/The_Preventable_Tragedy*.mp4

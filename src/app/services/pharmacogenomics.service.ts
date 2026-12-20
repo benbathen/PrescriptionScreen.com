@@ -1205,7 +1205,7 @@ export class PharmacogenomicsAdvisor {
     const result: Record<string, ResolvedGeneStatus> = {};
 
     for (const g of MONITORED_PHARMACOGENES) {
-      if (custom[g]) {
+      if (custom[g] && g !== 'CYP2C19') {
         result[g] = resolveGeneStatusWithConflictDetection(g, [
           {
             gene: g,
@@ -1218,6 +1218,14 @@ export class PharmacogenomicsAdvisor {
       }
 
       const observations: GenePhenotypeObservation[] = [];
+      if (g === 'CYP2C19' && custom[g]) {
+        observations.push({
+          gene: g,
+          reportedPhenotype: custom[g].phenotype,
+          reportedGenotype: custom[g].genotype,
+          source: 'User Specified',
+        });
+      }
       for (const lab of labs) {
         if ((lab.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)) {
           observations.push({
@@ -1233,7 +1241,9 @@ export class PharmacogenomicsAdvisor {
           observations.push({
             gene: g,
             reportedPhenotype: vr.phenotype,
-            reportedGenotype: vr.starAllele || vr.diplotype || vr.genotype,
+            reportedGenotype: g === 'CYP2C19'
+              ? vr.diplotype || vr.genotype || vr.starAllele
+              : vr.starAllele || vr.diplotype || vr.genotype,
             source: vr.testedLab || 'Detected Variant',
           });
         }
@@ -3538,7 +3548,8 @@ export class PharmacogenomicsAdvisor {
 
     // CRITICAL CLINICAL GUARDRAIL:
     // A statistical FAERS signal (PRR/ROR) ALONE must NEVER declare a clinical contraindication!
-    // Only actionable drug-specific PGx findings (e.g., CPIC avoid/contraindication/dose adjustment) set isContraindicated here.
+    // Legacy isContraindicated is an internal actionable-PGx inclusion bucket (also used for report cards),
+    // not the clinical contraindication badge. The latter must use the drug-specific action tier.
     const isContraindicated = Boolean(hasMetabolizerDefect && hasPatientGeneticData);
 
     const riskAssessment = calculateMedicationRiskScore({

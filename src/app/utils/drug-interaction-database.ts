@@ -1,4 +1,4 @@
-import {
+import type {
   DrugInteractionRule,
   PanPharmacopeiaDrugSummary,
 } from '../models/drug-interaction.models';
@@ -1163,6 +1163,28 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     evidenceSource: 'AHA Scientific Statement on Drug-Induced Hypertension.',
     fdaBoxedWarningPresent: false,
     affectedOrganSystem: 'Cardiovascular & Renal',
+  },
+  {
+    id: 'ddi_escitalopram_omeprazole',
+    drug1: 'escitalopram',
+    drug2: 'omeprazole',
+    drug1Display: 'Escitalopram (Lexapro)',
+    drug2Display: 'Omeprazole (Prilosec)',
+    drug1BrandExamples: ['Lexapro', 'Cipralex'],
+    drug2BrandExamples: ['Prilosec'],
+    severity: 'moderate',
+    severityLabel: 'MODERATE • EXPOSURE / MONITOR',
+    title: 'CYP2C19 inhibition can increase escitalopram exposure',
+    mechanismCategory: 'pharmacokinetic_cyp_inhibition',
+    mechanismDescription:
+      'Omeprazole inhibits CYP2C19, one escitalopram clearance pathway. In a healthy-adult clinical study, escitalopram AUC rose 1.51-fold; an independent published PBPK simulation predicted 1.52-fold for the same study conditions. These are population results, not individualized estimates. The effect depends on existing enzyme activity and the regimen.',
+    clinicalConsequences:
+      'Increased exposure may increase dose-related adverse effects, including QT prolongation in susceptible individuals; the interaction is not an automatic contraindication.',
+    recommendedAction:
+      'Discuss medication reconciliation, tolerability, QT risk factors and, where appropriate, drug level or ECG monitoring with a pharmacist or prescriber. Do not multiply this exposure ratio by a genotype ratio.',
+    evidenceSource: 'Malling et al. Br J Clin Pharmacol. 2005;60:300–308; PBPK validation: Front Pharmacol. 2025, doi:10.3389/fphar.2025.1711196 (Table 2).',
+    fdaBoxedWarningPresent: false,
+    affectedOrganSystem: 'Cardiovascular & Neurologic',
   },
   {
     id: 'ddi_ssri_aspirin_bleeding',

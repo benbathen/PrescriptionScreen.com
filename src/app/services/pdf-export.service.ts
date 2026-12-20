@@ -362,8 +362,8 @@ export class PdfExportService {
     const rawPacketTitle = sanitizePdfText(packet.title || '');
     const resolvedTitle =
       rawPacketTitle &&
-      rawPacketTitle.toLowerCase() !== 'medication information and source summary' &&
-      (hasGeneticData || !/genomic|dna|pharmacogenom/i.test(rawPacketTitle))
+        rawPacketTitle.toLowerCase() !== 'medication information and source summary' &&
+        (hasGeneticData || !/genomic|dna|pharmacogenom/i.test(rawPacketTitle))
         ? rawPacketTitle
         : defaultTitle;
 
@@ -775,8 +775,8 @@ export class PdfExportService {
             hasGeneticData
               ? evSummary.counts.unknownOrInsufficient
               : evSummary.unknownOrInsufficientInformation.filter(
-                  (u) => u.reasonType === 'unavailable_faers_data'
-                ).length
+                (u) => u.reasonType === 'unavailable_faers_data'
+              ).length
           ),
           sub: 'Insufficient info',
         },
@@ -870,7 +870,7 @@ export class PdfExportService {
           `CATEGORY 2: ACTIONABLE PHARMACOGENOMIC GUIDANCE (${evSummary.actionablePharmacogenomicGuidance.length})`,
           evSummary.actionablePharmacogenomicGuidance.map(
             (g) =>
-              `${g.medicationName} | ${g.geneRoleLabel}: ${g.gene} (${g.phenotype}${g.genotype && g.genotype !== 'Not Tested' ? ', ' + g.genotype : ''}) [${g.actionBadgeLabel}] - ${g.mechanismSummary} ${g.clinicalImplications} Guidance: ${g.prescribingGuidance} Evidence: ${g.guidelineCitation} (${g.guidelineVersion}); ${g.fdaLabelReference}`
+              `${g.medicationName} | ${g.guidelineVersion} | ${g.geneRoleLabel}: ${g.gene} (${g.phenotype}${g.genotype && g.genotype !== 'Not Tested' ? ', ' + g.genotype : ''}) [${g.actionBadgeLabel}] - ${g.mechanismSummary} ${g.clinicalImplications} Guidance: ${g.prescribingGuidance} Evidence: ${g.guidelineCitation}; ${g.fdaLabelReference}`
           ),
           TEAL_DARK,
           TEAL_LIGHT_BG,
@@ -923,8 +923,8 @@ export class PdfExportService {
       const visibleUnknowns = hasGeneticData
         ? evSummary.unknownOrInsufficientInformation
         : evSummary.unknownOrInsufficientInformation.filter(
-            (u) => u.reasonType === 'unavailable_faers_data'
-          );
+          (u) => u.reasonType === 'unavailable_faers_data'
+        );
       renderEvidenceSubBlock(
         `CATEGORY 5: UNKNOWN OR INSUFFICIENT INFORMATION (${visibleUnknowns.length})`,
         visibleUnknowns.map((u) => `${u.title}: ${u.detail} Recommended next step: ${u.recommendedAction}`),
@@ -991,9 +991,8 @@ export class PdfExportService {
         const titleLines = splitLines(titleWithStatus, titleMaxW);
         const headerH = Math.max(10.5, titleLines.length * 4.0 + 5.0);
 
-        const regimenText = `Regimen: ${rf.dose || 'As documented'}  \u00B7  ${rf.route || 'Oral'}  \u00B7  ${
-          rf.frequency || 'As directed'
-        }${rf.isDiscontinued ? '  (Prior / Discontinued Exposure)' : ''}`;
+        const regimenText = `Regimen: ${rf.dose || 'As documented'}  \u00B7  ${rf.route || 'Oral'}  \u00B7  ${rf.frequency || 'As directed'
+          }${rf.isDiscontinued ? '  (Prior / Discontinued Exposure)' : ''}`;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.2);
         const regimenLines = splitLines(regimenText, innerW);
@@ -1032,9 +1031,8 @@ export class PdfExportService {
 
         let prrLines: string[] = [];
         if (typeof rf.prrValue === 'number' && !Number.isNaN(rf.prrValue)) {
-          const prrText = `Statistical FDA FAERS Signal: PRR ${rf.prrValue.toFixed(2)}x${
-            typeof rf.chiSquare === 'number' ? ` (Yates Chi-sq: ${rf.chiSquare.toFixed(1)})` : ''
-          } - Spontaneous reporting disproportionality metric (1.0x = comparator baseline; >= 2.0x = statistical signal). NOT an incidence rate, does NOT adjust for prescription exposure, and does NOT alone establish a contraindication.`;
+          const prrText = `Statistical FDA FAERS Signal: PRR ${rf.prrValue.toFixed(2)}x${typeof rf.chiSquare === 'number' ? ` (Yates Chi-sq: ${rf.chiSquare.toFixed(1)})` : ''
+            } - Spontaneous reporting disproportionality metric (1.0x = comparator baseline; >= 2.0x = statistical signal). NOT an incidence rate, does NOT adjust for prescription exposure, and does NOT alone establish a contraindication.`;
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(6.8);
           prrLines = splitLines(prrText, innerW - 4);
@@ -1382,8 +1380,8 @@ export class PdfExportService {
         });
         const rowIsContraindicated = Boolean(
           computedRisk.isDualMetabolicAdrContraindicated ||
-            rowPgxActionTier === 'contraindicated' ||
-            matchedCard?.isContraindicatedBadge
+          rowPgxActionTier === 'contraindicated' ||
+          matchedCard?.isContraindicatedBadge
         );
         const isElevated =
           rowIsContraindicated ||
@@ -1398,9 +1396,8 @@ export class PdfExportService {
           cleanGeneric && !cleanName.toLowerCase().includes(cleanGeneric.toLowerCase())
             ? `${cleanName} (${cleanGeneric})`
             : cleanName;
-        const doseLabel = `${m.dose || 'As documented'} \u00B7 ${m.route || 'Oral'} \u00B7 ${
-          isDiscontinued ? 'Prior / Discontinued' : m.frequency || 'As directed'
-        }`;
+        const doseLabel = `${m.dose || 'As documented'} \u00B7 ${m.route || 'Oral'} \u00B7 ${isDiscontinued ? 'Prior / Discontinued' : m.frequency || 'As directed'
+          }`;
         const pathway = hasGeneticData
           ? this.resolveMetabolicPathwayLabel(m)
           : m.indication || 'As documented';
@@ -1592,8 +1589,7 @@ export class PdfExportService {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.9);
         const actionLines = splitLines(
-          `Prescriber Action: ${inter.suggestedAction || ''}${
-            inter.evidenceCitation ? ` | Source: ${inter.evidenceCitation}` : ''
+          `Prescriber Action: ${inter.suggestedAction || ''}${inter.evidenceCitation ? ` | Source: ${inter.evidenceCitation}` : ''
           }`,
           innerW
         );
@@ -2048,9 +2044,8 @@ export class PdfExportService {
         frequency: matchedMed?.frequency || 'As directed',
         isDiscontinued: (matchedMed as any)?.status === 'discontinued',
         badgeText: warnOnly ? 'SAFETY WARNING' : 'ELEVATED SIDE-EFFECT RATE',
-        primaryReason: `${warnOnly ? 'Above-Average' : 'Disproportionately High'} Adverse Side-Effect Rate (${
-          typeof pf.prrValue === 'number' ? pf.prrValue.toFixed(1) : pf.prrValue
-        }x baseline average)`,
+        primaryReason: `${warnOnly ? 'Above-Average' : 'Disproportionately High'} Adverse Side-Effect Rate (${typeof pf.prrValue === 'number' ? pf.prrValue.toFixed(1) : pf.prrValue
+          }x baseline average)`,
         fullExplanation:
           pf.explanation ||
           'FDA adverse event records show a disproportionately high rate of serious side effects compared to the baseline average across other prescription drugs.',
