@@ -154,4 +154,82 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
     // Unflagged medication always returns 'none'
     expect(getFlagSeverityVisual(false, 5, false)).toBe('none');
   });
+
+  it('marks medications with BOTH blocked/reduced metabolic pathways AND disproportionately high ADR rates (PRR >= 2.0) as red Contraindicated (e.g., Fluoxetine, Escitalopram, Wellbutrin)', () => {
+    const fluoxetine = calculateMedicationRiskScore({
+      medicationName: 'Fluoxetine (Prozac)',
+      prrValue: 5.0,
+      hasHighPrr: true,
+      hasBoxedWarning: true,
+      hasMetabolizerDefect: true,
+      hasGeneticData: true,
+      gene: 'CYP2D6',
+      phenotype: 'Intermediate Metabolizer',
+      pgxActionTier: 'caution_monitor',
+    });
+    expect(fluoxetine.isDualMetabolicAdrContraindicated).toBe(true);
+    expect(fluoxetine.score).toBeGreaterThanOrEqual(7);
+    expect(fluoxetine.tone).toBe('red');
+    expect(isWarningOnlyFlag(fluoxetine.score, true, fluoxetine.isDualMetabolicAdrContraindicated)).toBe(false);
+    expect(getFlagSeverityVisual(true, fluoxetine.score, true, fluoxetine.isDualMetabolicAdrContraindicated)).toBe('high_red');
+
+    const escitalopram = calculateMedicationRiskScore({
+      medicationName: 'Escitalopram (Lexapro)',
+      prrValue: 3.31,
+      hasHighPrr: true,
+      hasBoxedWarning: true,
+      hasMetabolizerDefect: true,
+      hasGeneticData: true,
+      gene: 'CYP2C19',
+      phenotype: 'Intermediate Metabolizer',
+      pgxActionTier: 'caution_monitor',
+    });
+    expect(escitalopram.isDualMetabolicAdrContraindicated).toBe(true);
+    expect(escitalopram.score).toBeGreaterThanOrEqual(7);
+    expect(escitalopram.tone).toBe('red');
+
+    const wellbutrin = calculateMedicationRiskScore({
+      medicationName: 'Bupropion (Wellbutrin)',
+      prrValue: 2.37,
+      hasHighPrr: true,
+      hasBoxedWarning: true,
+      hasMetabolizerDefect: true,
+      hasGeneticData: true,
+      gene: 'CYP2B6',
+      phenotype: 'Intermediate Metabolizer',
+      pgxActionTier: 'caution_monitor',
+    });
+    expect(wellbutrin.isDualMetabolicAdrContraindicated).toBe(true);
+    expect(wellbutrin.score).toBeGreaterThanOrEqual(7);
+    expect(wellbutrin.tone).toBe('red');
+
+    // Negative control 1: Ultrarapid Metabolizer (faster clearance, NOT blocked/reduced) is NOT dual-blocked contraindicated
+    const escUm = calculateMedicationRiskScore({
+      medicationName: 'Escitalopram',
+      prrValue: 3.31,
+      hasHighPrr: true,
+      hasBoxedWarning: false,
+      hasMetabolizerDefect: true,
+      hasGeneticData: true,
+      gene: 'CYP2C19',
+      phenotype: 'Ultrarapid Metabolizer',
+      pgxActionTier: 'avoid_or_alternative',
+    });
+    expect(escUm.isDualMetabolicAdrContraindicated).toBe(false);
+
+    // Negative control 2: Normal Metabolizer + high PRR stays amber/warning-only, NOT contraindicated
+    const warfarinNormal = calculateMedicationRiskScore({
+      medicationName: 'Warfarin',
+      prrValue: 3.9,
+      hasHighPrr: true,
+      hasBoxedWarning: true,
+      hasMetabolizerDefect: false,
+      hasGeneticData: true,
+      gene: 'CYP2C9',
+      phenotype: 'Normal Metabolizer',
+    });
+    expect(warfarinNormal.isDualMetabolicAdrContraindicated).toBe(false);
+    expect(warfarinNormal.tone).toBe('amber');
+    expect(warfarinNormal.score).toBe(4);
+  });
 });

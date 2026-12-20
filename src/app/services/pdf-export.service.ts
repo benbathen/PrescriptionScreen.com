@@ -52,6 +52,8 @@ interface NormalizedRedFlagCard {
   riskTier: string;
   hasBlockedMetabolicPathway: boolean;
   isWarningOnly: boolean;
+  isDualMetabolicAdrContraindicated?: boolean;
+  isContraindicatedBadge?: boolean;
 }
 
 type RgbColor = [number, number, number];
@@ -503,21 +505,26 @@ export class PdfExportService {
 
     const medNoun = safeMeds.length === 1 ? 'medication' : 'medications';
     const allWarningsOnly = redFlagCards.length > 0 && redFlagCards.every((c) => c.isWarningOnly);
-    const hasHighCrimson = redFlagCards.some((c) => !c.isWarningOnly && (c.riskScore >= 7 || c.hasBlockedMetabolicPathway));
+    const contraindicatedCardsCount = redFlagCards.filter((c) => c.isContraindicatedBadge).length;
+    const hasHighCrimson = redFlagCards.some(
+      (c) => c.isContraindicatedBadge || (!c.isWarningOnly && (c.riskScore >= 7 || c.hasBlockedMetabolicPathway))
+    );
     const regimenSummary =
       redFlagCards.length > 0
-        ? allWarningsOnly
-          ? `${safeMeds.length} ${medNoun} (${redFlagCards.length} warning${redFlagCards.length === 1 ? '' : 's'})`
-          : `${safeMeds.length} ${medNoun} (${redFlagCards.length} flagged)`
+        ? contraindicatedCardsCount > 0
+          ? `${safeMeds.length} meds (${contraindicatedCardsCount} contraindicated)`
+          : allWarningsOnly
+            ? `${safeMeds.length} ${medNoun} (${redFlagCards.length} warning${redFlagCards.length === 1 ? '' : 's'})`
+            : `${safeMeds.length} ${medNoun} (${redFlagCards.length} flagged)`
         : `${safeMeds.length} ${medNoun} reviewed`;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.0);
+    doc.setFontSize(contraindicatedCardsCount > 0 ? 7.3 : 8.0);
     if (redFlagCards.length > 0) {
       doc.setTextColor(...(hasHighCrimson ? CRIMSON : AMBER));
     } else {
       doc.setTextColor(...EMERALD);
     }
-    putText(splitLines(regimenSummary, 41)[0] || regimenSummary, margin + 144, y + 10.6);
+    putText(splitLines(regimenSummary, 44)[0] || regimenSummary, margin + 144, y + 10.6);
 
     // Row 2: Hepatic CYP Metabolism Summary Strip (ONLY when pharmacogenomic data is present)
     if (showCypStrip) {
@@ -967,12 +974,14 @@ export class PdfExportService {
         const titleWithStatus = rf.isDiscontinued ? `${titleBase} [PRIOR / DISCONTINUED]` : titleBase;
 
         // Right-hand visual risk meter + badge width
-        const scoreBadgeText = rf.isWarningOnly
-          ? `WARNING \u00B7 RISK ${rf.riskScore}/10`
-          : `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
+        const scoreBadgeText = rf.isContraindicatedBadge
+          ? `CONTRAINDICATED \u00B7 RISK ${rf.riskScore}/10`
+          : rf.isWarningOnly
+            ? `WARNING \u00B7 RISK ${rf.riskScore}/10`
+            : `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.2);
-        const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 56);
+        const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 66);
         const meterW = 19.5; // 10 mini segments
         const rightClusterW = badgeW + meterW + 4;
 
@@ -991,7 +1000,13 @@ export class PdfExportService {
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.4);
-        const reasonPrefix = rf.isWarningOnly ? 'Safety Warning: ' : 'Primary Safety Finding: ';
+        const reasonPrefix = rf.isDualMetabolicAdrContraindicated
+          ? 'CONTRAINDICATED (Blocked/Reduced Metabolic Pathway + Disproportionately High ADR Signal): '
+          : rf.isContraindicatedBadge
+            ? 'CONTRAINDICATED: '
+            : rf.isWarningOnly
+              ? 'Safety Warning: '
+              : 'Primary Safety Finding: ';
         const reasonLines = splitLines(`${reasonPrefix}${rf.primaryReason}`, innerW);
 
         doc.setFont('helvetica', 'normal');
@@ -1056,10 +1071,10 @@ export class PdfExportService {
 
         ensureSpace(cardHeight + 4.5);
 
-        // Outer Card Shell
+        // Outer Card Shell (bold crimson outline for Contraindicated cards)
         doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(...pal.border);
-        doc.setLineWidth(0.4);
+        doc.setDrawColor(...(rf.isContraindicatedBadge ? CRIMSON : pal.border));
+        doc.setLineWidth(rf.isContraindicatedBadge ? 0.65 : 0.4);
         doc.roundedRect(margin, y, contentWidth, cardHeight, 2, 2, 'FD');
 
         // Soft Tinted Header Band
@@ -1326,6 +1341,33 @@ export class PdfExportService {
             (m.genericName && rc.genericName.trim().toLowerCase() === m.genericName.trim().toLowerCase())
         );
         const interSevs = this.getMatchingInteractionSeverities(m.name, m.genericName, safeInteractions);
+        let rowPgxActionTier:
+          | 'contraindicated'
+          | 'avoid_or_alternative'
+          | 'dose_adjustment_or_alternative'
+          | 'caution_monitor'
+          | 'standard_use'
+          | 'untested'
+          | 'conflicting_results'
+          | undefined = undefined;
+        if (hasGeneticData && cs?.hasMetabolizerDefect && cs?.gene) {
+          const gKey = String(cs.gene).trim().toUpperCase();
+          const canon = resolveCanonicalGenePhenotype(gKey, cs.phenotype, undefined);
+          const rowEval = evaluateDrugSpecificPgx(m.name, m.genericName, {
+            [gKey]: {
+              gene: gKey,
+              geneRole: canon.geneRole,
+              phenotype: canon.phenotype,
+              genotype: canon.genotype || '',
+              isTested: canon.phenotype !== 'Not Tested',
+              isActionableVariant: canon.isActionableVariant,
+              hasConflict: false,
+              observations: [],
+              source: 'Pharmacogenomic Lab Report',
+            },
+          });
+          rowPgxActionTier = rowEval?.clinicalActionTier;
+        }
         const computedRisk = calculateMedicationRiskScore({
           medicationName: m.name,
           prrValue: matchedCard?.prrValue ?? cs?.prrValue ?? null,
@@ -1335,9 +1377,19 @@ export class PdfExportService {
           hasGeneticData,
           gene: cs?.gene,
           phenotype: cs?.phenotype,
+          pgxActionTier: rowPgxActionTier,
           interactionSeverities: interSevs,
         });
-        const isElevated = computedRisk.score >= 5 || Boolean(m.isContraindicated) || Boolean(matchedCm?.isContraindicated);
+        const rowIsContraindicated = Boolean(
+          computedRisk.isDualMetabolicAdrContraindicated ||
+            rowPgxActionTier === 'contraindicated' ||
+            matchedCard?.isContraindicatedBadge
+        );
+        const isElevated =
+          rowIsContraindicated ||
+          computedRisk.score >= 5 ||
+          Boolean(m.isContraindicated) ||
+          Boolean(matchedCm?.isContraindicated);
         const isDiscontinued = (m as any).status === 'discontinued';
 
         const cleanName = sanitizePdfText(m.name);
@@ -1352,7 +1404,8 @@ export class PdfExportService {
         const pathway = hasGeneticData
           ? this.resolveMetabolicPathwayLabel(m)
           : m.indication || 'As documented';
-        const statusText = `${computedRisk.score}/10 (${computedRisk.tier})${isDiscontinued ? ' [Prior]' : ''}`;
+        const rowStatusLabel = rowIsContraindicated ? 'Contraindicated' : computedRisk.tier;
+        const statusText = `${computedRisk.score}/10 (${rowStatusLabel})${isDiscontinued ? ' [Prior]' : ''}`;
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.1);
@@ -1378,19 +1431,28 @@ export class PdfExportService {
 
         const rowHasBlockedPathway = Boolean(hasGeneticData && cs?.hasMetabolizerDefect);
         const rowIsFlagged = Boolean(m.isContraindicated) || Boolean(matchedCm?.isContraindicated) || Boolean(matchedCard);
-        const rowIsWarnOnly = rowIsFlagged && isWarningOnlyFlag(computedRisk.score, rowHasBlockedPathway);
+        const rowIsWarnOnly =
+          rowIsFlagged &&
+          !rowIsContraindicated &&
+          isWarningOnlyFlag(
+            computedRisk.score,
+            rowHasBlockedPathway,
+            computedRisk.isDualMetabolicAdrContraindicated
+          );
         const riskPal = getRiskPalette(computedRisk.score, rowIsWarnOnly, rowHasBlockedPathway);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.1);
         doc.setTextColor(
-          ...(rowIsWarnOnly
-            ? AMBER_DARK
-            : computedRisk.score >= 7 || rowHasBlockedPathway
-              ? CRIMSON_DARK
-              : computedRisk.score >= 3
-                ? AMBER_DARK
-                : INK_PRIMARY)
+          ...(rowIsContraindicated
+            ? CRIMSON_DARK
+            : rowIsWarnOnly
+              ? AMBER_DARK
+              : computedRisk.score >= 7 || rowHasBlockedPathway
+                ? CRIMSON_DARK
+                : computedRisk.score >= 3
+                  ? AMBER_DARK
+                  : INK_PRIMARY)
         );
         putText(medLines, margin + 2.5, y + 4.2);
 
@@ -1428,10 +1490,19 @@ export class PdfExportService {
         const dGen = sanitizePdfText(d.genericName);
         const dTitle =
           dGen && !dName.toLowerCase().includes(dGen.toLowerCase()) ? `${dName} (${dGen})` : dName;
+        const matchedRf = redFlagCards.find(
+          (rf) =>
+            rf.name.toLowerCase() === (d.medicineName || '').toLowerCase() ||
+            (d.genericName && rf.genericName.toLowerCase() === String(d.genericName).toLowerCase())
+        );
+        const isCardContra = Boolean(matchedRf?.isContraindicatedBadge);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.6);
-        const headerLines = splitLines(`${dTitle} - Pathway: ${d.gene} (${d.phenotype})`, innerW);
+        const headerLines = splitLines(
+          `${isCardContra ? '[CONTRAINDICATED] ' : ''}${dTitle} - Pathway: ${d.gene} (${d.phenotype})`,
+          innerW
+        );
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.0);
         const impactLines = splitLines(
@@ -1455,17 +1526,17 @@ export class PdfExportService {
           3.2;
 
         ensureSpace(cardH + 3.5);
-        doc.setFillColor(...SURFACE_SOFT);
-        doc.setDrawColor(...BORDER_SUBTLE);
-        doc.setLineWidth(0.3);
+        doc.setFillColor(...(isCardContra ? CRIMSON_BG : SURFACE_SOFT));
+        doc.setDrawColor(...(isCardContra ? CRIMSON : BORDER_SUBTLE));
+        doc.setLineWidth(isCardContra ? 0.55 : 0.3);
         doc.roundedRect(margin, y, contentWidth, cardH, 1.5, 1.5, 'FD');
-        doc.setFillColor(...TEAL_DARK);
+        doc.setFillColor(...(isCardContra ? CRIMSON : TEAL_DARK));
         doc.roundedRect(margin, y, 1.8, cardH, 0.8, 0.8, 'F');
 
         let cy = y + 4.6;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.6);
-        doc.setTextColor(...INK_PRIMARY);
+        doc.setTextColor(...(isCardContra ? CRIMSON_DARK : INK_PRIMARY));
         putText(headerLines, margin + 5, cy);
         cy += headerLines.length * 3.5 + 1.2;
 
@@ -1477,7 +1548,7 @@ export class PdfExportService {
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.9);
-        doc.setTextColor(...TEAL_DARK);
+        doc.setTextColor(...(isCardContra ? CRIMSON_DARK : TEAL_DARK));
         putText(guideLines, margin + 5, cy);
 
         y += cardH + 3.2;
@@ -1798,6 +1869,15 @@ export class PdfExportService {
       let recommendation = useGeneticDefect
         ? 'Review drug-specific CPIC/FDA prescribing guidance with your prescriber or pharmacist; do not discontinue abruptly without medical supervision.'
         : 'Monitor closely for reported adverse reactions and review risk-benefit profile and symptom history with prescribing physician; do not discontinue abruptly without medical supervision.';
+      let evaluatedPgxTier:
+        | 'contraindicated'
+        | 'avoid_or_alternative'
+        | 'dose_adjustment_or_alternative'
+        | 'caution_monitor'
+        | 'standard_use'
+        | 'untested'
+        | 'conflicting_results'
+        | undefined = undefined;
       if (useGeneticDefect && cs?.gene) {
         const geneKey = String(cs.gene).trim().toUpperCase();
         const canonical = resolveCanonicalGenePhenotype(geneKey, cs.phenotype, undefined);
@@ -1815,6 +1895,7 @@ export class PdfExportService {
           },
         };
         const drugEval = evaluateDrugSpecificPgx(m.name, m.genericName, geneStatusMap);
+        evaluatedPgxTier = drugEval?.clinicalActionTier;
         if (drugEval?.prescribingGuidance) {
           recommendation = `${drugEval.prescribingGuidance} (${drugEval.guidelineCitation}, ${drugEval.guidelineVersion}).`;
         }
@@ -1850,10 +1931,22 @@ export class PdfExportService {
         hasGeneticData,
         gene: useGeneticDefect ? cs?.gene : undefined,
         phenotype: useGeneticDefect ? cs?.phenotype : undefined,
+        pgxActionTier: evaluatedPgxTier,
         interactionSeverities: this.getMatchingInteractionSeverities(m.name, m.genericName, interactions),
       });
 
-      const warnOnly = isWarningOnlyFlag(risk.score, useGeneticDefect);
+      const isDualMetabolicAdrContraindicated = Boolean(risk.isDualMetabolicAdrContraindicated);
+      const isContraindicatedBadge = Boolean(
+        isDualMetabolicAdrContraindicated || evaluatedPgxTier === 'contraindicated'
+      );
+      const warnOnly = isContraindicatedBadge
+        ? false
+        : isWarningOnlyFlag(risk.score, useGeneticDefect, isDualMetabolicAdrContraindicated);
+      if (isDualMetabolicAdrContraindicated) {
+        badgeText = 'CONTRAINDICATED · DNA + HIGH ADR';
+      } else if (isContraindicatedBadge) {
+        badgeText = 'CONTRAINDICATED';
+      }
 
       cards.push({
         name: m.name,
@@ -1876,6 +1969,8 @@ export class PdfExportService {
         riskTier: risk.tier,
         hasBlockedMetabolicPathway: useGeneticDefect,
         isWarningOnly: warnOnly,
+        isDualMetabolicAdrContraindicated,
+        isContraindicatedBadge,
       });
     }
 

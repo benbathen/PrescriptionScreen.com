@@ -30,6 +30,12 @@ export interface MedicationRiskAssessment {
   tone: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson';
   /** True when the ONLY elevated factor is a statistical FAERS reporting signal (never a clinical contraindication) */
   isStatisticalSignalOnly: boolean;
+  /**
+   * True when the patient has a blocked or reduced-function metabolic pathway for this drug
+   * AND the same drug carries a disproportionately high ADR reporting rate (PRR >= 2.0 / high PRR).
+   * Medications meeting both criteria are outlined in red and marked Contraindicated.
+   */
+  isDualMetabolicAdrContraindicated: boolean;
 }
 
 export interface RiskScoreInput {
@@ -54,16 +60,57 @@ export interface RiskScoreInput {
 }
 
 /**
+ * Returns true when a pharmacogenomic phenotype indicates a blocked or reduced-function
+ * metabolic or hepatic uptake pathway (Poor/Intermediate Metabolizer, Poor/Decreased Function).
+ * Explicitly excludes Normal, Ultrarapid, Rapid, Increased, Untested, and Conflicting phenotypes.
+ */
+export function isBlockedOrReducedMetabolicPhenotype(phenotype?: string | null): boolean {
+  const p = (phenotype || '').toLowerCase().trim();
+  if (!p) return false;
+  if (
+    p.includes('normal') ||
+    p.includes('extensive') ||
+    p.includes('ultrarapid') ||
+    p.includes('ultra-rapid') ||
+    p.includes('rapid') ||
+    p.includes('increased') ||
+    p.includes('not tested') ||
+    p.includes('untested') ||
+    p.includes('indeterminate') ||
+    p.includes('conflicting')
+  ) {
+    return false;
+  }
+  return (
+    p.includes('poor') ||
+    p.includes('intermediate') ||
+    p.includes('reduced') ||
+    p.includes('decreased') ||
+    p.includes('deficient') ||
+    p.includes('deficiency') ||
+    p.includes('no function') ||
+    p.includes('no-function') ||
+    p.includes('loss of function') ||
+    p.includes('non-functional') ||
+    p.includes('impaired') ||
+    p.includes('blocked') ||
+    p.includes('null') ||
+    p === 'pm' ||
+    p === 'im'
+  );
+}
+
+/**
  * Computes a transparent, clinically validated 1–10 summary score for a medication
  * while strictly separating clinical evidence categories:
  *
- * CRITICAL CLINICAL GUARDRAIL:
+ * CRITICAL CLINICAL GUARDRAILS:
  * - A statistical FAERS pharmacovigilance signal (PRR/ROR) ALONE is capped at +2 points
  *   (maximum total score 3/10 Moderate Risk, amber/warning-only) so a reporting disproportionality
  *   signal can NEVER alone create High Risk (7+), Critical Risk (9+), or a clinical contraindication.
- * - High Risk (7+) and Critical Risk (9+) require established clinical evidence:
- *   FDA/clinical drug-drug contraindications, actionable CPIC/FDA pharmacogenomic variants,
- *   severe drug allergies, or combinations of established clinical factors.
+ * - When a patient has BOTH a blocked/reduced metabolic pathway for a specific drug AND a
+ *   disproportionately high ADR rate (PRR >= 2.0) for that same drug, the medication is flagged
+ *   as Dual-Risk Contraindicated (score >= 7/10, red outline, Contraindicated badge).
  */
 export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationRiskAssessment {
   let rawScore = 1; // Baseline score for any prescription medication
@@ -71,7 +118,8 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
 
   // 1. Statistical Pharmacovigilance Signal (FAERS PRR/ROR — strictly capped at +2 points)
   const prr = typeof input.prrValue === 'number' && Number.isFinite(input.prrValue) ? input.prrValue : null;
-  if ((prr !== null && prr >= 2.0) || input.hasHighPrr) {
+  const hasDisproportionateAdr = (prr !== null && prr >= 2.0) || Boolean(input.hasHighPrr);
+  if (hasDisproportionateAdr) {
     const rateLabel = prr !== null ? `PRR ${prr.toFixed(1)}` : 'PRR >= 2.0';
     rawScore += 2;
     factors.push({
@@ -144,6 +192,9 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
 
   // 4. Actionable Pharmacogenomic Guidance (ONLY when verified genetic data exists)
   const useGenetic = Boolean(input.hasMetabolizerDefect && input.hasGeneticData !== false);
+  const hasBlockedOrReducedPathway =
+    useGenetic && (input.phenotype ? isBlockedOrReducedMetabolicPhenotype(input.phenotype) : true);
+
   if (useGenetic) {
     const phenoLower = (input.phenotype || '').toLowerCase();
     const geneText = (input.gene || 'PGx').trim();
@@ -199,6 +250,12 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     });
   }
 
+  // Compound Rule: Blocked/Reduced metabolic pathway + Disproportionately high ADR rate => Contraindicated (Red, >= 7/10)
+  const isDualMetabolicAdrContraindicated = Boolean(hasBlockedOrReducedPathway && hasDisproportionateAdr);
+  if (isDualMetabolicAdrContraindicated && rawScore < 7) {
+    rawScore = 7;
+  }
+
   const hasEstablishedClinicalFactor = factors.some(
     (f) => f.evidenceCategory !== 'statistical_pharmacovigilance'
   );
@@ -210,7 +267,12 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     ? Math.min(4, Math.max(1, Math.round(rawScore)))
     : Math.max(1, Math.min(10, Math.round(rawScore)));
 
-  const { tier, tone, summary } = classifyRiskTier(boundedScore, factors, isStatisticalSignalOnly);
+  const { tier, tone, summary } = classifyRiskTier(
+    boundedScore,
+    factors,
+    isStatisticalSignalOnly,
+    isDualMetabolicAdrContraindicated
+  );
 
   return {
     score: boundedScore,
@@ -219,13 +281,15 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     factors,
     tone,
     isStatisticalSignalOnly,
+    isDualMetabolicAdrContraindicated,
   };
 }
 
 export function classifyRiskTier(
   score: number,
   factors: MedicationRiskFactor[] = [],
-  isStatisticalSignalOnly: boolean = false
+  isStatisticalSignalOnly: boolean = false,
+  isDualMetabolicAdrContraindicated: boolean = false
 ): { tier: MedicationRiskTier; tone: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson'; summary: string } {
   if (isStatisticalSignalOnly) {
     return {
@@ -242,11 +306,13 @@ export function classifyRiskTier(
       summary: 'High-priority clinical contraindication or multiple established safety factors detected; prompt physician or pharmacist review advised.',
     };
   }
-  if (score >= 7) {
+  if (score >= 7 || isDualMetabolicAdrContraindicated) {
     return {
       tier: 'High Risk',
       tone: 'red',
-      summary: 'Established clinical pharmacogenomic, allergy, or interaction conflict detected; discuss alternatives or dose guidance with your prescriber.',
+      summary: isDualMetabolicAdrContraindicated
+        ? 'Contraindicated: blocked or reduced metabolic pathway combined with a disproportionately high adverse drug reaction signal; review alternatives with your prescriber.'
+        : 'Established clinical pharmacogenomic, allergy, or interaction conflict detected; discuss alternatives or dose guidance with your prescriber.',
     };
   }
   if (score >= 5) {
@@ -277,16 +343,21 @@ export type FlagSeverityVisual = 'high_red' | 'warning_amber' | 'none';
 
 export function isWarningOnlyFlag(
   score: number,
-  _hasBlockedMetabolicPathway: boolean = false
+  _hasBlockedMetabolicPathway: boolean = false,
+  isDualMetabolicAdrContraindicated: boolean = false
 ): boolean {
+  if (isDualMetabolicAdrContraindicated) return false;
   return score < 7;
 }
 
 export function getFlagSeverityVisual(
   isFlagged: boolean,
   score: number,
-  hasBlockedMetabolicPathway: boolean
+  hasBlockedMetabolicPathway: boolean,
+  isDualMetabolicAdrContraindicated: boolean = false
 ): FlagSeverityVisual {
   if (!isFlagged) return 'none';
-  return isWarningOnlyFlag(score, hasBlockedMetabolicPathway) ? 'warning_amber' : 'high_red';
+  return isWarningOnlyFlag(score, hasBlockedMetabolicPathway, isDualMetabolicAdrContraindicated)
+    ? 'warning_amber'
+    : 'high_red';
 }

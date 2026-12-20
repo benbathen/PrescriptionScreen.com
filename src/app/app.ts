@@ -1060,6 +1060,8 @@ export class App implements OnInit {
 
   getDnaFindingRedFlag(finding: PatientFriendlyDnaFinding): {
     isRedFlag: boolean;
+    isContraindicated: boolean;
+    isDualMetabolicAdrContraindicated: boolean;
     categoryBadge: string;
     explanation: string;
     hasHighPrrRor: boolean;
@@ -1074,6 +1076,7 @@ export class App implements OnInit {
       finding.genericName,
       this.pgx.resolvedPharmacogenes()
     );
+    const risk = this.getRiskScoreByName(finding.medicineName, finding.genericName);
     const sig = this.clinicalEvidenceSummary().statisticalPharmacovigilanceSignals.find(
       (s) =>
         s.genericKey === canonicalKey ||
@@ -1082,9 +1085,18 @@ export class App implements OnInit {
     );
 
     const hasHighPrrRor = Boolean(sig);
-    const categoryBadge = pgxEval
+    const isDualMetabolicAdrContraindicated = Boolean(risk.isDualMetabolicAdrContraindicated);
+    const isContraindicated =
+      isDualMetabolicAdrContraindicated || pgxEval?.clinicalActionTier === 'contraindicated';
+
+    const baseBadge = pgxEval
       ? `${pgxEval.gene} ${pgxEval.phenotype} · ${finding.badgeLabel}`
       : `${finding.gene} ${finding.phenotype}`;
+    const categoryBadge = isDualMetabolicAdrContraindicated
+      ? `CONTRAINDICATED · ${finding.gene} ${finding.phenotype} + High ADR Signal`
+      : isContraindicated
+        ? `CONTRAINDICATED · ${baseBadge}`
+        : baseBadge;
     const explanation = pgxEval
       ? `${pgxEval.mechanismSummary} ${pgxEval.clinicalImplications} ${pgxEval.prescribingGuidance}`
       : `${finding.plainPhenotypeDescription} ${finding.whatItMeans} ${finding.clinicalGuidance}`;
@@ -1097,6 +1109,8 @@ export class App implements OnInit {
 
     return {
       isRedFlag: true,
+      isContraindicated,
+      isDualMetabolicAdrContraindicated,
       categoryBadge,
       explanation,
       hasHighPrrRor,
@@ -1232,7 +1246,11 @@ export class App implements OnInit {
     const risk = this.getMedicationRiskAssessment(med);
     const resolvedCs = cs ?? this.pgx.checkMedicationContraindication(med as UserConfirmedMedication);
     const hasBlockedMetabolicPathway = this.hasGeneticProfile() && Boolean(resolvedCs?.hasMetabolizerDefect);
-    return isWarningOnlyFlag(risk.score, hasBlockedMetabolicPathway);
+    return isWarningOnlyFlag(
+      risk.score,
+      hasBlockedMetabolicPathway,
+      risk.isDualMetabolicAdrContraindicated
+    );
   }
 
   readonly hasAnyHighRiskRedContraindication = computed(() => {
@@ -2966,23 +2984,31 @@ export class App implements OnInit {
         const cs = cm.contraindicationStatus;
         const risk = this.getMedicationRiskAssessment(cm.medication);
         const useGeneticDefect = Boolean(hasDna && cs?.hasMetabolizerDefect);
-        text += `[!] RISK SCORE ${risk.score}/10 (${risk.tier.toUpperCase()}): ${cm.medication.name.toUpperCase()} (${cm.medication.genericName || cm.medication.name})\n`;
+        const pgxEval = useGeneticDefect
+          ? evaluateDrugSpecificPgx(cm.medication.name, cm.medication.genericName, this.pgx.resolvedPharmacogenes())
+          : null;
+        const isContraStatus =
+          risk.isDualMetabolicAdrContraindicated || pgxEval?.clinicalActionTier === 'contraindicated';
+        const statusTag = isContraStatus ? `CONTRAINDICATED · ${risk.tier.toUpperCase()}` : risk.tier.toUpperCase();
+        text += `[!] RISK SCORE ${risk.score}/10 (${statusTag}): ${cm.medication.name.toUpperCase()} (${cm.medication.genericName || cm.medication.name})\n`;
         text += `    • Current Regimen: ${cm.medication.dose} | ${cm.medication.frequency} | ${cm.medication.route}\n`;
         text += `    • Risk Score Breakdown: ${risk.factors.length > 0 ? risk.factors.map((f) => `${f.label} (+${f.points})`).join('; ') : 'Baseline risk'}\n`;
         text += `    • Primary Clinical Rationale: ${cs?.primaryReason || cm.contraindicationReason}\n`;
         if (useGeneticDefect) {
-          text += `    • Genetic Pathway Trigger: ${cs?.gene || 'CYP'} (${cs?.phenotype || 'Altered Metabolizer'})\n`;
-          text += `    • Pharmacokinetic Impact: Impaired hepatic clearance leading to elevated AUC and parent drug accumulation.\n`;
+          text += `    • Genetic Pathway Trigger: ${cs?.gene || 'PGx'} (${cs?.phenotype || 'Altered Function'})\n`;
+          text += `    • Pharmacokinetic Impact: ${pgxEval?.mechanismSummary || 'Altered drug-specific pharmacogenomic processing documented in genetic report.'}\n`;
         }
         if (typeof cs?.prrValue === 'number') {
-          text += `    • FDA Safety Signal: PRR ${cs.prrValue.toFixed(2)}x${typeof cs.chiSquare === 'number' ? ` (Yates Chi-square: ${cs.chiSquare.toFixed(1)})` : ''} — Serious side effects reported roughly ${cs.prrValue.toFixed(1)}x more often than the baseline average across other prescription drugs.\n`;
+          text += `    • Statistical FDA FAERS Signal: PRR ${cs.prrValue.toFixed(2)}x${typeof cs.chiSquare === 'number' ? ` (Yates Chi-square: ${cs.chiSquare.toFixed(1)})` : ''} — Spontaneous reporting disproportionality metric only (not an incidence rate; does not adjust for prescription exposure).\n`;
         }
         if (cs?.boxedWarningSummary) {
           text += `    • FDA Prescribing Information Boxed Warning: ${cs.boxedWarningSummary}\n`;
         }
-        text += useGeneticDefect
-          ? `    • Prescriber Recommendation: Evaluate supervised gradual taper; consider dose adjustment or an alternative using an unimpaired pathway.\n\n`
-          : `    • Prescriber Recommendation: Monitor closely for adverse reactions and review risk-benefit profile and alternatives with prescribing physician; do not discontinue abruptly.\n\n`;
+        text += pgxEval?.prescribingGuidance
+          ? `    • Prescriber Recommendation: ${pgxEval.prescribingGuidance} (${pgxEval.guidelineVersion})\n\n`
+          : useGeneticDefect
+            ? `    • Prescriber Recommendation: Review drug-specific CPIC/FDA guidance with prescribing physician or pharmacist; do not discontinue abruptly.\n\n`
+            : `    • Prescriber Recommendation: Monitor closely for adverse reactions and review risk-benefit profile and alternatives with prescribing physician; do not discontinue abruptly.\n\n`;
       }
     }
 
@@ -3003,7 +3029,8 @@ export class App implements OnInit {
     text += `===============================================================================\n`;
     for (const m of meds) {
       const risk = this.getMedicationRiskAssessment(m);
-      text += `• ${m.name} (${m.genericName || m.name}) — Risk Score: ${risk.score}/10 (${risk.tier}) | Dose: ${m.dose} | Route: ${m.route || 'Oral'} | Regimen: ${m.frequency || 'Daily'}\n`;
+      const tierDisplay = risk.isDualMetabolicAdrContraindicated ? 'Contraindicated' : risk.tier;
+      text += `• ${m.name} (${m.genericName || m.name}) — Risk Score: ${risk.score}/10 (${tierDisplay}) | Dose: ${m.dose} | Route: ${m.route || 'Oral'} | Regimen: ${m.frequency || 'Daily'}\n`;
     }
     text += `\n`;
 

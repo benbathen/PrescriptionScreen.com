@@ -190,7 +190,8 @@ describe('PdfExportService — Genetic Data Gating', () => {
     const doc = await service.buildDiscussionPacketDocument(data);
     const pdfText = extractPdfRenderedText(doc);
 
-    expect(pdfText).toContain('8/10');
+    expect(pdfText).toContain('7/10');
+    expect(pdfText).toContain('CONTRAINDICATED');
     expect(pdfText).toMatch(/Pharmacogenomic/i);
     expect(pdfText).toContain('CYP2D6');
     expect(pdfText).toContain('Poor Metabolizer');
@@ -330,6 +331,108 @@ describe('PdfExportService — Genetic Data Gating', () => {
     expect(pdfText).toContain('RISK 3/10');
     expect(pdfText).toContain('1 medication (1 warning)');
     expect(pdfText).toContain('Safety Warning:');
+  });
+
+  it('marks medications with blocked/reduced metabolic pathways + disproportionately high ADR signals (Fluoxetine, Escitalopram, Wellbutrin) as CONTRAINDICATED in the PDF', async () => {
+    const meds: Medication[] = [
+      { id: 'm1', name: 'Bupropion (Wellbutrin)', genericName: 'Bupropion', dose: 'As documented', route: 'Oral', frequency: 'Daily', status: 'active' },
+      { id: 'm2', name: 'Escitalopram (Lexapro)', genericName: 'Escitalopram', dose: 'As documented', route: 'Oral', frequency: 'Daily', status: 'active' },
+      { id: 'm3', name: 'Fluoxetine (Prozac)', genericName: 'Fluoxetine', dose: 'As documented', route: 'Oral', frequency: 'Daily', status: 'active' },
+    ];
+    const packet: EvidenceSummaryPacket = {
+      generatedDate: '2026-12-19',
+      patientProfile: { name: 'Dual Risk Verification Patient', dateOfBirth: '1977-11-30' },
+      laboratoryFindings: [
+        { id: 'l1', gene: 'CYP2B6', reportedGenotype: '*1/*6', reportedPhenotype: 'Intermediate Metabolizer', labName: 'Molecular PGx Lab' },
+        { id: 'l2', gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', labName: 'Molecular PGx Lab' },
+        { id: 'l3', gene: 'CYP2D6', reportedGenotype: '*1/*4', reportedPhenotype: 'Intermediate Metabolizer', labName: 'Molecular PGx Lab' },
+      ],
+      confirmedMedications: [
+        {
+          medication: meds[0],
+          isContraindicated: true,
+          contraindicationReason: 'CYP2B6 Intermediate Metabolizer + High ADR signal',
+          contraindicationStatus: {
+            isContraindicated: true,
+            badgeLabel: 'CYP2B6 IM + HIGH PRR',
+            primaryReason: 'CYP2B6 intermediate metabolizer may alter systemic exposure to Bupropion (Wellbutrin).',
+            fullExplanation: 'CYP2B6 *1/*6 reduces enzymatic clearance of Bupropion.',
+            hasMetabolizerDefect: true,
+            hasHighPrr: true,
+            hasBoxedWarning: true,
+            gene: 'CYP2B6',
+            phenotype: 'Intermediate Metabolizer',
+            prrValue: 2.37,
+            chiSquare: 488.5,
+            reasons: ['FAERS Statistical Reporting Signal: PRR 2.37'],
+          },
+          referenceInfo: { medicationName: 'Bupropion', genericName: 'Bupropion', fdaLabelUrl: 'https://dailymed.nlm.nih.gov/' },
+        },
+        {
+          medication: meds[1],
+          isContraindicated: true,
+          contraindicationReason: 'CYP2C19 Intermediate Metabolizer + High ADR signal',
+          contraindicationStatus: {
+            isContraindicated: true,
+            badgeLabel: 'CYP2C19 IM + HIGH PRR',
+            primaryReason: 'CYP2C19 intermediate metabolism modestly increases escitalopram exposure.',
+            fullExplanation: 'CYP2C19 *1/*3 modestly decreases clearance.',
+            hasMetabolizerDefect: true,
+            hasHighPrr: true,
+            hasBoxedWarning: true,
+            gene: 'CYP2C19',
+            phenotype: 'Intermediate Metabolizer',
+            prrValue: 3.31,
+            chiSquare: 1350.4,
+            reasons: ['FAERS Statistical Reporting Signal: PRR 3.31'],
+          },
+          referenceInfo: { medicationName: 'Escitalopram', genericName: 'Escitalopram', fdaLabelUrl: 'https://dailymed.nlm.nih.gov/' },
+        },
+        {
+          medication: meds[2],
+          isContraindicated: true,
+          contraindicationReason: 'CYP2D6 Intermediate Metabolizer + High ADR signal',
+          contraindicationStatus: {
+            isContraindicated: true,
+            badgeLabel: 'CYP2D6 IM + HIGH PRR',
+            primaryReason: 'CYP2D6 intermediate metabolizer may alter systemic exposure to Fluoxetine (Prozac).',
+            fullExplanation: 'CYP2D6 *1/*4 reduces enzymatic clearance of Fluoxetine.',
+            hasMetabolizerDefect: true,
+            hasHighPrr: true,
+            hasBoxedWarning: true,
+            gene: 'CYP2D6',
+            phenotype: 'Intermediate Metabolizer',
+            prrValue: 5.0,
+            chiSquare: 4444.7,
+            reasons: ['FAERS Statistical Reporting Signal: PRR 5.00'],
+          },
+          referenceInfo: { medicationName: 'Fluoxetine', genericName: 'Fluoxetine', fdaLabelUrl: 'https://dailymed.nlm.nih.gov/' },
+        },
+      ],
+    };
+
+    const doc = await service.buildDiscussionPacketDocument({
+      packet,
+      medications: meds,
+      dnaFindings: [
+        { medicineName: 'Bupropion (Wellbutrin)', genericName: 'Bupropion', gene: 'CYP2B6', phenotype: 'Intermediate Metabolizer' },
+        { medicineName: 'Escitalopram (Lexapro)', genericName: 'Escitalopram', gene: 'CYP2C19', phenotype: 'Intermediate Metabolizer' },
+        { medicineName: 'Fluoxetine (Prozac)', genericName: 'Fluoxetine', gene: 'CYP2D6', phenotype: 'Intermediate Metabolizer' },
+      ],
+      interactions: [],
+      questions: ['Should we consider alternative antidepressants with unimpaired metabolic pathways?'],
+      medicalHistory: 'Depressive disorder',
+      patient: { name: 'Dual Risk Verification Patient', dateOfBirth: '1977-11-30' },
+      hasGeneticData: true,
+    });
+
+    const pdfText = extractPdfRenderedText(doc);
+    expect(pdfText).toContain('3 meds (3 contraindicated)');
+    expect(pdfText).toContain('CONTRAINDICATED');
+    expect(pdfText).toContain('7/10 (Contraindicated)');
+    expect(pdfText).toContain('[CONTRAINDICATED] Bupropion (Wellbutrin)');
+    expect(pdfText).toContain('[CONTRAINDICATED] Escitalopram (Lexapro)');
+    expect(pdfText).toContain('[CONTRAINDICATED] Fluoxetine (Prozac)');
   });
 });
 
