@@ -676,14 +676,21 @@
                 </div>
               </div>
 
-              <!-- Category 3: FDA Labeling Warnings -->
+              <!-- Category 3: FDA Labeling Warnings (Collapsed by default) -->
               @if (ev.fdaLabelingWarnings.length > 0) {
-                <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2">
-                  <div class="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
-                    <mat-icon class="text-sm text-amber-700">gavel</mat-icon>
-                    <span>Category 3 &middot; Official FDA Labeling Warnings ({{ ev.fdaLabelingWarnings.length }})</span>
-                  </div>
-                  <div class="space-y-2">
+                <details class="group rounded-xl border border-amber-200 bg-amber-50/60">
+                  <summary class="list-none cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold uppercase tracking-wider text-amber-900 hover:bg-amber-100/50 rounded-xl transition-colors [&::-webkit-details-marker]:hidden">
+                    <span class="flex items-center gap-1.5">
+                      <mat-icon class="text-sm text-amber-700">gavel</mat-icon>
+                      <span>Category 3 &middot; Official FDA Labeling Warnings ({{ ev.fdaLabelingWarnings.length }})</span>
+                    </span>
+                    <span class="flex items-center gap-1 text-[11px] font-semibold normal-case tracking-normal text-amber-800 shrink-0">
+                      <span class="group-open:hidden">Show</span>
+                      <span class="hidden group-open:inline">Hide</span>
+                      <mat-icon class="text-base text-amber-700 transition-transform duration-200 group-open:rotate-180">expand_more</mat-icon>
+                    </span>
+                  </summary>
+                  <div class="px-4 pb-4 pt-1 space-y-2">
                     @for (warn of ev.fdaLabelingWarnings; track warn.medicationName + warn.warningType) {
                       <div class="text-xs text-amber-950 bg-white/80 border border-amber-200/80 rounded-lg p-3 space-y-1">
                         <div class="font-bold">{{ warn.medicationName }} &mdash; {{ warn.warningType }}</div>
@@ -692,7 +699,7 @@
                       </div>
                     }
                   </div>
-                </div>
+                </details>
               }
 
               <!-- Normal Pharmacogenomic Controls (when DNA uploaded) -->
