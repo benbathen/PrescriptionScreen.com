@@ -34,6 +34,8 @@ export interface ConversionEventMeta {
   medicationCountBucket?: '0' | '1' | '2_to_4' | '5_plus';
   /** Fictional demo scenario identifier (non-PHI) */
   demoScenario?: 'polypharmacy' | 'pgx' | 'visit_prep';
+  /** Aggregate safety alert count for GA4 free_results_viewed funnel event (integer only, zero PHI) */
+  alertCount?: number;
 }
 
 const GA4_RECORDED_TXNS_KEY = 'ps_ga4_recorded_txns';
@@ -146,10 +148,17 @@ export class AnalyticsService {
       case 'free_screening_started':
       case 'example_demo_started':
       case 'screening_completed':
-      case 'free_results_viewed':
       case 'report_downloaded':
         this.sendGtagEvent(event, { event_category: 'funnel' });
         break;
+      case 'free_results_viewed': {
+        const gaParams: Record<string, unknown> = { event_category: 'funnel' };
+        if (typeof meta?.alertCount === 'number' && Number.isFinite(meta.alertCount)) {
+          gaParams['alert_count'] = Math.max(0, Math.floor(meta.alertCount));
+        }
+        this.sendGtagEvent('free_results_viewed', gaParams);
+        break;
+      }
       case 'premium_preview_viewed':
         this.sendGtagEvent('view_item', {
           currency: 'USD',
@@ -166,20 +175,93 @@ export class AnalyticsService {
         });
         break;
       default:
-        // 'landing_viewed' is already tracked via page_view; 'checkout_started' is tracked via trackBeginCheckout
+        // 'landing_viewed' is already tracked via page_view; 'checkout_started' is tracked via trackCheckoutStarted / trackBeginCheckout
         break;
     }
   }
 
   /**
-   * Fires a zero-PHI GA4 funnel event when a visitor adds a medication in Step 1.
-   * Never transmits medication names, dosages, or clinical details.
+   * Normalizes an uploaded file name or MIME type into a safe, non-PHI file type label
+   * so raw patient filenames are never transmitted to Google Analytics.
    */
-  trackMedicationAdded(entryMethod: 'manual' | 'quick_suggestion' = 'manual'): void {
-    this.sendGtagEvent('medication_added', {
+  sanitizeFileType(fileNameOrMime?: string): string {
+    const raw = (fileNameOrMime || '').trim().toLowerCase();
+    if (!raw) return 'unknown';
+    if (raw === 'pasted_text') return 'pasted_text';
+    if (raw.includes('pdf') || raw.endsWith('.pdf')) return 'pdf';
+    if (raw.includes('vcf') || raw.endsWith('.vcf')) return 'vcf';
+    if (raw.includes('csv') || raw.endsWith('.csv')) return 'csv';
+    if (raw.includes('tsv') || raw.endsWith('.tsv')) return 'tsv';
+    if (raw.includes('json') || raw.endsWith('.json')) return 'json';
+    if (raw.includes('image/') || /\.(png|jpe?g|webp|tiff?)$/.test(raw)) return 'image';
+    if (raw.includes('text/') || raw.endsWith('.txt')) return 'txt';
+    return 'other';
+  }
+
+  /**
+   * GA4 Funnel Key Event #1: 'med_added' with aggregate med_count (zero PHI).
+   */
+  trackMedAdded(
+    medCount: number,
+    entryMethod: 'manual' | 'quick_suggestion' | 'fda_search' | 'landing' = 'manual'
+  ): void {
+    this.sendGtagEvent('med_added', {
       event_category: 'funnel',
+      med_count: Math.max(0, Math.floor(medCount)),
       entry_method: entryMethod,
     });
+  }
+
+  /**
+   * GA4 Funnel Key Event #2: 'dna_uploaded' with sanitized file_type (zero PHI).
+   */
+  trackDnaUploaded(fileNameOrType: string): void {
+    this.sendGtagEvent('dna_uploaded', {
+      event_category: 'funnel',
+      file_type: this.sanitizeFileType(fileNameOrType),
+    });
+  }
+
+  /**
+   * GA4 Funnel Key Event #3: 'free_results_viewed' with aggregate alert_count (zero PHI).
+   */
+  trackFreeResultsViewed(alertCount: number, dedupeKey?: string): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    if (dedupeKey) {
+      const key = `ga4_free_results_viewed:${dedupeKey}`;
+      if (this.firedOnceKeys.has(key)) return;
+      this.firedOnceKeys.add(key);
+    }
+    this.sendGtagEvent('free_results_viewed', {
+      event_category: 'funnel',
+      alert_count: Math.max(0, Math.floor(alertCount)),
+    });
+  }
+
+  /**
+   * GA4 Funnel Key Event #4: 'checkout_started' with price and currency (zero PHI).
+   */
+  trackCheckoutStarted(
+    ctaLocation: CheckoutCtaLocation = 'unknown',
+    price: number = PRICING_CONFIG.amountDollars,
+    currency: string = PRICING_CONFIG.currency.toUpperCase()
+  ): void {
+    this.sendGtagEvent('checkout_started', {
+      event_category: 'checkout',
+      price,
+      currency: (currency || 'USD').toUpperCase(),
+      cta_location: ctaLocation,
+    });
+  }
+
+  /**
+   * Backwards-compatible alias for medication addition tracking (zero PHI).
+   */
+  trackMedicationAdded(
+    entryMethod: 'manual' | 'quick_suggestion' = 'manual',
+    medCount: number = 1
+  ): void {
+    this.trackMedAdded(medCount, entryMethod);
   }
 
   /**

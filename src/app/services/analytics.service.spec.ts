@@ -105,17 +105,57 @@ describe('AnalyticsService — GA4 Checkout Funnel Tracking', () => {
     expect(sentParams['transport_type']).toBe('beacon');
   });
 
-  it('fires zero-PHI GA4 medication_added and sample_report_preview_opened funnel events', () => {
-    service.trackMedicationAdded('quick_suggestion');
+  it('fires all 4 zero-PHI GA4 funnel key events (med_added, dna_uploaded, free_results_viewed, checkout_started)', () => {
+    service.trackMedAdded(3, 'quick_suggestion');
+    service.trackDnaUploaded('John_Doe_23andMe_Report.pdf');
+    service.track('free_results_viewed', {
+      hasGeneticData: true,
+      medicationCountBucket: '2_to_4',
+      alertCount: 2,
+    });
+    service.trackCheckoutStarted('step3_paywall_card');
     service.trackSampleReportPreviewOpened();
     service.trackBeginCheckout('step3_paywall_card');
 
     expect(gtagSpy).toHaveBeenCalledWith(
       'event',
-      'medication_added',
+      'med_added',
       expect.objectContaining({
         event_category: 'funnel',
+        med_count: 3,
         entry_method: 'quick_suggestion',
+        transport_type: 'beacon',
+      })
+    );
+
+    expect(gtagSpy).toHaveBeenCalledWith(
+      'event',
+      'dna_uploaded',
+      expect.objectContaining({
+        event_category: 'funnel',
+        file_type: 'pdf',
+        transport_type: 'beacon',
+      })
+    );
+
+    expect(gtagSpy).toHaveBeenCalledWith(
+      'event',
+      'free_results_viewed',
+      expect.objectContaining({
+        event_category: 'funnel',
+        alert_count: 2,
+        transport_type: 'beacon',
+      })
+    );
+
+    expect(gtagSpy).toHaveBeenCalledWith(
+      'event',
+      'checkout_started',
+      expect.objectContaining({
+        event_category: 'checkout',
+        price: 20,
+        currency: 'USD',
+        cta_location: 'step3_paywall_card',
         transport_type: 'beacon',
       })
     );

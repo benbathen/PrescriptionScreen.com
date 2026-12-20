@@ -1485,12 +1485,17 @@ export class App implements OnInit {
   private trackResultsViewed(): void {
     const medCount = this.currentMedications().length;
     if (medCount === 0) return;
+    const alertCount = this.totalAttentionCount();
     const meta = {
       hasGeneticData: this.hasGeneticProfile(),
       medicationCountBucket: this.analytics.bucketMedicationCount(medCount),
     };
     this.analytics.track('screening_completed', meta, `screen_${medCount}_${meta.hasGeneticData}`);
-    this.analytics.track('free_results_viewed', meta, `results_${medCount}_${meta.hasGeneticData}`);
+    this.analytics.track(
+      'free_results_viewed',
+      { ...meta, alertCount },
+      `results_${medCount}_${meta.hasGeneticData}_${alertCount}`
+    );
     if (!this.payment.isReportUnlocked() && !this.pgx.isDemoMode()) {
       this.analytics.track('premium_preview_viewed', meta, `preview_${medCount}`);
     }
@@ -1523,6 +1528,10 @@ export class App implements OnInit {
     this.showLandingPage.set(false);
     this.syncPatientToAllServices();
     this.pgx.persistClinicalSessionSnapshotNow();
+
+    if (entries.length > 0) {
+      this.analytics.trackMedAdded(this.currentMedications().length, 'landing');
+    }
 
     this.analytics.track('medication_entry_completed', {
       hasGeneticData: false,
@@ -1662,7 +1671,7 @@ export class App implements OnInit {
     this.quickMedDose.set('');
     this.quickMedForm.set('pill');
     this.syncPatientToAllServices();
-    this.analytics.trackMedicationAdded(entryMethod);
+    this.analytics.trackMedAdded(this.currentMedications().length, entryMethod);
     this.auditLog.recordEvent(
       'RECORD_MUTATED',
       `Medication "${newMed.name}" added to patient records.`,
@@ -1817,6 +1826,7 @@ export class App implements OnInit {
 
     this.pgx.addMedication(newMed);
     this.syncPatientToAllServices();
+    this.analytics.trackMedAdded(this.currentMedications().length, 'fda_search');
     this.auditLog.recordEvent(
       'RECORD_MUTATED',
       `FDA-approved drug "${drug.name}" added to active records.`,
@@ -2242,6 +2252,7 @@ export class App implements OnInit {
       );
 
       this.syncPatientToAllServices();
+      this.analytics.trackDnaUploaded(files[0]?.name || files[0]?.type || 'unknown');
 
       const activePt = this.patient();
       const totalDocs = this.loadedDocuments().length;
@@ -2537,6 +2548,7 @@ export class App implements OnInit {
     const result = this.parsedResult();
     if (!result) return;
 
+    const primaryUploadedFile = this.stagedFiles()[0];
     const outcome = this.pgx.applyParsedPatientRecord(
       result,
       this.stagedFiles().map((f) => ({ name: f.name, size: f.size, type: f.type }))
@@ -2564,6 +2576,7 @@ export class App implements OnInit {
       `Patient record confirmed and active for ${appliedPt?.name || 'patient'}. Medications and findings organized.`
     );
     this.syncPatientToAllServices();
+    this.analytics.trackDnaUploaded(primaryUploadedFile?.name || primaryUploadedFile?.type || 'unknown');
   }
 
   handleDeleteDocument(docId: string) {
@@ -2823,6 +2836,7 @@ export class App implements OnInit {
     this.pgx.addMedication(newMed);
     this.showAddMedModal.set(false);
     this.pgx.runClinicalAnalysis();
+    this.analytics.trackMedAdded(this.currentMedications().length, 'manual');
   }
 
   removeMed(id: string) {
@@ -2918,6 +2932,7 @@ export class App implements OnInit {
         },
       ]);
       this.pgx.applyParsedPatientRecord(parsed);
+      this.analytics.trackDnaUploaded('pasted_text');
 
       this.uploadSuccessMsg.set(
         `Laboratory report notes saved to active documents and parsed. Patient enzyme profile and variants updated.`

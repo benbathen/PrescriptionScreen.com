@@ -403,6 +403,11 @@ export class PaymentService {
     this.checkoutNotice.set(null);
 
     this.analytics.track('checkout_started');
+    this.analytics.trackCheckoutStarted(
+      ctaLocation,
+      PRICING_CONFIG.amountDollars,
+      PRICING_CONFIG.currency.toUpperCase()
+    );
     this.analytics.trackBeginCheckout(ctaLocation);
 
     try {

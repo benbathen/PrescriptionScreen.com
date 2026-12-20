@@ -15,6 +15,7 @@ describe('PaymentService (Hardened $20 Freemium Stripe Flow)', () => {
           provide: AnalyticsService,
           useValue: {
             track: vi.fn(),
+            trackCheckoutStarted: vi.fn(),
             trackCheckoutModalViewed: vi.fn(),
             trackBeginCheckout: vi.fn(),
             trackPurchaseCompleted: vi.fn(),
@@ -49,6 +50,7 @@ describe('PaymentService (Hardened $20 Freemium Stripe Flow)', () => {
           provide: AnalyticsService,
           useValue: {
             track: vi.fn(),
+            trackCheckoutStarted: vi.fn(),
             trackCheckoutModalViewed: vi.fn(),
             trackBeginCheckout: vi.fn(),
             trackPurchaseCompleted: vi.fn(),
