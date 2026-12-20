@@ -273,9 +273,36 @@ export interface MedicationPrrSummary {
   [key: string]: any;
 }
 
+export type FaersDataProvenance =
+  | 'verified_live_faers'
+  | 'published_literature_benchmark'
+  | 'provisional_unavailable';
+
+export interface FaersStatisticalDisclosure {
+  dataProvenance: FaersDataProvenance;
+  isVerifiedLiveFaers: boolean;
+  adverseEventDefinition: string;
+  dataPeriod: string;
+  comparatorDefinition: string;
+  suspectDrugCriteria: string;
+  contingencyTable: {
+    a: number;
+    b: number;
+    c: number;
+    d: number;
+    targetTotal: number;
+    comparatorTotal: number;
+    totalEvaluated: number;
+  } | null;
+  calculationMethod: string;
+  interpretationGuardrail: string;
+}
+
 export interface LiveFaersPrrResult {
   prr?: number | null;
   livePrr?: number | null;
+  prrLowerCi?: number | null;
+  prrUpperCi?: number | null;
   ror?: number | null;
   rorLowerCi?: number | null;
   rorUpperCi?: number | null;
@@ -286,8 +313,15 @@ export interface LiveFaersPrrResult {
   livePrrDisplay?: string;
   liveChiSquare?: number | null;
   liveA?: number;
+  liveB?: number;
+  liveC?: number;
+  liveD?: number;
   liveTotalDrug?: number;
+  liveTotalOther?: number;
   signalCriteriaMet?: any;
+  dataProvenance?: FaersDataProvenance;
+  isVerifiedLiveFaers?: boolean;
+  statisticalDisclosure?: FaersStatisticalDisclosure;
   [key: string]: any;
 }
 

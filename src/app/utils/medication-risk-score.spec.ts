@@ -22,7 +22,7 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
     expect(result.factors).toHaveLength(0);
   });
 
-  it('scores elevated FDA adverse-event rates smoothly across the 1–10 scale without DNA data', () => {
+  it('caps statistical FAERS reporting signals so they NEVER alone create High/Critical Risk or contraindications', () => {
     const bupropion = calculateMedicationRiskScore({
       medicationName: 'Bupropion',
       prrValue: 3.9,
@@ -30,19 +30,25 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       hasBoxedWarning: true,
       hasGeneticData: false,
     });
-    expect(bupropion.score).toBe(5);
-    expect(bupropion.tier).toBe('Elevated Risk');
+    expect(bupropion.score).toBe(4);
+    expect(bupropion.tier).toBe('Moderate Risk');
+    expect(bupropion.tone).toBe('amber');
+    expect(bupropion.isStatisticalSignalOnly).toBe(false);
 
-    const effexorLive = calculateMedicationRiskScore({
+    // Even a very high FAERS PRR (28.35x) without established clinical contraindication stays Moderate Risk (amber)
+    const effexorStatisticalOnly = calculateMedicationRiskScore({
       medicationName: 'Effexor',
       prrValue: 28.35,
       hasHighPrr: true,
-      hasBoxedWarning: true,
+      hasBoxedWarning: false,
       hasGeneticData: false,
     });
-    expect(effexorLive.score).toBe(8);
-    expect(effexorLive.tier).toBe('High Risk');
-    expect(effexorLive.factors.every((f) => f.category !== 'genetic_metabolism')).toBe(true);
+    expect(effexorStatisticalOnly.score).toBe(3);
+    expect(effexorStatisticalOnly.score).toBeLessThanOrEqual(4);
+    expect(effexorStatisticalOnly.tier).toBe('Moderate Risk');
+    expect(effexorStatisticalOnly.tone).toBe('amber');
+    expect(effexorStatisticalOnly.isStatisticalSignalOnly).toBe(true);
+    expect(effexorStatisticalOnly.factors.every((f) => f.category !== 'genetic_metabolism')).toBe(true);
   });
 
   it('never adds genetic points when hasGeneticData is false even if hasMetabolizerDefect is passed', () => {
@@ -56,11 +62,12 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       phenotype: 'Poor Metabolizer',
     });
 
-    expect(result.score).toBe(5);
+    expect(result.score).toBe(3);
+    expect(result.isStatisticalSignalOnly).toBe(true);
     expect(result.factors.some((f) => f.category === 'genetic_metabolism')).toBe(false);
   });
 
-  it('compounds genetic poor-metabolizer defects and high PRR into Critical Risk (9–10/10) when genetic data IS present', () => {
+  it('compounds genetic poor-metabolizer defects, boxed warning, and FAERS signal into Critical Risk (9/10) when genetic data IS present', () => {
     const result = calculateMedicationRiskScore({
       medicationName: 'Effexor',
       prrValue: 28.35,
@@ -72,8 +79,9 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       phenotype: 'Poor Metabolizer',
     });
 
-    expect(result.score).toBe(10);
+    expect(result.score).toBe(9);
     expect(result.tier).toBe('Critical Risk');
+    expect(result.isStatisticalSignalOnly).toBe(false);
     expect(result.factors.some((f) => f.category === 'genetic_metabolism')).toBe(true);
   });
 
@@ -100,7 +108,7 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
   });
 
   it('downgrades flagged Moderate/Elevated Risk medications (score < 7) with no blocked metabolic pathways to amber warning instead of red', () => {
-    // Example 1: Gabapentin PRR 3.3x, no boxed warning, no DNA uploaded -> score 4/10 (Moderate Risk)
+    // Example 1: Gabapentin PRR 3.3x, no boxed warning, no DNA uploaded -> score 3/10 (Moderate Risk)
     const gabapentin = calculateMedicationRiskScore({
       medicationName: 'Gabapentin',
       prrValue: 3.3,
@@ -109,13 +117,14 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       hasMetabolizerDefect: false,
       hasGeneticData: false,
     });
-    expect(gabapentin.score).toBe(4);
+    expect(gabapentin.score).toBe(3);
     expect(gabapentin.tier).toBe('Moderate Risk');
     expect(gabapentin.tone).toBe('amber');
+    expect(gabapentin.isStatisticalSignalOnly).toBe(true);
     expect(isWarningOnlyFlag(gabapentin.score, false)).toBe(true);
     expect(getFlagSeverityVisual(true, gabapentin.score, false)).toBe('warning_amber');
 
-    // Example 2: Warfarin PRR 3.88x + boxed warning, no DNA uploaded -> score 5/10 (Elevated Risk)
+    // Example 2: Warfarin PRR 3.88x + boxed warning, no DNA uploaded -> score 4/10 (Moderate Risk)
     const warfarin = calculateMedicationRiskScore({
       medicationName: 'Warfarin',
       prrValue: 3.88,
@@ -124,8 +133,8 @@ describe('calculateMedicationRiskScore (1–10 scale)', () => {
       hasMetabolizerDefect: false,
       hasGeneticData: false,
     });
-    expect(warfarin.score).toBe(5);
-    expect(warfarin.tier).toBe('Elevated Risk');
+    expect(warfarin.score).toBe(4);
+    expect(warfarin.tier).toBe('Moderate Risk');
     expect(warfarin.tone).toBe('amber');
     expect(isWarningOnlyFlag(warfarin.score, false)).toBe(true);
     expect(getFlagSeverityVisual(true, warfarin.score, false)).toBe('warning_amber');

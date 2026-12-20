@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, PLATFORM_ID, computed, inject, signal } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { PRICING_CONFIG } from '../config/pricing.config';
-import { AnalyticsService } from './analytics.service';
+import { AnalyticsService, CheckoutCtaLocation } from './analytics.service';
 
 export interface StripeConfig {
   productId: string;
@@ -302,6 +302,11 @@ export class PaymentService {
           const data: VerifySessionResult = await response.json();
           if (data.paid && data.entitlementToken) {
             this.applyVerifiedEntitlement(sessionId, data.entitlementToken, data.purchaseRef, false);
+            this.analytics.trackPurchaseCompleted(
+              data.purchaseRef || sessionId,
+              data.amountTotal ?? this.PRICE_CENTS,
+              data.currency || 'USD'
+            );
             this.cleanUrlParams(['session_id', 'payment_status']);
             return { autoDownload: true };
           }
@@ -356,9 +361,10 @@ export class PaymentService {
     }
   }
 
-  openPurchaseModal(): void {
+  openPurchaseModal(ctaLocation: CheckoutCtaLocation = 'unknown'): void {
     this.paymentErrorMessage.set(null);
     this.showPurchaseModal.set(true);
+    this.analytics.trackCheckoutModalViewed(ctaLocation);
   }
 
   closePurchaseModal(): void {
@@ -385,7 +391,10 @@ export class PaymentService {
    * Starts a Stripe Checkout session for exactly $20.00 USD.
    * Sends ONLY an anonymous purchaseRef and optional anonymous reportHash (ZERO PHI).
    */
-  async proceedToCheckout(reportHash?: string): Promise<void> {
+  async proceedToCheckout(
+    reportHash?: string,
+    ctaLocation: CheckoutCtaLocation = 'unknown'
+  ): Promise<void> {
     if (!isPlatformBrowser(this.platformId)) return;
     if (this.isRedirectingToCheckout()) return;
 
@@ -394,6 +403,7 @@ export class PaymentService {
     this.checkoutNotice.set(null);
 
     this.analytics.track('checkout_started');
+    this.analytics.trackBeginCheckout(ctaLocation);
 
     try {
       const origin = window.location.origin;
@@ -483,6 +493,11 @@ export class PaymentService {
       const data: VerifySessionResult = await response.json();
       if (data.paid && data.entitlementToken) {
         this.applyVerifiedEntitlement(sessionId, data.entitlementToken, data.purchaseRef, false);
+        this.analytics.trackPurchaseCompleted(
+          data.purchaseRef || sessionId,
+          data.amountTotal ?? this.PRICE_CENTS,
+          data.currency || 'USD'
+        );
         return true;
       }
 

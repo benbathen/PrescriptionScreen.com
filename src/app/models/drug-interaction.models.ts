@@ -12,6 +12,15 @@
 
 export type InteractionSeverity = 'contraindicated' | 'major' | 'moderate' | 'minor';
 
+/**
+ * Distinguishes true FDA/clinical absolute contraindications from
+ * warnings & precautions or routine monitoring advisories.
+ */
+export type ClinicalInteractionClassification =
+  | 'contraindication'
+  | 'warning_precaution'
+  | 'monitoring_advised';
+
 export type InteractionMechanism =
   | 'pharmacodynamic_antagonism'
   | 'pharmacodynamic_synergism'
@@ -37,6 +46,7 @@ export interface DrugInteractionRule {
   drug2BrandExamples: string[];
   severity: InteractionSeverity;
   severityLabel: string;
+  clinicalClassification?: ClinicalInteractionClassification;
   title: string;
   mechanismCategory: InteractionMechanism;
   mechanismDescription: string;

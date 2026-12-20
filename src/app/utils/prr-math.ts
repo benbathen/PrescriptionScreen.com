@@ -117,8 +117,8 @@ export interface PrrCalculationOutput {
 }
 
 export const FAERS_POPULATION_DISCLAIMER =
-  'Reporting disproportionality describes patterns among submitted voluntary adverse event reports. ' +
-  'It does not establish causation, clinical incidence, or an individual patient\'s probability of experiencing an adverse event.';
+  'FAERS Proportional Reporting Ratios (PRR) and Reporting Odds Ratios (ROR) are voluntary post-marketing reporting disproportionality signals only. ' +
+  'They are NOT incidence rates, do NOT adjust for prescription volume or patient exposure without validated denominator data, do NOT prove causation, do NOT quantify individual clinical risk, and NEVER alone establish a clinical contraindication.';
 
 /**
  * Validates that a value is a strict, non-negative safe integer.

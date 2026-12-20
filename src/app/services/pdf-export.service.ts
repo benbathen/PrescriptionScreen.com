@@ -7,6 +7,12 @@ import {
   PatientProfile,
 } from '../models/health.models';
 import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
+import type { ClinicalEvidenceSummary } from '../utils/clinical-evidence-summary';
+import {
+  evaluateDrugSpecificPgx,
+  resolveCanonicalGenePhenotype,
+  type ResolvedGeneStatus,
+} from '../utils/clinical-pgx-rules';
 
 export interface DiscussionPacketExportData {
   packet: EvidenceSummaryPacket;
@@ -22,6 +28,7 @@ export interface DiscussionPacketExportData {
     { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }
   >;
   hasGeneticData?: boolean;
+  clinicalEvidenceSummary?: ClinicalEvidenceSummary;
 }
 
 interface NormalizedRedFlagCard {
@@ -597,11 +604,11 @@ export class PdfExportService {
       {
         num: '1',
         title: hasGeneticData
-          ? 'Pharmacokinetic Accumulation (AUC)'
-          : 'Disproportionate Side-Effect Signals',
+          ? 'Drug-Specific Pharmacokinetics & Transporters'
+          : 'Spontaneous Reporting Signals (FDA FAERS)',
         body: hasGeneticData
-          ? 'Reduced-function alleles lower intrinsic hepatic clearance. Standard doses can produce 2x to 4x higher steady-state plasma concentrations, behaving physiologically like supratherapeutic dosing.'
-          : 'Proportional Reporting Ratios (PRR) compare a drug\'s share of serious adverse event reports against the baseline average of all other prescription drugs (1.0x = average; >= 2.0x flags elevated reporting).',
+          ? 'Genetic variants affect active parent drugs, prodrug bioactivation (e.g., clopidogrel, codeine), and hepatic uptake transporters (SLCO1B1) differently. Interpretations follow versioned CPIC guidelines and FDA labeling.'
+          : 'Proportional Reporting Ratios (PRR) and ROR measure disproportionality within submitted FDA FAERS reports (1.0x = comparator baseline). They are NOT incidence rates, do NOT adjust for prescription exposure, and NEVER alone establish a contraindication.',
       },
       {
         num: '2',
@@ -722,6 +729,205 @@ export class PdfExportService {
     y += totalBriefBoxH + 5;
 
     // =========================================================================
+    // 3B. SEPARATED CLINICAL EVIDENCE SUMMARY (5 CATEGORIES — DASHBOARD PARITY)
+    // =========================================================================
+    const evSummary = data.clinicalEvidenceSummary;
+    if (evSummary) {
+      ensureSpace(44);
+      drawSectionHeader(
+        'SEPARATED CLINICAL EVIDENCE SUMMARY (5 EVIDENCE CATEGORIES)',
+        'Identical evidence stratification as the screening dashboard: established DDIs, actionable guidance, FDA labeling, statistical FAERS signals, and unknown/insufficient data'
+      );
+
+      // Compact 5-column KPI strip
+      const kpiW = (contentWidth - 8) / 5;
+      const kpiItems = [
+        {
+          label: '1. DRUG INTERACTIONS',
+          count: String(evSummary.establishedDrugInteractions.length),
+          sub: `${evSummary.counts.establishedDdiContraindications} contra / ${evSummary.counts.establishedDdiWarningsPrecautions} warn`,
+        },
+        {
+          label: hasGeneticData ? '2. ACTIONABLE PGX' : '2. CLINICAL GUIDANCE',
+          count: String(hasGeneticData ? evSummary.counts.actionablePgx : 0),
+          sub: hasGeneticData ? `${evSummary.counts.normalPgxControls} normal control` : 'No DNA uploaded',
+        },
+        {
+          label: '3. FDA LABEL WARNINGS',
+          count: String(evSummary.counts.fdaLabelingWarnings),
+          sub: 'Boxed / precautions',
+        },
+        {
+          label: '4. FAERS SIGNALS',
+          count: String(evSummary.counts.statisticalSignals),
+          sub: 'Statistical only',
+        },
+        {
+          label: '5. UNKNOWN / GAPS',
+          count: String(
+            hasGeneticData
+              ? evSummary.counts.unknownOrInsufficient
+              : evSummary.unknownOrInsufficientInformation.filter(
+                  (u) => u.reasonType === 'unavailable_faers_data'
+                ).length
+          ),
+          sub: 'Insufficient info',
+        },
+      ];
+
+      ensureSpace(19);
+      kpiItems.forEach((k, idx) => {
+        const kx = margin + idx * (kpiW + 2);
+        doc.setFillColor(...SURFACE_SOFT);
+        doc.setDrawColor(...BORDER_SUBTLE);
+        doc.setLineWidth(0.25);
+        doc.roundedRect(kx, y, kpiW, 14.5, 1.2, 1.2, 'FD');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.5);
+        doc.setTextColor(...INK_MUTED);
+        putText(splitLines(k.label, kpiW - 3)[0] || k.label, kx + 2, y + 3.8);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.0);
+        doc.setTextColor(...INK_PRIMARY);
+        putText(k.count, kx + 2, y + 9.2);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.7);
+        doc.setTextColor(...INK_MUTED);
+        putText(splitLines(k.sub, kpiW - 3)[0] || k.sub, kx + 2, y + 12.8);
+      });
+      y += 18;
+
+      const renderEvidenceSubBlock = (
+        heading: string,
+        rows: string[],
+        accent: RgbColor,
+        bg: RgbColor,
+        border: RgbColor
+      ): void => {
+        if (rows.length === 0) return;
+        const innerW = contentWidth - 10;
+        const wrappedRows = rows.map((r) => {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(6.8);
+          return splitLines(r, innerW - 4);
+        });
+        const boxH =
+          5.6 +
+          wrappedRows.reduce((sum, lines) => sum + lines.length * 3.15 + 1.5, 0) +
+          2.2;
+        ensureSpace(boxH + 3.5);
+        doc.setFillColor(...bg);
+        doc.setDrawColor(...border);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(margin, y, contentWidth, boxH, 1.5, 1.5, 'FD');
+        doc.setFillColor(...accent);
+        doc.roundedRect(margin, y, 1.8, boxH, 0.8, 0.8, 'F');
+
+        let by = y + 4.4;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.1);
+        doc.setTextColor(...INK_PRIMARY);
+        putText(heading, margin + 4.8, by);
+        by += 3.8;
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        for (const lines of wrappedRows) {
+          doc.setFillColor(...accent);
+          doc.circle(margin + 5.8, by - 1.0, 0.55, 'F');
+          doc.setTextColor(...INK_SECONDARY);
+          putText(lines, margin + 8.0, by);
+          by += lines.length * 3.15 + 1.5;
+        }
+        y += boxH + 3.0;
+      };
+
+      // Category 1: Established Drug-Drug Interactions
+      renderEvidenceSubBlock(
+        `CATEGORY 1: ESTABLISHED DRUG-DRUG INTERACTIONS (${evSummary.establishedDrugInteractions.length})`,
+        evSummary.establishedDrugInteractions.map(
+          (d) =>
+            `[${d.classificationLabel.toUpperCase()}] ${d.drugA} + ${d.drugB} - ${d.title}. Mechanism: ${d.mechanism} Action: ${d.recommendedAction} Citation: ${d.evidenceCitation}`
+        ),
+        evSummary.counts.establishedDdiContraindications > 0 ? CRIMSON : AMBER,
+        evSummary.counts.establishedDdiContraindications > 0 ? CRIMSON_BG : AMBER_BG,
+        evSummary.counts.establishedDdiContraindications > 0 ? CRIMSON_BORDER : AMBER_BORDER
+      );
+
+      // Category 2: Actionable Pharmacogenomic Guidance (strictly gated on hasGeneticData)
+      if (hasGeneticData) {
+        renderEvidenceSubBlock(
+          `CATEGORY 2: ACTIONABLE PHARMACOGENOMIC GUIDANCE (${evSummary.actionablePharmacogenomicGuidance.length})`,
+          evSummary.actionablePharmacogenomicGuidance.map(
+            (g) =>
+              `${g.medicationName} | ${g.geneRoleLabel}: ${g.gene} (${g.phenotype}${g.genotype && g.genotype !== 'Not Tested' ? ', ' + g.genotype : ''}) [${g.actionBadgeLabel}] - ${g.mechanismSummary} ${g.clinicalImplications} Guidance: ${g.prescribingGuidance} Evidence: ${g.guidelineCitation} (${g.guidelineVersion}); ${g.fdaLabelReference}`
+          ),
+          TEAL_DARK,
+          TEAL_LIGHT_BG,
+          TEAL_BORDER
+        );
+
+        if (evSummary.normalPharmacogenomicControls.length > 0) {
+          renderEvidenceSubBlock(
+            `NORMAL PHARMACOGENOMIC CONTROLS (${evSummary.normalPharmacogenomicControls.length})`,
+            evSummary.normalPharmacogenomicControls.map(
+              (g) =>
+                `${g.medicationName} | ${g.geneRoleLabel}: ${g.gene} (${g.phenotype}${g.genotype && g.genotype !== 'Not Tested' ? ', ' + g.genotype : ''}) - ${g.prescribingGuidance} Citation: ${g.guidelineCitation} (${g.guidelineVersion})`
+            ),
+            EMERALD,
+            [240, 253, 244],
+            [187, 247, 208]
+          );
+        }
+      }
+
+      // Category 3: FDA Labeling Warnings
+      renderEvidenceSubBlock(
+        `CATEGORY 3: FDA LABELING WARNINGS (${evSummary.fdaLabelingWarnings.length})`,
+        evSummary.fdaLabelingWarnings.map(
+          (w) => `${w.medicationName} [${w.warningType}]: ${w.summary} Citation: ${w.sourceCitation}`
+        ),
+        AMBER,
+        AMBER_BG,
+        AMBER_BORDER
+      );
+
+      // Category 4: Statistical Pharmacovigilance Signals (with full 2x2 disclosure)
+      renderEvidenceSubBlock(
+        `CATEGORY 4: STATISTICAL PHARMACOVIGILANCE SIGNALS (${evSummary.statisticalPharmacovigilanceSignals.length})`,
+        evSummary.statisticalPharmacovigilanceSignals.map((s) => {
+          const ct = s.disclosure.contingencyTable;
+          const ctText = ct
+            ? `2x2 Counts: a=${ct.a}, b=${ct.b}, c=${ct.c}, d=${ct.d} (Target N=${ct.targetTotal}; Comparator N=${ct.comparatorTotal}).`
+            : '';
+          const rorPart = s.ror !== null ? ` ROR=${s.ror.toFixed(2)}x.` : '';
+          const chiPart = s.chiSquare !== null ? ` Yates Chi-sq=${s.chiSquare.toFixed(1)}.` : '';
+          return `${s.medicationName} [${s.provenanceLabel}]: PRR=${s.prr.toFixed(2)}x${chiPart}${rorPart} ${ctText} Adverse Event Definition: ${s.disclosure.adverseEventDefinition}. Data Period: ${s.disclosure.dataPeriod}. Comparator: ${s.disclosure.comparatorDefinition}. Suspect-Drug Criteria: ${s.disclosure.suspectDrugCriteria}. Method: ${s.disclosure.calculationMethod}. Guardrail: ${s.disclosure.interpretationGuardrail}`;
+        }),
+        AMBER,
+        AMBER_BG,
+        AMBER_BORDER
+      );
+
+      // Category 5: Unknown or Insufficient Information
+      const visibleUnknowns = hasGeneticData
+        ? evSummary.unknownOrInsufficientInformation
+        : evSummary.unknownOrInsufficientInformation.filter(
+            (u) => u.reasonType === 'unavailable_faers_data'
+          );
+      renderEvidenceSubBlock(
+        `CATEGORY 5: UNKNOWN OR INSUFFICIENT INFORMATION (${visibleUnknowns.length})`,
+        visibleUnknowns.map((u) => `${u.title}: ${u.detail} Recommended next step: ${u.recommendedAction}`),
+        INK_MUTED,
+        SURFACE_SOFT,
+        BORDER_SUBTLE
+      );
+    }
+
+    // =========================================================================
     // 4. ELEVATED-RISK PRESCRIPTIONS (EXECUTIVE CARDS WITH 1-10 RISK METER)
     // =========================================================================
     // Keep section header glued to its first card (or empty-state banner)
@@ -811,11 +1017,9 @@ export class PdfExportService {
 
         let prrLines: string[] = [];
         if (typeof rf.prrValue === 'number' && !Number.isNaN(rf.prrValue)) {
-          const prrText = `FDA FAERS Signal: PRR ${rf.prrValue.toFixed(2)}x${
+          const prrText = `Statistical FDA FAERS Signal: PRR ${rf.prrValue.toFixed(2)}x${
             typeof rf.chiSquare === 'number' ? ` (Yates Chi-sq: ${rf.chiSquare.toFixed(1)})` : ''
-          } - Serious side effects are reported roughly ${rf.prrValue.toFixed(
-            1
-          )}x more often than the baseline average across all other prescription drugs (1.0x = average; >= 2.0x = elevated signal).`;
+          } - Spontaneous reporting disproportionality metric (1.0x = comparator baseline; >= 2.0x = statistical signal). NOT an incidence rate, does NOT adjust for prescription exposure, and does NOT alone establish a contraindication.`;
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(6.8);
           prrLines = splitLines(prrText, innerW - 4);
@@ -1296,10 +1500,15 @@ export class PdfExportService {
 
       for (const inter of safeInteractions) {
         const innerW = contentWidth - 10;
-        const sevLabel = `SEVERITY: ${sanitizePdfText(inter.severity || 'CLINICAL REVIEW').toUpperCase()}`;
+        const isContraInter =
+          inter.classification === 'contraindication' ||
+          String(inter.severity || '').toLowerCase().includes('contraindicated');
+        const sevLabel = isContraInter
+          ? 'ABSOLUTE CONTRAINDICATION'
+          : `WARNING & PRECAUTION (${sanitizePdfText(inter.severity || 'CLINICAL REVIEW').toUpperCase()})`;
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.3);
-        const sevW = measureWidth(sevLabel) + 6;
+        doc.setFontSize(6.1);
+        const sevW = Math.min(measureWidth(sevLabel) + 6, 72);
 
         doc.setFontSize(7.8);
         const comboLines = splitLines(
@@ -1311,7 +1520,12 @@ export class PdfExportService {
         const explLines = splitLines(`Mechanism: ${inter.plainExplanation || ''}`, innerW);
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.9);
-        const actionLines = splitLines(`Prescriber Action: ${inter.suggestedAction || ''}`, innerW);
+        const actionLines = splitLines(
+          `Prescriber Action: ${inter.suggestedAction || ''}${
+            inter.evidenceCitation ? ` | Source: ${inter.evidenceCitation}` : ''
+          }`,
+          innerW
+        );
 
         const cardH =
           4.6 +
@@ -1322,28 +1536,33 @@ export class PdfExportService {
           actionLines.length * 3.3 +
           3.2;
 
+        const interAccent = isContraInter ? CRIMSON : AMBER;
+        const interDark = isContraInter ? CRIMSON_DARK : AMBER_DARK;
+        const interBg = isContraInter ? CRIMSON_BG : AMBER_BG;
+        const interBorder = isContraInter ? CRIMSON_BORDER : AMBER_BORDER;
+
         ensureSpace(cardH + 3.5);
-        doc.setFillColor(...CRIMSON_BG);
-        doc.setDrawColor(...CRIMSON_BORDER);
+        doc.setFillColor(...interBg);
+        doc.setDrawColor(...interBorder);
         doc.setLineWidth(0.35);
         doc.roundedRect(margin, y, contentWidth, cardH, 1.5, 1.5, 'FD');
-        doc.setFillColor(...CRIMSON);
+        doc.setFillColor(...interAccent);
         doc.roundedRect(margin, y, 2.0, cardH, 0.8, 0.8, 'F');
 
         let cy = y + 5.0;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.8);
-        doc.setTextColor(...CRIMSON_DARK);
+        doc.setTextColor(...interDark);
         putText(comboLines, margin + 5, cy);
 
-        // Severity pill
+        // Classification pill
         const sevX = pageWidth - margin - 4 - sevW;
-        doc.setFillColor(...CRIMSON);
+        doc.setFillColor(...interAccent);
         doc.roundedRect(sevX, y + 2.2, sevW, 4.6, 1.0, 1.0, 'F');
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(6.0);
+        doc.setFontSize(5.8);
         doc.setTextColor(255, 255, 255);
-        putText(sevLabel, sevX + sevW / 2, y + 5.3, { align: 'center' });
+        putText(splitLines(sevLabel, sevW - 2)[0] || sevLabel, sevX + sevW / 2, y + 5.3, { align: 'center' });
 
         cy += comboLines.length * 3.6 + 1.4;
         doc.setFont('helvetica', 'normal');
@@ -1576,25 +1795,28 @@ export class PdfExportService {
         badgeText = 'ELEVATED SIDE-EFFECT RATE';
       }
 
-      const lowerComb = `${m.name} ${m.genericName || ''}`.toLowerCase();
       let recommendation = useGeneticDefect
-        ? 'Evaluate dose reduction or alternative therapy utilizing an unimpaired hepatic clearance pathway; do not discontinue abruptly without physician supervision.'
+        ? 'Review drug-specific CPIC/FDA prescribing guidance with your prescriber or pharmacist; do not discontinue abruptly without medical supervision.'
         : 'Monitor closely for reported adverse reactions and review risk-benefit profile and symptom history with prescribing physician; do not discontinue abruptly without medical supervision.';
-      if (useGeneticDefect) {
-        if (lowerComb.includes('bupropion') || lowerComb.includes('wellbutrin')) {
-          recommendation =
-            'Review CYP2B6 clearance deficit and potent CYP2D6 phenoconversion risk. Avoid combining with CYP2D6 substrates; evaluate non-CYP2B6/2D6 alternatives with prescriber.';
-        } else if (
-          lowerComb.includes('escitalopram') ||
-          lowerComb.includes('lexapro') ||
-          lowerComb.includes('citalopram') ||
-          lowerComb.includes('fluoxetine') ||
-          lowerComb.includes('prozac') ||
-          lowerComb.includes('paroxetine') ||
-          lowerComb.includes('sertraline')
-        ) {
-          recommendation =
-            'CPIC Level A: Reduce dose by >=50% or switch to an antidepressant not cleared by CYP2C19/CYP2D6 (e.g., Desvenlafaxine) using a gradual physician-supervised taper.';
+      if (useGeneticDefect && cs?.gene) {
+        const geneKey = String(cs.gene).trim().toUpperCase();
+        const canonical = resolveCanonicalGenePhenotype(geneKey, cs.phenotype, undefined);
+        const geneStatusMap: Record<string, ResolvedGeneStatus> = {
+          [geneKey]: {
+            gene: geneKey,
+            geneRole: canonical.geneRole,
+            phenotype: canonical.phenotype,
+            genotype: canonical.genotype || '',
+            isTested: canonical.phenotype !== 'Not Tested',
+            isActionableVariant: canonical.isActionableVariant,
+            hasConflict: false,
+            observations: [],
+            source: 'Pharmacogenomic Lab Report',
+          },
+        };
+        const drugEval = evaluateDrugSpecificPgx(m.name, m.genericName, geneStatusMap);
+        if (drugEval?.prescribingGuidance) {
+          recommendation = `${drugEval.prescribingGuidance} (${drugEval.guidelineCitation}, ${drugEval.guidelineVersion}).`;
         }
       }
 
@@ -1855,8 +2077,8 @@ export class PdfExportService {
       return 'Renal / Hepatic Clearance';
     }
     if (text.includes('warfarin') || text.includes('coumadin')) return 'CYP2C9 / VKORC1';
-    if (text.includes('clopidogrel') || text.includes('plavix')) return 'CYP2C19 (Prodrug)';
-    if (text.includes('simvastatin') || text.includes('atorvastatin')) return 'SLCO1B1 / CYP3A4';
+    if (text.includes('clopidogrel') || text.includes('plavix')) return 'CYP2C19 (Prodrug Bioactivation)';
+    if (text.includes('simvastatin') || text.includes('atorvastatin')) return 'SLCO1B1 Hepatic Uptake Transporter (OATP1B1) / CYP3A4';
     return 'Hepatic / Renal Clearance';
   }
 }

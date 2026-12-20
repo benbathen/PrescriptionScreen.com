@@ -625,6 +625,116 @@
               </section>
             }
 
+            <!-- Separated Clinical Evidence Categories (5 Categories — Identical to Paid PDF) -->
+            @let ev = clinicalEvidenceSummary();
+            <section class="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-xs space-y-5">
+              <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h2 class="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
+                    <mat-icon class="text-teal-700 text-xl">fact_check</mat-icon>
+                    <span>Clinical Evidence Categories</span>
+                  </h2>
+                  <p class="text-xs sm:text-sm text-slate-600 mt-1">
+                    Findings are separated by clinical evidence type so statistical reporting signals are never conflated with established contraindications or actionable pharmacogenomic guidelines.
+                  </p>
+                </div>
+                <span class="text-[11px] font-semibold text-slate-500">
+                  Dashboard &amp; Physician PDF Parity
+                </span>
+              </div>
+
+              <!-- 5-Category Summary Grid -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">1. Drug-Drug Interactions</div>
+                  <div class="text-2xl font-extrabold text-slate-900 tabular-nums">{{ ev.establishedDrugInteractions.length }}</div>
+                  <div class="text-[11px] text-slate-600">
+                    {{ ev.counts.establishedDdiContraindications }} contraindication &middot; {{ ev.counts.establishedDdiWarningsPrecautions }} warning/precaution
+                  </div>
+                </div>
+                <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">2. Actionable PGx</div>
+                  <div class="text-2xl font-extrabold text-slate-900 tabular-nums">{{ ev.counts.actionablePgx }}</div>
+                  <div class="text-[11px] text-slate-600">
+                    CPIC/FDA actionable &middot; {{ ev.counts.normalPgxControls }} normal control
+                  </div>
+                </div>
+                <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">3. FDA Label Warnings</div>
+                  <div class="text-2xl font-extrabold text-slate-900 tabular-nums">{{ ev.counts.fdaLabelingWarnings }}</div>
+                  <div class="text-[11px] text-slate-600">Boxed warnings &amp; prescribing precautions</div>
+                </div>
+                <div class="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5 space-y-1">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-amber-900">4. FAERS Signals</div>
+                  <div class="text-2xl font-extrabold text-amber-900 tabular-nums">{{ ev.counts.statisticalSignals }}</div>
+                  <div class="text-[11px] text-amber-900/80">Statistical disproportionality only</div>
+                </div>
+                <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">5. Unknown / Insufficient</div>
+                  <div class="text-2xl font-extrabold text-slate-900 tabular-nums">{{ ev.counts.unknownOrInsufficient }}</div>
+                  <div class="text-[11px] text-slate-600">Untested genes, conflicts, or data gaps</div>
+                </div>
+              </div>
+
+              <!-- Category 3: FDA Labeling Warnings -->
+              @if (ev.fdaLabelingWarnings.length > 0) {
+                <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2">
+                  <div class="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+                    <mat-icon class="text-sm text-amber-700">gavel</mat-icon>
+                    <span>Category 3 &middot; Official FDA Labeling Warnings ({{ ev.fdaLabelingWarnings.length }})</span>
+                  </div>
+                  <div class="space-y-2">
+                    @for (warn of ev.fdaLabelingWarnings; track warn.medicationName + warn.warningType) {
+                      <div class="text-xs text-amber-950 bg-white/80 border border-amber-200/80 rounded-lg p-3 space-y-1">
+                        <div class="font-bold">{{ warn.medicationName }} &mdash; {{ warn.warningType }}</div>
+                        <p class="leading-relaxed text-amber-950/90">{{ warn.summary }}</p>
+                        <div class="text-[11px] text-amber-800 font-medium">Citation: {{ warn.sourceCitation }}</div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+
+              <!-- Normal Pharmacogenomic Controls (when DNA uploaded) -->
+              @if (ev.normalPharmacogenomicControls.length > 0) {
+                <div class="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
+                  <div class="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                    <mat-icon class="text-sm text-emerald-700">check_circle</mat-icon>
+                    <span>Normal Pharmacogenomic Controls ({{ ev.normalPharmacogenomicControls.length }})</span>
+                  </div>
+                  <div class="space-y-1.5">
+                    @for (ctrl of ev.normalPharmacogenomicControls; track ctrl.medicationName + ctrl.gene) {
+                      <div class="text-xs text-emerald-950 bg-white/80 border border-emerald-200/80 rounded-lg p-2.5">
+                        <span class="font-bold">{{ ctrl.medicationName }}</span> &middot;
+                        <span class="font-mono">{{ ctrl.gene }} ({{ ctrl.phenotype }}{{ ctrl.genotype && ctrl.genotype !== 'Not Tested' ? ', ' + ctrl.genotype : '' }})</span>
+                        &mdash; {{ ctrl.prescribingGuidance }}
+                        <span class="text-emerald-800 block text-[11px] mt-0.5">{{ ctrl.guidelineCitation }} ({{ ctrl.guidelineVersion }})</span>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+
+              <!-- Category 5: Unknown or Insufficient Information -->
+              @if (ev.unknownOrInsufficientInformation.length > 0) {
+                <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+                  <div class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                    <mat-icon class="text-sm text-slate-600">help_outline</mat-icon>
+                    <span>Category 5 &middot; Unknown or Insufficient Information ({{ ev.unknownOrInsufficientInformation.length }})</span>
+                  </div>
+                  <div class="space-y-2">
+                    @for (unk of ev.unknownOrInsufficientInformation; track unk.medicationName + unk.reasonType + (unk.gene || '')) {
+                      <div class="text-xs text-slate-800 bg-white border border-slate-200 rounded-lg p-3 space-y-1">
+                        <div class="font-bold text-slate-900">{{ unk.title }}</div>
+                        <p class="leading-relaxed text-slate-700">{{ unk.detail }}</p>
+                        <div class="text-[11px] text-teal-800 font-semibold">Next step: {{ unk.recommendedAction }}</div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              }
+            </section>
+
             <div>
               <h2 class="text-2xl font-bold text-slate-900 tracking-tight">Detailed Safety Findings</h2>
             </div>
@@ -664,7 +774,7 @@
                       <span [class.text-amber-800]="isWarnOnly" [class.text-rose-800]="!isWarnOnly">Elevated Side-Effect Rate</span>
                     }
                     <span aria-hidden="true" class="text-slate-300">&middot;</span>
-                    <span class="font-mono text-slate-500">Enzyme: {{ finding.gene }}</span>
+                    <span class="font-mono text-slate-500">{{ finding['geneRoleLabel'] || 'Gene' }}: {{ finding.gene }}</span>
                   </div>
                   <div class="flex items-center gap-2.5 shrink-0">
                     <div class="hidden sm:flex items-center gap-0.5" [attr.aria-label]="'Risk score ' + risk.score + ' out of 10'">
@@ -1047,8 +1157,17 @@
                           </span>
                         }
                       </div>
-                      <p class="text-[11px] leading-snug" [class.text-amber-900/80]="isWarnOnly" [class.text-red-800/80]="!isWarnOnly">
-                        PRR (Proportional Reporting Ratio) compares this medication&rsquo;s share of serious adverse event reports to the baseline average of all other prescription drugs (1.0x = average).
+                      <p class="text-[11px] leading-snug" [class.text-amber-900/90]="isWarnOnly" [class.text-red-800/90]="!isWarnOnly">
+                        <strong>Statistical Disclosure:</strong> {{ prrFinding.contingencySummary }}
+                      </p>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px] leading-snug text-slate-700">
+                        <div><strong>Adverse Event Definition:</strong> {{ prrFinding.adverseEventDefinition }}</div>
+                        <div><strong>Data Period:</strong> {{ prrFinding.dataPeriod }}</div>
+                        <div><strong>Comparator:</strong> {{ prrFinding.comparatorDefinition }}</div>
+                        <div><strong>Suspect-Drug Criteria:</strong> {{ prrFinding.suspectDrugCriteria }}</div>
+                      </div>
+                      <p class="text-[11px] leading-snug text-slate-600 pt-0.5">
+                        <strong>Calculation Method:</strong> {{ prrFinding.calculationMethod }}
                       </p>
                     </div>
                   </div>
@@ -5732,7 +5851,7 @@
                         <span>1. Disproportionate Side-Effect Signals (FDA FAERS)</span>
                       </div>
                       <p class="text-slate-700 leading-relaxed text-[11px]">
-                        Proportional Reporting Ratios (PRR) compare a drug&rsquo;s share of serious adverse event reports against the baseline average across all other prescription drugs (1.0x = average). Values &ge;2.0x with &chi;&sup2; &ge;4.0 flag disproportionately high reporting rates even after adjusting for prescription volume.
+                        Proportional Reporting Ratios (PRR) and Reporting Odds Ratios (ROR) measure disproportionality within submitted FDA FAERS reports (1.0x = comparator baseline). They are NOT incidence rates, do NOT adjust for prescription exposure without validated exposure data, and do NOT alone establish a clinical contraindication.
                       </p>
                     </div>
                     <div class="p-3.5 rounded-xl bg-white border border-amber-200 space-y-1.5 shadow-2xs">
@@ -5846,8 +5965,8 @@
                                 Biochemical &amp; Genetic Driver
                               </strong>
                               <p class="leading-relaxed text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
-                                Primary clearance enzyme: <strong>{{ cs.gene }} ({{ cs.phenotype || 'Altered Metabolizer' }})</strong>.
-                                Documented variants impede hepatic elimination, elevating systemic drug exposure at standard doses.
+                                Pharmacogenomic pathway: <strong>{{ cs.gene }} ({{ cs.phenotype || 'Documented Variant' }})</strong>.
+                                {{ cs.fullExplanation || cs.primaryReason }}
                               </p>
                             </div>
 
@@ -5889,7 +6008,7 @@
                                 {{ isWarnOnly ? 'Why This Medication Carries a Warning' : 'Why This Medication Is Flagged' }}
                               </strong>
                               <p class="leading-relaxed text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-900]="!isWarnOnly">
-                                FDA adverse event records show serious side effects are reported at a disproportionately higher rate for {{ m.medication.name }} than the baseline average across all other prescription drugs, even after adjusting for prescription volume.
+                                Spontaneous FDA FAERS reports show a statistical disproportionality signal for {{ m.medication.name }} relative to the comparator cohort. This is a pharmacovigilance reporting metric, not an incidence rate or standalone contraindication.
                               </p>
                             </div>
 

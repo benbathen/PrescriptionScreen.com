@@ -35,9 +35,9 @@ describe('Pharmacogenomics Service Logic & Normalization', () => {
       expect(res.isDefective).toBe(false);
     });
 
-    it('handles blank or unknown strings gracefully without crashing', () => {
+    it('returns Not Tested for blank or unknown strings instead of fabricating Normal Metabolizer', () => {
       const res = normalizeEnzymePhenotype('', undefined, 'CYP2D6');
-      expect(res.phenotype).toBe('Normal Metabolizer');
+      expect(res.phenotype).toBe('Not Tested');
       expect(res.isDefective).toBe(false);
     });
   });

@@ -441,6 +441,36 @@ export const PAN_PHARMACOPEIA_DRUGS: Record<string, PanPharmacopeiaDrugSummary> 
     transportersInvolved: ['OAT1', 'OAT3'],
     keyAdverseReactionsSummary: ['Severe gastrointestinal ulceration / catastrophic hemorrhage', 'Acute kidney injury / papillary necrosis', 'Hypertension exacerbation / fluid retention', 'Interference with aspirin antiplatelet cardioprotection', 'Hyperkalemia'],
   },
+  naproxen: {
+    id: 'naproxen',
+    name: 'Naproxen',
+    genericName: 'naproxen',
+    brandNames: ['Aleve', 'Naprosyn', 'Anaprox'],
+    therapeuticClass: 'analgesic_antiinflammatory',
+    classDisplayName: 'Nonsteroidal Anti-inflammatory Drug (NSAID - Non-selective COX)',
+    atcCode: 'M01AE02',
+    commonIndications: ['Pain', 'Osteoarthritis', 'Rheumatoid Arthritis', 'Inflammation'],
+    boxedWarningSummary: 'Cardiovascular thrombotic events; serious gastrointestinal bleeding, ulceration, and perforation.',
+    primaryClearancePathway: 'Hepatic metabolism via CYP2C9 and CYP1A2 followed by glucuronidation',
+    cypEnzymesInvolved: ['CYP2C9', 'CYP1A2'],
+    transportersInvolved: ['OAT1', 'OAT3'],
+    keyAdverseReactionsSummary: ['Gastrointestinal bleeding / ulceration', 'Acute kidney injury', 'Fluid retention / hypertension'],
+  },
+  codeine: {
+    id: 'codeine',
+    name: 'Codeine',
+    genericName: 'codeine',
+    brandNames: ['Tylenol #3', 'Tylenol with Codeine', 'Codeine Sulfate'],
+    therapeuticClass: 'analgesic_antiinflammatory',
+    classDisplayName: 'Opioid Analgesic Prodrug (CYP2D6 Bioactivation to Morphine)',
+    atcCode: 'N02AJ06',
+    commonIndications: ['Mild to Moderate Pain'],
+    boxedWarningSummary: 'Ultra-rapid metabolism of codeine via CYP2D6 can cause life-threatening respiratory depression and death; risks from concomitant use with benzodiazepines or other CNS depressants.',
+    primaryClearancePathway: 'Hepatic O-demethylation via CYP2D6 to active morphine (5-10%); glucuronidation via UGT2B7 and N-demethylation via CYP3A4',
+    cypEnzymesInvolved: ['CYP2D6 (Bioactivation to morphine)', 'CYP3A4'],
+    transportersInvolved: [],
+    keyAdverseReactionsSummary: ['Life-threatening respiratory depression in CYP2D6 ultrarapid metabolizers', 'Inadequate analgesia in CYP2D6 poor metabolizers', 'Sedation / constipation', 'Physical dependence'],
+  },
   tramadol: {
     id: 'tramadol',
     name: 'Tramadol',
@@ -662,6 +692,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug2BrandExamples: ['Viagra', 'Revatio'],
     severity: 'contraindicated',
     severityLabel: 'CONTRAINDICATED • LIFE-THREATENING COLLISION',
+    clinicalClassification: 'contraindication',
     title: 'Catastrophic Refractory Hypotension & Cardiovascular Collapse',
     mechanismCategory: 'pharmacodynamic_synergism',
     mechanismDescription:
@@ -684,6 +715,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug2BrandExamples: ['Cialis', 'Adcirca'],
     severity: 'contraindicated',
     severityLabel: 'CONTRAINDICATED • LIFE-THREATENING COLLISION',
+    clinicalClassification: 'contraindication',
     title: 'Prolonged Refractory Hypotension (Tadalafil 17.5h Half-Life)',
     mechanismCategory: 'pharmacodynamic_synergism',
     mechanismDescription:
@@ -706,6 +738,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug2BrandExamples: ['Biaxin', 'Biaxin XL'],
     severity: 'contraindicated',
     severityLabel: 'CONTRAINDICATED • FATAL TOXICITY HAZARD',
+    clinicalClassification: 'contraindication',
     title: 'Severe Rhabdomyolysis & Acute Renal Failure (CYP3A4 Blockade)',
     mechanismCategory: 'pharmacokinetic_cyp_inhibition',
     mechanismDescription:
@@ -728,6 +761,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug2BrandExamples: ['Dyrenium', 'Dyazide', 'K-Dur', 'Klor-Con'],
     severity: 'contraindicated',
     severityLabel: 'CONTRAINDICATED • ASYSTOLE / CARDIAC ARREST HAZARD',
+    clinicalClassification: 'contraindication',
     title: 'Fatal Hyperkalemia & Ventricular Fibrillation (Dual K-Sparing)',
     mechanismCategory: 'additive_hyperkalemia',
     mechanismDescription:
@@ -750,6 +784,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug2BrandExamples: ['Advil', 'Motrin', 'Aleve', 'Toradol'],
     severity: 'contraindicated',
     severityLabel: 'CONTRAINDICATED • BONE MARROW APLASIA HAZARD',
+    clinicalClassification: 'contraindication',
     title: 'Severe Methotrexate Clearance Blockade & Fatal Myelosuppression',
     mechanismCategory: 'renal_clearance_competition',
     mechanismDescription:
@@ -772,6 +807,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug2BrandExamples: ['Lasix', 'Iodinated Radiocontrast'],
     severity: 'contraindicated',
     severityLabel: 'CONTRAINDICATED • LACTIC ACIDOSIS HAZARD',
+    clinicalClassification: 'contraindication',
     title: 'Severe Metformin Accumulation & Fatal Lactic Acidosis in Renal Decompensation',
     mechanismCategory: 'additive_nephrotoxicity',
     mechanismDescription:
@@ -786,7 +822,7 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
   },
 
   // =========================================================================
-  // CATEGORY D: MAJOR CLINICAL INTERACTIONS (AVOID COMBINATION OR ALTERNATIVE)
+  // CATEGORY D: MAJOR CLINICAL INTERACTIONS (WARNINGS & PRECAUTIONS)
   // =========================================================================
   {
     id: 'ddi_warfarin_nsaid_ibuprofen',
@@ -795,18 +831,68 @@ export const CLINICAL_DRUG_INTERACTION_RULES: DrugInteractionRule[] = [
     drug1Display: 'Warfarin (Coumadin)',
     drug2Display: 'Ibuprofen / NSAIDs',
     drug1BrandExamples: ['Coumadin', 'Jantoven'],
-    drug2BrandExamples: ['Advil', 'Motrin', 'Aleve', 'Naprosyn'],
+    drug2BrandExamples: ['Advil', 'Motrin', 'Aleve', 'Naprosyn', 'Celebrex', 'Mobic', 'Voltaren'],
     severity: 'major',
-    severityLabel: 'MAJOR • SEVERE HEMORRHAGE HAZARD',
-    title: 'Severe Gastrointestinal Hemorrhage (Triple Synergistic Coagulopathy)',
+    severityLabel: 'WARNING & PRECAUTION • MAJOR BLEEDING RISK',
+    clinicalClassification: 'warning_precaution',
+    title: 'Major Gastrointestinal & Systemic Bleeding Risk (Warfarin + NSAID)',
     mechanismCategory: 'additive_bleeding_risk',
     mechanismDescription:
-      'NSAIDs cause direct gastric mucosal erosions by inhibiting COX-1 protective prostaglandins, reversible platelet COX-1 inhibition impairing primary hemostasis, and competitive displacement of warfarin from albumin binding sites plus mild CYP2C9 inhibition.',
+      'NSAIDs impair gastric mucosal protection via COX-1 prostaglandin inhibition and reduce platelet aggregation while warfarin inhibits vitamin K-dependent clotting factors (II, VII, IX, X). Some NSAIDs also compete for CYP2C9 or protein binding, potentially elevating INR.',
     clinicalConsequences:
-      '3-fold to 6-fold increase in catastrophic upper gastrointestinal bleeding, hemorrhagic gastritis, and intracranial hemorrhage.',
+      'Substantially elevated risk of serious upper gastrointestinal bleeding, mucosal ulceration, and major systemic hemorrhage. Classified in FDA labeling as a serious Warning/Precaution rather than an absolute contraindication.',
     recommendedAction:
-      'AVOID COMBINATION. Use acetaminophen for mild-to-moderate pain. If anti-inflammatory therapy is mandatory, co-prescribe a potent PPI (e.g. pantoprazole) and monitor INR and hemoglobin closely.',
-    evidenceSource: 'FDA Boxed Warning for Warfarin; CHEST Antithrombotic Guidelines.',
+      'Avoid concurrent NSAID use whenever clinically feasible (consider acetaminophen or non-NSAID alternatives). If concurrent therapy is necessary, monitor INR closely, evaluate gastroprotection (PPI), and counsel on bleeding warning signs.',
+    evidenceSource:
+      'FDA Coumadin (warfarin) Prescribing Information Section 7 (Drug Interactions — NSAIDs) & FDA Ibuprofen Prescribing Information Section 5/7 (Warnings and Precautions: GI Bleeding).',
+    fdaBoxedWarningPresent: true,
+    affectedOrganSystem: 'Hematologic & Gastrointestinal',
+  },
+  {
+    id: 'ddi_clopidogrel_warfarin',
+    drug1: 'clopidogrel',
+    drug2: 'warfarin',
+    drug1Display: 'Clopidogrel (Plavix)',
+    drug2Display: 'Warfarin (Coumadin)',
+    drug1BrandExamples: ['Plavix'],
+    drug2BrandExamples: ['Coumadin', 'Jantoven'],
+    severity: 'major',
+    severityLabel: 'WARNING & PRECAUTION • MAJOR BLEEDING RISK',
+    clinicalClassification: 'warning_precaution',
+    title: 'Additive Antithrombotic & Major Hemorrhage Risk (Clopidogrel + Warfarin)',
+    mechanismCategory: 'additive_bleeding_risk',
+    mechanismDescription:
+      'Clopidogrel irreversibly inhibits platelet P2Y12 ADP receptors (primary hemostasis) while warfarin suppresses vitamin K-dependent coagulation factors (secondary hemostasis), producing synergistic impairment of hemostasis without altering warfarin metabolism.',
+    clinicalConsequences:
+      'Significantly increased risk of major gastrointestinal, intracranial, and systemic bleeding. Classified as an FDA Warning & Precaution (clinically used together in selected post-PCI atrial fibrillation regimens with close specialist oversight, not an absolute contraindication).',
+    recommendedAction:
+      'Use concomitantly only when clinically indicated (e.g., documented AF + coronary stenting) for the shortest necessary duration. Monitor INR and hemoglobin closely, consider gastroprotection (pantoprazole rather than omeprazole to avoid CYP2C19 inhibition), and watch for bleeding symptoms.',
+    evidenceSource:
+      'FDA Plavix (clopidogrel) Prescribing Information Section 5.1 (General Risk of Bleeding) & Section 7.4 (Warfarin); FDA Coumadin (warfarin) Prescribing Information Section 7 (Antiplatelet Agents).',
+    fdaBoxedWarningPresent: true,
+    affectedOrganSystem: 'Hematologic & Gastrointestinal',
+  },
+  {
+    id: 'ddi_clopidogrel_nsaid',
+    drug1: 'clopidogrel',
+    drug2: 'ibuprofen',
+    drug1Display: 'Clopidogrel (Plavix)',
+    drug2Display: 'NSAIDs (Ibuprofen, Naproxen, Celecoxib, Diclofenac, Meloxicam)',
+    drug1BrandExamples: ['Plavix'],
+    drug2BrandExamples: ['Advil', 'Motrin', 'Aleve', 'Naprosyn', 'Celebrex', 'Mobic', 'Voltaren'],
+    severity: 'major',
+    severityLabel: 'WARNING & PRECAUTION • GI BLEEDING RISK',
+    clinicalClassification: 'warning_precaution',
+    title: 'Increased Gastrointestinal Bleeding & Occult Blood Loss (Clopidogrel + NSAID)',
+    mechanismCategory: 'additive_bleeding_risk',
+    mechanismDescription:
+      'Clopidogrel irreversibly blocks P2Y12-mediated platelet aggregation while NSAIDs impair prostaglandin-mediated gastroduodenal mucosal defense and cause direct mucosal injury, compounding gastrointestinal bleeding risk.',
+    clinicalConsequences:
+      'Elevated risk of occult and overt upper gastrointestinal bleeding, peptic ulceration, and melena. Classified in FDA prescribing information as a Warning & Precaution rather than an absolute contraindication.',
+    recommendedAction:
+      'Co-administer NSAIDs and clopidogrel with caution; avoid unnecessary OTC NSAID use when safer analgesics (e.g., acetaminophen) are appropriate. If concurrent therapy is needed, discuss gastroprotection (pantoprazole, avoiding omeprazole/esomeprazole) and monitor for GI bleeding.',
+    evidenceSource:
+      'FDA Plavix (clopidogrel) Prescribing Information Section 7.2 (Nonsteroidal Anti-Inflammatory Drugs — NSAIDs) & FDA NSAID Prescribing Information Warnings and Precautions.',
     fdaBoxedWarningPresent: true,
     affectedOrganSystem: 'Hematologic & Gastrointestinal',
   },

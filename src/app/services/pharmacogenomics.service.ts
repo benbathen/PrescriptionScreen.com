@@ -30,6 +30,15 @@ import { getApiUrl } from '../utils/api.utils';
 import { generatePatientPharmacovigilanceRows } from '../utils/pharmacovigilance-dataset';
 import { PAN_PHARMACOPEIA_DRUGS } from '../utils/drug-interaction-database';
 import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
+import {
+  evaluateDrugSpecificPgx,
+  MONITORED_PHARMACOGENES,
+  normalizeDrugGenericKey,
+  resolveCanonicalGenePhenotype,
+  resolveGeneStatusWithConflictDetection,
+  ResolvedGeneStatus,
+  GenePhenotypeObservation,
+} from '../utils/clinical-pgx-rules';
 
 export const LAB_FINDING_ATTRIBUTION =
   'Reported by the laboratory; not independently interpreted by this application.';
@@ -241,7 +250,8 @@ export type CanonicalMetabolizerPhenotype =
   | 'Poor Metabolizer'
   | 'Intermediate Metabolizer'
   | 'Ultrarapid Metabolizer'
-  | 'Rapid Metabolizer';
+  | 'Rapid Metabolizer'
+  | 'Not Tested';
 
 export interface NormalizedEnzymeMetabolism {
   phenotype: CanonicalMetabolizerPhenotype;
@@ -257,8 +267,7 @@ export interface NormalizedEnzymeMetabolism {
  * - 'Intermediate Metabolizer'
  * - 'Ultrarapid Metabolizer'
  * - 'Rapid Metabolizer'
- *
- * Guarantees that the phenotype is NEVER blank, undefined, or unrecognized by HTML select dropdowns.
+ * - 'Not Tested' (when neither phenotype nor genotype is reported)
  */
 export function normalizeEnzymePhenotype(
   rawPhenotype?: string | null,
@@ -268,6 +277,17 @@ export function normalizeEnzymePhenotype(
   const p = (rawPhenotype || '').toLowerCase().trim();
   const g = (rawGenotype || '').toLowerCase().trim();
   const cleanGene = (gene || '').toUpperCase().trim();
+
+  const isBlankOrUntested =
+    (!p || p === 'not tested' || p === 'untested' || p === 'unknown' || p === 'n/a') &&
+    (!g || g === 'not tested' || g === 'untested' || g === 'unknown' || g === 'n/a');
+  if (isBlankOrUntested) {
+    return {
+      phenotype: 'Not Tested',
+      genotype: '',
+      isDefective: false,
+    };
+  }
 
   let phenotype: CanonicalMetabolizerPhenotype = 'Normal Metabolizer';
   let isDefective = false;
@@ -1177,33 +1197,96 @@ export class PharmacogenomicsAdvisor {
     }
   }
 
-  // Active Patient Level of Metabolism for primary pharmacogenes
-  readonly patientEnzymeMetabolism = computed<Record<string, { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }>>(() => {
+  // Authoritative gene-status map with explicit 'Not Tested' & conflict detection
+  readonly resolvedPharmacogenes = computed<Record<string, ResolvedGeneStatus>>(() => {
     const labs = this.laboratoryFindings();
     const vars = this.detectedVariants();
     const custom = this.customEnzymeMetabolism();
+    const result: Record<string, ResolvedGeneStatus> = {};
 
-    const genes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'CYP2B6', 'CYP3A4', 'CYP3A5', 'CYP1A2', 'SLCO1B1', 'DPYD', 'TPMT'];
-    const result: Record<string, { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }> = {};
-
-    for (const g of genes) {
+    for (const g of MONITORED_PHARMACOGENES) {
       if (custom[g]) {
-        const norm = normalizeEnzymePhenotype(custom[g].phenotype, custom[g].genotype, g);
-        result[g] = { gene: g, phenotype: norm.phenotype, genotype: norm.genotype, isDefective: norm.isDefective, source: 'User Specified' };
+        result[g] = resolveGeneStatusWithConflictDetection(g, [
+          {
+            gene: g,
+            reportedPhenotype: custom[g].phenotype,
+            reportedGenotype: custom[g].genotype,
+            source: 'User Specified',
+          },
+        ]);
         continue;
       }
 
-      const lab = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes(g));
-      const v = vars.find((vr) => vr.gene.toUpperCase().replace(/\s+/g, '').includes(g));
-
-      if (lab || v) {
-        const rawPheno = lab?.reportedPhenotype || v?.phenotype;
-        const rawGeno = lab?.reportedGenotype || v?.starAllele;
-        const norm = normalizeEnzymePhenotype(rawPheno, rawGeno, g);
-        result[g] = { gene: g, phenotype: norm.phenotype, genotype: norm.genotype, isDefective: norm.isDefective, source: lab?.sourceDocumentName || 'Documented Lab Finding' };
-      } else {
-        result[g] = { gene: g, phenotype: 'Normal Metabolizer', genotype: '*1/*1', isDefective: false, source: 'Standard Functional Clearance' };
+      const observations: GenePhenotypeObservation[] = [];
+      for (const lab of labs) {
+        if ((lab.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)) {
+          observations.push({
+            gene: g,
+            reportedPhenotype: lab.reportedPhenotype,
+            reportedGenotype: lab.reportedGenotype,
+            source: lab['sourceDocumentName'] || lab.lab || 'Uploaded Genetic Report',
+          });
+        }
       }
+      for (const vr of vars) {
+        if ((vr.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)) {
+          observations.push({
+            gene: g,
+            reportedPhenotype: vr.phenotype,
+            reportedGenotype: vr.starAllele || vr.diplotype || vr.genotype,
+            source: vr.testedLab || 'Detected Variant',
+          });
+        }
+      }
+
+      result[g] = resolveGeneStatusWithConflictDetection(g, observations);
+    }
+
+    return result;
+  });
+
+  // Active Patient Level of Metabolism / Function for primary pharmacogenes (explicitly 'Not Tested' when omitted)
+  readonly patientEnzymeMetabolism = computed<
+    Record<
+      string,
+      {
+        gene: string;
+        phenotype: string;
+        genotype?: string;
+        isDefective: boolean;
+        isTested: boolean;
+        hasConflict: boolean;
+        geneRole: string;
+        source: string;
+      }
+    >
+  >(() => {
+    const resolved = this.resolvedPharmacogenes();
+    const result: Record<
+      string,
+      {
+        gene: string;
+        phenotype: string;
+        genotype?: string;
+        isDefective: boolean;
+        isTested: boolean;
+        hasConflict: boolean;
+        geneRole: string;
+        source: string;
+      }
+    > = {};
+
+    for (const [g, status] of Object.entries(resolved)) {
+      result[g] = {
+        gene: g,
+        phenotype: status.phenotype,
+        genotype: status.genotype || undefined,
+        isDefective: status.isActionableVariant,
+        isTested: status.isTested,
+        hasConflict: status.hasConflict,
+        geneRole: status.geneRole,
+        source: status.source,
+      };
     }
 
     return result;
@@ -1229,15 +1312,15 @@ export class PharmacogenomicsAdvisor {
 
   setPatientEnzymeMetabolism(gene: string, phenotype: string, genotype?: string): void {
     const cleanGene = gene.toUpperCase().trim();
-    const norm = normalizeEnzymePhenotype(phenotype, genotype, cleanGene);
+    const resolved = resolveCanonicalGenePhenotype(cleanGene, phenotype, genotype);
     this.customEnzymeMetabolism.update((prev) => ({
       ...prev,
-      [cleanGene]: { phenotype: norm.phenotype, genotype: norm.genotype },
+      [cleanGene]: { phenotype: resolved.phenotype, genotype: resolved.genotype },
     }));
 
-    // Synchronize to laboratory findings
     this.laboratoryFindings.update((labs) => {
       const filtered = labs.filter((l) => !l.gene.toUpperCase().replace(/\s+/g, '').includes(cleanGene));
+      if (!resolved.isTested) return filtered;
       return [
         ...filtered,
         {
@@ -1245,11 +1328,11 @@ export class PharmacogenomicsAdvisor {
           labName: 'Clinical Pharmacogenetic Profile',
           reportDate: new Date().toISOString().split('T')[0],
           gene: cleanGene,
-          reportedGenotype: norm.genotype,
-          reportedPhenotype: norm.phenotype,
+          reportedGenotype: resolved.genotype,
+          reportedPhenotype: resolved.phenotype,
           sourceDocumentName: 'Patient Clinical Metabolism Record',
           sourcePage: 1,
-          exactSupportingText: `${cleanGene} stated clinical metabolism: ${norm.phenotype} (${norm.genotype})`,
+          exactSupportingText: `${cleanGene} stated clinical result: ${resolved.phenotype}${resolved.genotype ? ` (${resolved.genotype})` : ''}`,
           status: 'confirmed',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
@@ -3359,68 +3442,19 @@ export class PharmacogenomicsAdvisor {
 
     const lowerName = name.toLowerCase();
     const lowerGeneric = (genericName || name).toLowerCase();
-
-    // Mapping brand names to clinical generic pharmacological terms
-    const brandToGeneric: Record<string, string> = {
-      lexapro: 'escitalopram',
-      celexa: 'citalopram',
-      plavix: 'clopidogrel',
-      paxil: 'paroxetine',
-      prozac: 'fluoxetine',
-      zoloft: 'sertraline',
-      effexor: 'venlafaxine',
-      cymbalta: 'duloxetine',
-      wellbutrin: 'bupropion',
-      zyban: 'bupropion',
-      chantix: 'varenicline',
-      strattera: 'atomoxetine',
-      adderall: 'amphetamine',
-      ritalin: 'methylphenidate',
-      concerta: 'methylphenidate',
-      ambien: 'zolpidem',
-      xanax: 'alprazolam',
-      valium: 'diazepam',
-      klonopin: 'clonazepam',
-      coumadin: 'warfarin',
-      zocor: 'simvastatin',
-      lipitor: 'atorvastatin',
-      pravachol: 'pravastatin',
-      crestor: 'rosuvastatin',
-      ultram: 'tramadol',
-      tylenol3: 'codeine',
-      xeloda: 'capecitabine',
-      ziagen: 'abacavir',
-      tegretol: 'carbamazepine',
-      haldol: 'haloperidol',
-      keppra: 'levetiracetam',
-      dilantin: 'phenytoin',
-      imuran: 'azathioprine',
-      singulair: 'montelukast',
-      norvasc: 'amlodipine',
-    };
-
-    // Resolve exact or parenthesized brand-to-generic names (e.g., "Escitalopram (Lexapro)" -> "escitalopram", "Bupropion (Wellbutrin)" -> "bupropion")
-    let resolvedGeneric = brandToGeneric[lowerName] || brandToGeneric[lowerGeneric] || lowerGeneric;
-    if (resolvedGeneric === lowerGeneric) {
-      const combinedSearch = `${lowerName} ${lowerGeneric}`;
-      for (const [brand, gen] of Object.entries(brandToGeneric)) {
-        if (combinedSearch.includes(brand) || combinedSearch.includes(gen)) {
-          resolvedGeneric = gen;
-          break;
-        }
-      }
-    }
+    const resolvedGeneric = normalizeDrugGenericKey(name, genericName) || lowerGeneric;
 
     let hasMetabolizerDefect = false;
     let hasHighPrr = false;
     let hasBoxedWarning = false;
     let gene: string | undefined = undefined;
     let phenotype: string | undefined = undefined;
+    let genotype: string | undefined = undefined;
     let prrValue: number | undefined = undefined;
     let chiSquare: number | undefined = undefined;
     const reasons: string[] = [];
 
-    // 1. Check Historical and Live PRR
+    // 1. Check Statistical Pharmacovigilance Signals (FAERS PRR/ROR — NEVER alone establishes a clinical contraindication)
     const bench =
       this.prr.findBenchmark(lowerName) ||
       this.prr.findBenchmark(lowerGeneric) ||
@@ -3431,7 +3465,7 @@ export class PharmacogenomicsAdvisor {
       prrValue = bench.publishedPrr;
       chiSquare = bench.publishedChiSquare;
       reasons.push(
-        `Critical Disproportionality Signal: Moore/Glenmullen/Furberg PRR ${bench.publishedPrr}x (χ²: ${bench.publishedChiSquare}) for adverse events/violence.`
+        `Published FAERS Statistical Signal (Moore et al. 2010; 2004–2009 dataset — NOT live FDA query): PRR ${bench.publishedPrr} (χ²: ${bench.publishedChiSquare ?? 'N/A'}). Voluntary reporting signal only; does not establish incidence or a clinical contraindication.`
       );
     }
 
@@ -3440,352 +3474,72 @@ export class PharmacogenomicsAdvisor {
       this.liveFaersPrrMap()[lowerGeneric] ||
       this.liveFaersPrrMap()[resolvedGeneric];
 
-    if (live && (live.isRedFlag || (live.livePrr !== null && live.livePrr !== undefined && live.livePrr >= 2.0 && live.signalCriteriaMet?.chiSquareMet))) {
+    if (
+      live &&
+      live.dataProvenance !== 'provisional_unavailable' &&
+      live.livePrr !== null &&
+      live.livePrr !== undefined &&
+      live.livePrr >= 2.0 &&
+      (live.liveA ?? live.caseCount ?? 0) >= 3 &&
+      (live.liveChiSquare === null || live.liveChiSquare === undefined || live.liveChiSquare >= 4.0)
+    ) {
       hasHighPrr = true;
-      prrValue = live.livePrr ?? prrValue;
+      prrValue = live.livePrr;
       chiSquare = live.liveChiSquare ?? chiSquare;
+      const provenanceText = live.isVerifiedLiveFaers
+        ? 'Verified Live openFDA FAERS Query'
+        : 'Published FAERS Benchmark';
       reasons.push(
-        `Live FDA FAERS/AEMS Signal: PRR ${live.livePrrDisplay} (χ²: ${live.liveChiSquare ?? 'N/A'}, cases: ${live.liveA}) across 20.6M+ records.`
+        `FAERS Statistical Reporting Signal (${provenanceText}): PRR ${live.livePrrDisplay ?? live.livePrr} (χ²: ${live.liveChiSquare ?? 'N/A'}, a=${live.liveA ?? live.caseCount ?? 'N/A'}). Voluntary post-marketing reporting disproportionality only; not an incidence rate or clinical contraindication.`
       );
     }
 
-    // 2. Check Patient Level of Metabolism / Inability to Metabolize
+    // 2. Drug-Specific Authoritative CPIC / FDA Pharmacogenomic Evaluation
     const labs = this.laboratoryFindings();
     const variants = this.detectedVariants();
-    const enzymeMeta = this.patientEnzymeMetabolism();
-
-    // Check CYP2C19 Substrates
-    const isCyp2c19Drug =
-      resolvedGeneric.includes('escitalopram') ||
-      lowerName.includes('lexapro') ||
-      resolvedGeneric.includes('citalopram') ||
-      lowerName.includes('celexa') ||
-      resolvedGeneric.includes('clopidogrel') ||
-      lowerName.includes('plavix') ||
-      resolvedGeneric.includes('voriconazole') ||
-      resolvedGeneric.includes('omeprazole') ||
-      resolvedGeneric.includes('diazepam') ||
-      lowerName.includes('valium') ||
-      resolvedGeneric.includes('sertraline') ||
-      lowerName.includes('zoloft');
-
-    if (isCyp2c19Drug) {
-      const meta = enzymeMeta['CYP2C19'];
-      const cyp2c19Lab = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2C19'));
-      const cyp2c19Var = variants.find((v) => v.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2C19'));
-      const phenoText = (meta?.phenotype || cyp2c19Lab?.reportedPhenotype || cyp2c19Var?.phenotype || '').toLowerCase();
-      const genoText = (meta?.genotype || cyp2c19Lab?.reportedGenotype || cyp2c19Var?.starAllele || '').toLowerCase();
-
-      const isDefect =
-        (meta && meta.isDefective) ||
-        phenoText.includes('poor') ||
-        phenoText.includes('intermediate') ||
-        phenoText.includes('ultrarapid') ||
-        phenoText.includes('rapid') ||
-        phenoText.includes('no-function') ||
-        phenoText.includes('no function') ||
-        phenoText.includes('increased expression') ||
-        genoText.includes('*2') ||
-        genoText.includes('*3') ||
-        genoText.includes('*17');
-
-      if (isDefect) {
-        hasMetabolizerDefect = true;
-        gene = 'CYP2C19';
-        phenotype = meta?.phenotype || cyp2c19Lab?.reportedPhenotype || cyp2c19Var?.phenotype || 'Altered Metabolizer';
-        reasons.push(
-          `Impaired CYP2C19 Metabolism (${phenotype}): Patient is unable to metabolize ${name} at standard levels, causing toxic drug accumulation or therapeutic failure.`
-        );
-      }
-    }
-
-    // Multi-pathway compound clearance check for Escitalopram / Lexapro (CYP2C19 + CYP2D6 + CYP3A4)
-    if (resolvedGeneric.includes('escitalopram') || lowerName.includes('lexapro')) {
-      const impairedEsciGenes: string[] = [];
-      const impairedEsciDetails: string[] = [];
-      for (const pathwayGene of ['CYP2C19', 'CYP2D6', 'CYP3A4'] as const) {
-        const m = enzymeMeta[pathwayGene];
-        if (m && m.isDefective) {
-          impairedEsciGenes.push(pathwayGene);
-          impairedEsciDetails.push(`${pathwayGene} (${m.phenotype}${m.genotype ? ' ' + m.genotype : ''})`);
-        }
-      }
-      if (impairedEsciGenes.length >= 2) {
-        hasMetabolizerDefect = true;
-        gene = impairedEsciGenes.join(' / ');
-        phenotype = impairedEsciDetails.join(', ');
-        reasons.push(
-          `Compound Multi-Pathway Clearance Deficit (${impairedEsciDetails.join(', ')}): Escitalopram depends on CYP2C19, CYP2D6, and CYP3A4; simultaneous defects sharply elevate systemic exposure, akathisia, and QT prolongation risk.`
-        );
-      } else if (impairedEsciGenes.length === 1 && !hasMetabolizerDefect) {
-        const g = impairedEsciGenes[0];
-        hasMetabolizerDefect = true;
-        gene = g;
-        phenotype = enzymeMeta[g]?.phenotype || 'Altered Metabolizer';
-        reasons.push(
-          `Impaired ${g} Metabolism (${phenotype}): Reduces clearance of ${name} and increases risk of dose-dependent adverse reactions.`
-        );
-      }
-    }
-
-    // Check CYP2B6 Substrates & CYP2D6 Inhibition / Phenoconversion (Bupropion / Wellbutrin, Efavirenz, Methadone)
-    const isCyp2b6Drug =
-      resolvedGeneric.includes('bupropion') ||
-      lowerName.includes('wellbutrin') ||
-      lowerName.includes('zyban') ||
-      resolvedGeneric.includes('efavirenz') ||
-      resolvedGeneric.includes('methadone');
-
-    if (isCyp2b6Drug) {
-      const meta2b6 = enzymeMeta['CYP2B6'];
-      const lab2b6 = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2B6'));
-      const var2b6 = variants.find((v) => v.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2B6'));
-      const pheno2b6 = (meta2b6?.phenotype || lab2b6?.reportedPhenotype || var2b6?.phenotype || '').toLowerCase();
-      const geno2b6 = (meta2b6?.genotype || lab2b6?.reportedGenotype || var2b6?.starAllele || '').toLowerCase();
-
-      const is2b6Defect =
-        (meta2b6 && meta2b6.isDefective) ||
-        pheno2b6.includes('poor') ||
-        pheno2b6.includes('intermediate') ||
-        pheno2b6.includes('rapid') ||
-        pheno2b6.includes('ultrarapid') ||
-        geno2b6.includes('*6') ||
-        geno2b6.includes('*4') ||
-        geno2b6.includes('*18');
-
-      const meta2d6 = enzymeMeta['CYP2D6'];
-      const isBupropion = resolvedGeneric.includes('bupropion') || lowerName.includes('wellbutrin') || lowerName.includes('zyban');
-
-      if (is2b6Defect) {
-        hasMetabolizerDefect = true;
-        const disp2b6 = meta2b6?.phenotype || lab2b6?.reportedPhenotype || var2b6?.phenotype || 'Intermediate Metabolizer';
-        gene = isBupropion && meta2d6?.isDefective ? 'CYP2B6 / CYP2D6' : 'CYP2B6';
-        phenotype = isBupropion && meta2d6?.isDefective
-          ? `CYP2B6 ${disp2b6} + CYP2D6 ${meta2d6.phenotype}`
-          : disp2b6;
-        reasons.push(
-          `Impaired CYP2B6 Metabolism (${disp2b6}): Alters ${name} bioactivation/clearance, raising parent drug levels and adverse reaction risk (agitation, blood pressure spikes, seizure risk).`
-        );
-      }
-
-      if (isBupropion && meta2d6?.isDefective) {
-        hasMetabolizerDefect = true;
-        if (!gene) gene = 'CYP2D6';
-        if (!phenotype) phenotype = meta2d6.phenotype;
-        reasons.push(
-          `Potent CYP2D6 Inhibition / Phenoconversion Alert: Bupropion strongly inhibits CYP2D6 on top of your existing CYP2D6 ${meta2d6.phenotype} (${meta2d6.genotype || ''}) status, amplifying toxicity of co-administered CYP2D6 substrates.`
-        );
-      }
-    }
-
-    // Check High-Dependency CYP3A4 Substrates (excluding Amlodipine so it is not falsely contraindicated)
-    const isHighRiskCyp3a4Drug =
-      resolvedGeneric.includes('tacrolimus') ||
-      resolvedGeneric.includes('alprazolam') ||
-      lowerName.includes('xanax') ||
-      resolvedGeneric.includes('quetiapine') ||
-      lowerName.includes('seroquel');
-
-    if (isHighRiskCyp3a4Drug) {
-      const meta3a4 = enzymeMeta['CYP3A4'];
-      const lab3a4 = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes('CYP3A4'));
-      if ((meta3a4 && meta3a4.isDefective) || (lab3a4 && this.isPhenotypeDefective('CYP3A4', lab3a4.reportedPhenotype || ''))) {
-        hasMetabolizerDefect = true;
-        gene = 'CYP3A4';
-        phenotype = meta3a4?.phenotype || lab3a4?.reportedPhenotype || 'Intermediate Metabolizer';
-        reasons.push(
-          `Impaired CYP3A4 Clearance (${phenotype}): Reduced CYP3A4 enzyme capacity elevates systemic exposure to ${name}.`
-        );
-      }
-    }
-
-    // Check CYP2D6 Substrates
-    const isCyp2d6Drug =
-      resolvedGeneric.includes('codeine') ||
-      resolvedGeneric.includes('tramadol') ||
-      lowerName.includes('ultram') ||
-      resolvedGeneric.includes('paroxetine') ||
-      lowerName.includes('paxil') ||
-      resolvedGeneric.includes('fluoxetine') ||
-      lowerName.includes('prozac') ||
-      resolvedGeneric.includes('tamoxifen') ||
-      resolvedGeneric.includes('venlafaxine') ||
-      resolvedGeneric.includes('duloxetine') ||
-      resolvedGeneric.includes('atomoxetine') ||
-      resolvedGeneric.includes('nortriptyline') ||
-      resolvedGeneric.includes('haloperidol');
-
-    if (isCyp2d6Drug) {
-      const meta = enzymeMeta['CYP2D6'];
-      const cyp2d6Lab = labs.find((l) => l.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2D6'));
-      const cyp2d6Var = variants.find((v) => v.gene.toUpperCase().replace(/\s+/g, '').includes('CYP2D6'));
-      const phenoText = (meta?.phenotype || cyp2d6Lab?.reportedPhenotype || cyp2d6Var?.phenotype || '').toLowerCase();
-      const genoText = (meta?.genotype || cyp2d6Lab?.reportedGenotype || cyp2d6Var?.starAllele || '').toLowerCase();
-
-      const isDefect =
-        (meta && meta.isDefective) ||
-        phenoText.includes('poor') ||
-        phenoText.includes('intermediate') ||
-        phenoText.includes('ultrarapid') ||
-        phenoText.includes('rapid') ||
-        genoText.includes('*4') ||
-        genoText.includes('*3') ||
-        genoText.includes('*5') ||
-        genoText.includes('*6') ||
-        genoText.includes('*41') ||
-        genoText.includes('*68') ||
-        genoText.includes('*1xn');
-
-      if (isDefect) {
-        hasMetabolizerDefect = true;
-        gene = 'CYP2D6';
-        phenotype = meta?.phenotype || cyp2d6Lab?.reportedPhenotype || cyp2d6Var?.phenotype || 'Altered Metabolizer';
-        reasons.push(
-          `Impaired CYP2D6 Metabolism (${phenotype}): Inability to metabolize ${name} normally. Severe toxicity in ultrarapid metabolizers; lack of therapeutic activation in poor metabolizers.`
-        );
-      }
-    }
-
-    // Check CYP2C9 / VKORC1 Substrates
-    const isCyp2c9Drug =
-      resolvedGeneric.includes('warfarin') ||
-      lowerName.includes('coumadin') ||
-      resolvedGeneric.includes('celecoxib') ||
-      resolvedGeneric.includes('phenytoin');
-
-    if (isCyp2c9Drug) {
-      const meta = enzymeMeta['CYP2C9'];
-      const cyp2c9Lab = labs.find((l) => l.gene.toUpperCase().includes('CYP2C9') || l.gene.toUpperCase().includes('VKORC1'));
-      const cyp2c9Var = variants.find((v) => v.gene.toUpperCase().includes('CYP2C9') || v.gene.toUpperCase().includes('VKORC1'));
-      const phenoText = (meta?.phenotype || cyp2c9Lab?.reportedPhenotype || cyp2c9Var?.phenotype || '').toLowerCase();
-      const genoText = (meta?.genotype || cyp2c9Lab?.reportedGenotype || cyp2c9Var?.starAllele || '').toLowerCase();
-
-      const isDefect =
-        (meta && meta.isDefective) ||
-        phenoText.includes('poor') ||
-        phenoText.includes('intermediate') ||
-        phenoText.includes('high sensitivity') ||
-        phenoText.includes('sensitive') ||
-        genoText.includes('*2') ||
-        genoText.includes('*3') ||
-        genoText.includes('a/a') ||
-        genoText.includes('-1639');
-
-      if (isDefect) {
-        hasMetabolizerDefect = true;
-        gene = cyp2c9Lab?.gene || 'CYP2C9/VKORC1';
-        phenotype = meta?.phenotype || cyp2c9Lab?.reportedPhenotype || cyp2c9Var?.phenotype || 'High Sensitivity / Poor Metabolizer';
-        reasons.push(
-          `Impaired ${gene} Clearance (${phenotype}): Inability to clear S-warfarin normally leads to extreme bleeding and hemorrhage hazard.`
-        );
-      }
-    }
-
-    // Check SLCO1B1 Substrates
-    const isSlco1b1Drug =
-      resolvedGeneric.includes('simvastatin') ||
-      lowerName.includes('zocor') ||
-      resolvedGeneric.includes('atorvastatin') ||
-      resolvedGeneric.includes('pravastatin') ||
-      resolvedGeneric.includes('rosuvastatin');
-
-    if (isSlco1b1Drug) {
-      const meta = enzymeMeta['SLCO1B1'];
-      const slcoLab = labs.find((l) => l.gene.toUpperCase().includes('SLCO1B1'));
-      const slcoVar = variants.find((v) => v.gene.toUpperCase().includes('SLCO1B1'));
-      const phenoText = (meta?.phenotype || slcoLab?.reportedPhenotype || slcoVar?.phenotype || '').toLowerCase();
-      const genoText = (meta?.genotype || slcoLab?.reportedGenotype || slcoVar?.starAllele || '').toLowerCase();
-
-      const isDefect =
-        (meta && meta.isDefective) ||
-        phenoText.includes('poor') ||
-        phenoText.includes('decreased') ||
-        genoText.includes('*5') ||
-        genoText.includes('c/c') ||
-        genoText.includes('t/c');
-
-      if (isDefect) {
-        hasMetabolizerDefect = true;
-        gene = 'SLCO1B1';
-        phenotype = meta?.phenotype || slcoLab?.reportedPhenotype || slcoVar?.phenotype || 'Poor / Decreased Function';
-        reasons.push(
-          `Impaired SLCO1B1 Hepatic Transporter (${phenotype}): Drug cannot be cleared into hepatocytes, causing high systemic levels and severe rhabdomyolysis.`
-        );
-      }
-    }
-
-    // Check DPYD Substrates
-    const isDpydDrug =
-      resolvedGeneric.includes('capecitabine') ||
-      lowerName.includes('xeloda') ||
-      resolvedGeneric.includes('fluorouracil') ||
-      resolvedGeneric.includes('5-fu');
-
-    if (isDpydDrug) {
-      const meta = enzymeMeta['DPYD'];
-      const dpydLab = labs.find((l) => l.gene.toUpperCase().includes('DPYD'));
-      const dpydVar = variants.find((v) => v.gene.toUpperCase().includes('DPYD'));
-      const phenoText = (meta?.phenotype || dpydLab?.reportedPhenotype || dpydVar?.phenotype || '').toLowerCase();
-
-      if ((meta && meta.isDefective) || dpydLab || dpydVar || phenoText.includes('deficient') || phenoText.includes('intermediate') || phenoText.includes('poor')) {
-        hasMetabolizerDefect = true;
-        gene = 'DPYD';
-        phenotype = meta?.phenotype || dpydLab?.reportedPhenotype || dpydVar?.phenotype || 'Dihydropyrimidine Dehydrogenase Deficiency';
-        reasons.push(
-          `DPYD Deficiency (${phenotype}): Inability to catabolize fluoropyrimidines causes life-threatening systemic toxicity; strictly contraindicated per FDA and CPIC.`
-        );
-      }
-    }
-
-    // Check TPMT / NUDT15 Substrates
-    const isTpmtDrug =
-      resolvedGeneric.includes('azathioprine') ||
-      lowerName.includes('imuran') ||
-      resolvedGeneric.includes('mercaptopurine') ||
-      resolvedGeneric.includes('thioguanine');
-
-    if (isTpmtDrug) {
-      const meta = enzymeMeta['TPMT'];
-      const tpmtLab = labs.find((l) => l.gene.toUpperCase().includes('TPMT') || l.gene.toUpperCase().includes('NUDT15'));
-      if ((meta && meta.isDefective) || tpmtLab) {
-        hasMetabolizerDefect = true;
-        gene = 'TPMT/NUDT15';
-        phenotype = meta?.phenotype || tpmtLab?.reportedPhenotype || 'Deficient Function';
-        reasons.push(
-          `TPMT/NUDT15 Deficiency (${phenotype}): Inability to metabolize thiopurines results in fatal myelosuppression and severe bone marrow failure.`
-        );
-      }
-    }
-
-    // Check ClinPGx CPIC/DPWG Guideline Recommendations only when patient has genetic data
+    const resolvedGenes = this.resolvedPharmacogenes();
     const hasPatientGeneticData =
       labs.length > 0 ||
       variants.length > 0 ||
       Object.keys(this.customEnzymeMetabolism()).length > 0;
 
-    if (hasPatientGeneticData) {
-      const guidelines = this.clinPgxGuidelines()[resolvedGeneric] || this.clinPgxGuidelines()[lowerName] || [];
-      for (const g of guidelines) {
-        const rec = (typeof g.summaryMarkdown === 'string' ? g.summaryMarkdown : '').toLowerCase();
-        if (rec.includes('contraindicated') || rec.includes('avoid') || rec.includes('alternative recommended')) {
-          reasons.push(`ClinPGx Guideline Alert: Published recommendation indicates "${g.name}" mandates avoidance or alternate therapy.`);
-        }
+    const pgxEval = evaluateDrugSpecificPgx(name, genericName || resolvedGeneric, resolvedGenes);
+    if (pgxEval && hasPatientGeneticData) {
+      if (pgxEval.isActionable) {
+        hasMetabolizerDefect = true;
+        gene = pgxEval.gene;
+        phenotype = pgxEval.phenotype;
+        genotype = pgxEval.genotype;
+        reasons.push(
+          `${pgxEval.badgeLabel}: ${pgxEval.mechanismSummary} ${pgxEval.prescribingGuidance} (${pgxEval.guidelineVersion}; ${pgxEval.fdaLabelReference})`
+        );
+      } else if (pgxEval.hasConflict) {
+        gene = pgxEval.gene;
+        phenotype = pgxEval.phenotype;
+        genotype = pgxEval.genotype;
+        reasons.push(
+          `Conflicting ${pgxEval.gene} Genetic Results: ${pgxEval.mechanismSummary}`
+        );
       }
     }
 
-    // 3. Check FDA Boxed Warning
+    // 3. Official FDA Prescribing Information Boxed Warning
     const label =
       this.openFdaLabels()[lowerName] ||
       this.openFdaLabels()[lowerGeneric] ||
       this.openFdaLabels()[resolvedGeneric];
+    const catalogDrug = PAN_PHARMACOPEIA_DRUGS[resolvedGeneric];
+    const boxedWarningSummary = label?.boxedWarning || catalogDrug?.boxedWarningSummary || undefined;
 
-    if (label && label.boxedWarning) {
+    if (boxedWarningSummary) {
       hasBoxedWarning = true;
-      reasons.push(`Official FDA Boxed Warning: Package insert mandates heightened clinical precaution.`);
+      reasons.push(`Official FDA Boxed Warning: ${boxedWarningSummary}`);
     }
 
-    // Core Decision: Contraindicated if metabolizer defect OR PRR way too high OR both
-    const isContraindicated = hasMetabolizerDefect || hasHighPrr;
+    // CRITICAL CLINICAL GUARDRAIL:
+    // A statistical FAERS signal (PRR/ROR) ALONE must NEVER declare a clinical contraindication!
+    // Only actionable drug-specific PGx findings (e.g., CPIC avoid/contraindication/dose adjustment) set isContraindicated here.
+    const isContraindicated = Boolean(hasMetabolizerDefect && hasPatientGeneticData);
 
     const riskAssessment = calculateMedicationRiskScore({
       medicationName: name,
@@ -3796,36 +3550,36 @@ export class PharmacogenomicsAdvisor {
       hasGeneticData: hasPatientGeneticData,
       gene,
       phenotype,
+      pgxActionTier: pgxEval?.clinicalActionTier,
     });
 
     const hasBlockedMetabolicPathway = hasPatientGeneticData && hasMetabolizerDefect;
-    const warningOnly = isContraindicated && isWarningOnlyFlag(riskAssessment.score, hasBlockedMetabolicPathway);
+    const warningOnly =
+      (!isContraindicated && (hasHighPrr || hasBoxedWarning)) ||
+      (isContraindicated && isWarningOnlyFlag(riskAssessment.score, hasBlockedMetabolicPathway));
 
-    let badgeLabel = 'SAFE / STANDARD';
-    let primaryReason = 'No disproportionality or safety contraindication flagged.';
-    let fullExplanation = 'No elevated safety signal documented.';
+    let badgeLabel = 'STANDARD / NO CONFLICT';
+    let primaryReason = 'No established clinical contraindication or actionable PGx conflict detected.';
+    let fullExplanation = 'No actionable pharmacogenomic variant or clinical contraindication documented.';
 
-    if (hasMetabolizerDefect && hasHighPrr) {
-      badgeLabel = 'CONTRAINDICATED • DUAL HIGH RISK (METABOLISM + PRR)';
-      primaryReason = `Dual Contraindication: Impaired ${gene} (${phenotype}) Metabolism + Disproportionate Side-Effect Rate (PRR ${prrValue}x)`;
-      fullExplanation = `${name} is strongly contraindicated: the patient cannot properly metabolize this drug due to their ${gene} (${phenotype}) status, and FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often than the baseline average across other prescription drugs (PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'}).`;
-    } else if (hasMetabolizerDefect) {
-      badgeLabel = 'CONTRAINDICATED • INABILITY TO METABOLIZE';
-      primaryReason = `Metabolic Contraindication: Inability to Metabolize via ${gene} (${phenotype})`;
-      fullExplanation = `${name} is contraindicated because the patient cannot properly metabolize this medication due to documented ${gene} (${phenotype}) status. Standard dosing causes toxic drug accumulation or therapeutic failure.`;
-    } else if (hasHighPrr && warningOnly) {
-      const tierTag = riskAssessment.tier === 'Elevated Risk' ? 'ELEVATED RISK' : 'MODERATE SIGNAL';
-      badgeLabel = `SAFETY WARNING • ${tierTag}`;
-      primaryReason = `Safety Warning (${riskAssessment.tier}): Above-Average Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
-      fullExplanation = `${name} carries a safety warning because FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal; χ²: ${chiSquare ?? 'N/A'}).`;
+    if (pgxEval && pgxEval.isActionable && hasPatientGeneticData) {
+      badgeLabel = pgxEval.isAbsoluteContraindication
+        ? `FDA CONTRAINDICATION / AVOID • ${pgxEval.gene} ${pgxEval.phenotype}`
+        : `ACTIONABLE PGX GUIDANCE • ${pgxEval.badgeLabel}`;
+      primaryReason = pgxEval.headline;
+      fullExplanation = `${pgxEval.mechanismSummary} ${pgxEval.clinicalImplications} ${pgxEval.prescribingGuidance}`;
+    } else if (pgxEval && pgxEval.hasConflict) {
+      badgeLabel = `VERIFICATION REQUIRED • CONFLICTING ${pgxEval.gene} RESULTS`;
+      primaryReason = pgxEval.headline;
+      fullExplanation = `${pgxEval.mechanismSummary} ${pgxEval.clinicalImplications}`;
     } else if (hasHighPrr) {
-      badgeLabel = 'ELEVATED ADVERSE SIDE-EFFECT RATE';
-      primaryReason = `Disproportionately High Adverse Side-Effect Rate (${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x baseline average; PRR ${prrValue}x, χ²: ${chiSquare ?? 'N/A'})`;
-      fullExplanation = `${name} was red-flagged because FDA adverse event records show serious side effects are reported roughly ${typeof prrValue === 'number' ? prrValue.toFixed(1) : prrValue}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal; χ²: ${chiSquare ?? 'N/A'}).`;
+      badgeLabel = 'FAERS STATISTICAL SIGNAL (NOT A CONTRAINDICATION)';
+      primaryReason = `FAERS Disproportionality Signal (PRR ${typeof prrValue === 'number' ? prrValue.toFixed(2) : prrValue}, χ²: ${chiSquare ?? 'N/A'}) — Statistical Surveillance Only`;
+      fullExplanation = `Voluntary FDA FAERS reporting shows a statistical disproportionality signal (PRR ${typeof prrValue === 'number' ? prrValue.toFixed(2) : prrValue}). FAERS reporting ratios are not incidence rates, do not adjust for prescription exposure, and do not alone establish a clinical contraindication.`;
     } else if (hasBoxedWarning) {
       badgeLabel = 'FDA BOXED WARNING';
-      primaryReason = 'Official FDA Black Box Warning in Package Insert';
-      fullExplanation = `${name} carries an official FDA Boxed Warning requiring strict clinical review.`;
+      primaryReason = 'Official FDA Boxed Warning in Prescribing Information';
+      fullExplanation = `${name} carries an official FDA Boxed Warning: ${boxedWarningSummary}`;
     }
 
     return {
@@ -3839,15 +3593,18 @@ export class PharmacogenomicsAdvisor {
       reasons,
       gene,
       phenotype,
+      genotype,
       prrValue,
       chiSquare,
-      boxedWarningSummary: label?.boxedWarning || undefined,
+      boxedWarningSummary,
       riskScore: riskAssessment.score,
       riskTier: riskAssessment.tier,
       riskSummary: riskAssessment.summary,
       riskTone: riskAssessment.tone,
       riskFactors: riskAssessment.factors,
       isWarningOnly: warningOnly,
+      pgxEvaluation: pgxEval ?? undefined,
+      isStatisticalSignalOnly: riskAssessment.isStatisticalSignalOnly,
     };
   }
 

@@ -17,6 +17,7 @@ import {
   SEROTONERGIC_DRUGS,
 } from '../utils/drug-interaction-database';
 import { PharmacogenomicsAdvisor } from './pharmacogenomics.service';
+import { normalizeDrugGenericKey } from '../utils/clinical-pgx-rules';
 
 @Injectable({
   providedIn: 'root',
@@ -60,6 +61,7 @@ export class DrugInteractionService {
 
     for (const raw of rawMeds) {
       const key = raw.toLowerCase().trim();
+      const canonicalKey = normalizeDrugGenericKey(raw);
       if (key === 'triamterene_hydrochlorothiazide' || key === 'dyazide' || key === 'maxzide') {
         normalizedList.push({
           original: raw,
@@ -74,10 +76,10 @@ export class DrugInteractionService {
           therapeuticClass: 'cardiovascular',
         });
       } else {
-        const drugInfo = this.findDrugInfo(key);
+        const drugInfo = this.findDrugInfo(canonicalKey) || this.findDrugInfo(key);
         normalizedList.push({
           original: raw,
-          normalized: drugInfo ? drugInfo.genericName : key,
+          normalized: drugInfo ? drugInfo.genericName : canonicalKey || key,
           displayName: drugInfo ? drugInfo.name : raw,
           therapeuticClass: drugInfo ? drugInfo.therapeuticClass : 'general',
         });
@@ -96,12 +98,22 @@ export class DrugInteractionService {
 
         const matchedRule = this.findInteractionRule(drugA, drugB);
         if (matchedRule) {
+          const ruleWithClassification: DrugInteractionRule = {
+            ...matchedRule,
+            clinicalClassification:
+              matchedRule.clinicalClassification ??
+              (matchedRule.severity === 'contraindicated'
+                ? 'contraindication'
+                : matchedRule.severity === 'major'
+                  ? 'warning_precaution'
+                  : 'monitoring_advised'),
+          };
           detectedInteractions.push({
             drugA,
             drugB,
             drugADisplay: normalizedList[i].displayName,
             drugBDisplay: normalizedList[j].displayName,
-            rule: matchedRule,
+            rule: ruleWithClassification,
             timestamp: new Date().toISOString(),
           });
         }
@@ -213,11 +225,11 @@ export class DrugInteractionService {
       });
     }
 
-    // Overall Regimen Status
+    // Overall Regimen Status: reserve CRITICAL_CONTRAINDICATION_DETECTED strictly for true contraindicated pairs
     let overallRegimenSafetyStatus: MultiDrugScreeningReport['overallRegimenSafetyStatus'] = 'FAVORABLE_COMPATIBILITY';
-    if (contraindicatedPairsCount > 0 || cumulativeBurdens.some((b) => b.severity === 'critical')) {
+    if (contraindicatedPairsCount > 0) {
       overallRegimenSafetyStatus = 'CRITICAL_CONTRAINDICATION_DETECTED';
-    } else if (majorPairsCount > 0 || cumulativeBurdens.some((b) => b.severity === 'high')) {
+    } else if (majorPairsCount > 0 || cumulativeBurdens.some((b) => b.severity === 'critical' || b.severity === 'high')) {
       overallRegimenSafetyStatus = 'MAJOR_INTERACTIONS_REQUIRE_ATTENTION';
     } else if (moderatePairsCount > 0) {
       overallRegimenSafetyStatus = 'MODERATE_INTERACTIONS_MONITOR';
@@ -252,11 +264,10 @@ export class DrugInteractionService {
       const mapped: string[] = patientMeds.map((m: { name?: string; genericName?: string }) => {
         const name = (m.name || '').toLowerCase().trim();
         const gen = (m.genericName || '').toLowerCase().trim();
-        if (name.includes('lexapro') || gen.includes('escitalopram')) return 'escitalopram';
-        if (name.includes('norvasc') || gen.includes('amlodipine')) return 'amlodipine';
-        if (name.includes('dyazide') || name.includes('triamterene') || gen.includes('triamterene')) return 'triamterene_hydrochlorothiazide';
-        if (name.includes('wellbutrin') || gen.includes('bupropion')) return 'bupropion';
-        return gen || name;
+        if (name.includes('dyazide') || name.includes('triamterene') || gen.includes('triamterene')) {
+          return 'triamterene_hydrochlorothiazide';
+        }
+        return normalizeDrugGenericKey(m.name || '', m.genericName) || gen || name;
       });
       const unique: string[] = Array.from(new Set(mapped)).filter((s): s is string => Boolean(s));
       this.activeScreeningMedications.set(unique);
@@ -305,18 +316,29 @@ export class DrugInteractionService {
 
   findDrugInfo(term: string): PanPharmacopeiaDrugSummary | undefined {
     const lower = term.toLowerCase().trim();
+    const canonical = normalizeDrugGenericKey(term);
+    if (PAN_PHARMACOPEIA_DRUGS[canonical]) return PAN_PHARMACOPEIA_DRUGS[canonical];
     if (PAN_PHARMACOPEIA_DRUGS[lower]) return PAN_PHARMACOPEIA_DRUGS[lower];
     return Object.values(PAN_PHARMACOPEIA_DRUGS).find(
       (d) =>
         d.name.toLowerCase() === lower ||
         d.genericName.toLowerCase() === lower ||
+        d.genericName.toLowerCase() === canonical ||
         d.brandNames.some((b) => b.toLowerCase() === lower)
     );
   }
 
   findInteractionRule(drugA: string, drugB: string): DrugInteractionRule | undefined {
-    const a = drugA.toLowerCase().trim();
-    const b = drugB.toLowerCase().trim();
+    const a = normalizeDrugGenericKey(drugA) || drugA.toLowerCase().trim();
+    const b = normalizeDrugGenericKey(drugB) || drugB.toLowerCase().trim();
+    const isNsaid = (d: string) =>
+      d.includes('ibuprofen') ||
+      d.includes('naproxen') ||
+      d.includes('meloxicam') ||
+      d.includes('ketorolac') ||
+      d.includes('celecoxib') ||
+      d.includes('diclofenac') ||
+      d.includes('indomethacin');
 
     return CLINICAL_DRUG_INTERACTION_RULES.find((rule) => {
       const matchExact =
@@ -334,9 +356,19 @@ export class DrugInteractionService {
       if (rule.id.includes('nitrate_pde5') && (matchNitratePde5 || matchPde5Nitrate)) return true;
 
       const matchWarfarinNsaid =
-        (a.includes('warfarin') && (b.includes('ibuprofen') || b.includes('naproxen') || b.includes('meloxicam') || b.includes('ketorolac'))) ||
-        (b.includes('warfarin') && (a.includes('ibuprofen') || a.includes('naproxen') || a.includes('meloxicam') || a.includes('ketorolac')));
+        (a.includes('warfarin') && isNsaid(b)) ||
+        (b.includes('warfarin') && isNsaid(a));
       if (rule.id === 'ddi_warfarin_nsaid_ibuprofen' && matchWarfarinNsaid) return true;
+
+      const matchClopidogrelWarfarin =
+        (a.includes('clopidogrel') && b.includes('warfarin')) ||
+        (b.includes('clopidogrel') && a.includes('warfarin'));
+      if (rule.id === 'ddi_clopidogrel_warfarin' && matchClopidogrelWarfarin) return true;
+
+      const matchClopidogrelNsaid =
+        (a.includes('clopidogrel') && isNsaid(b)) ||
+        (b.includes('clopidogrel') && isNsaid(a));
+      if (rule.id === 'ddi_clopidogrel_nsaid' && matchClopidogrelNsaid) return true;
 
       const matchClopidogrelPpi =
         (a.includes('clopidogrel') && (b.includes('omeprazole') || b.includes('esomeprazole'))) ||
@@ -349,8 +381,8 @@ export class DrugInteractionService {
       if (rule.id === 'ddi_simvastatin_clarithromycin' && matchSimvastatinClarithro) return true;
 
       const matchMethotrexateNsaid =
-        (a.includes('methotrexate') && (b.includes('ibuprofen') || b.includes('naproxen') || b.includes('indomethacin') || b.includes('aspirin'))) ||
-        (b.includes('methotrexate') && (a.includes('ibuprofen') || a.includes('naproxen') || a.includes('indomethacin') || a.includes('aspirin')));
+        (a.includes('methotrexate') && (isNsaid(b) || b.includes('aspirin'))) ||
+        (b.includes('methotrexate') && (isNsaid(a) || a.includes('aspirin')));
       if (rule.id === 'ddi_methotrexate_nsaid_ibuprofen' && matchMethotrexateNsaid) return true;
 
       const matchDigoxinAmiodarone =
@@ -359,8 +391,8 @@ export class DrugInteractionService {
       if (rule.id === 'ddi_digoxin_amiodarone' && matchDigoxinAmiodarone) return true;
 
       const matchLithiumNsaid =
-        (a.includes('lithium') && (b.includes('ibuprofen') || b.includes('naproxen') || b.includes('celecoxib'))) ||
-        (b.includes('lithium') && (a.includes('ibuprofen') || a.includes('naproxen') || a.includes('celecoxib')));
+        (a.includes('lithium') && isNsaid(b)) ||
+        (b.includes('lithium') && isNsaid(a));
       if (rule.id === 'ddi_lithium_nsaid_ibuprofen' && matchLithiumNsaid) return true;
 
       const matchLithiumDiuretic =
@@ -369,9 +401,9 @@ export class DrugInteractionService {
       if (rule.id === 'ddi_lithium_hctz' && matchLithiumDiuretic) return true;
 
       const matchOpioidBenzo =
-        ((a.includes('tramadol') || a.includes('oxycodone') || a.includes('hydrocodone') || a.includes('morphine')) &&
+        ((a.includes('tramadol') || a.includes('codeine') || a.includes('oxycodone') || a.includes('hydrocodone') || a.includes('morphine')) &&
           (b.includes('alprazolam') || b.includes('clonazepam') || b.includes('diazepam') || b.includes('lorazepam'))) ||
-        ((b.includes('tramadol') || b.includes('oxycodone') || b.includes('hydrocodone') || b.includes('morphine')) &&
+        ((b.includes('tramadol') || b.includes('codeine') || b.includes('oxycodone') || b.includes('hydrocodone') || b.includes('morphine')) &&
           (a.includes('alprazolam') || a.includes('clonazepam') || a.includes('diazepam') || a.includes('lorazepam')));
       if (rule.id === 'ddi_opioid_benzodiazepine' && matchOpioidBenzo) return true;
 
@@ -384,10 +416,19 @@ export class DrugInteractionService {
       this.activeScreeningMedications.set([]);
       return;
     }
-    const cleanList = medications
-      .map((m) => m.toLowerCase().trim())
-      .filter((m) => m.length > 0);
+    const cleanList = Array.from(
+      new Set(
+        medications
+          .map((m) => normalizeDrugGenericKey(m) || m.toLowerCase().trim())
+          .filter((m) => m.length > 0)
+      )
+    );
     this.activeScreeningMedications.set(cleanList);
+  }
+
+  evaluateMedicationList(medications: string[]): MultiDrugScreeningReport {
+    this.syncWithPatientMedications(medications);
+    return this.screeningReport();
   }
 
   private capitalize(s: string): string {

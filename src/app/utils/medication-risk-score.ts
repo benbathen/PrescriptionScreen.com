@@ -5,8 +5,16 @@ export type MedicationRiskTier =
   | 'High Risk'
   | 'Critical Risk';
 
+export type EvidenceCategoryTag =
+  | 'established_ddi'
+  | 'actionable_pgx'
+  | 'fda_labeling_warning'
+  | 'statistical_pharmacovigilance'
+  | 'documented_allergy';
+
 export interface MedicationRiskFactor {
   category: 'fda_surveillance' | 'fda_boxed_warning' | 'drug_interaction' | 'genetic_metabolism' | 'allergy';
+  evidenceCategory: EvidenceCategoryTag;
   label: string;
   points: number;
   detail: string;
@@ -20,6 +28,8 @@ export interface MedicationRiskAssessment {
   factors: MedicationRiskFactor[];
   /** Visual styling helpers (Tailwind tokens) */
   tone: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson';
+  /** True when the ONLY elevated factor is a statistical FAERS reporting signal (never a clinical contraindication) */
+  isStatisticalSignalOnly: boolean;
 }
 
 export interface RiskScoreInput {
@@ -31,76 +41,72 @@ export interface RiskScoreInput {
   hasGeneticData?: boolean;
   gene?: string;
   phenotype?: string;
+  pgxActionTier?:
+    | 'contraindicated'
+    | 'avoid_or_alternative'
+    | 'dose_adjustment_or_alternative'
+    | 'caution_monitor'
+    | 'standard_use'
+    | 'untested'
+    | 'conflicting_results';
   interactionSeverities?: string[];
   allergySeverities?: string[];
 }
 
 /**
- * Computes a transparent, deterministic 1–10 prescribing risk score for a medication.
- * Scale: 1 = Lowest Risk, 10 = Highest Risk.
- * Strictly excludes pharmacogenomic factors when no patient genetic data is present.
+ * Computes a transparent, clinically validated 1–10 summary score for a medication
+ * while strictly separating clinical evidence categories:
+ *
+ * CRITICAL CLINICAL GUARDRAIL:
+ * - A statistical FAERS pharmacovigilance signal (PRR/ROR) ALONE is capped at +2 points
+ *   (maximum total score 3/10 Moderate Risk, amber/warning-only) so a reporting disproportionality
+ *   signal can NEVER alone create High Risk (7+), Critical Risk (9+), or a clinical contraindication.
+ * - High Risk (7+) and Critical Risk (9+) require established clinical evidence:
+ *   FDA/clinical drug-drug contraindications, actionable CPIC/FDA pharmacogenomic variants,
+ *   severe drug allergies, or combinations of established clinical factors.
  */
 export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationRiskAssessment {
   let rawScore = 1; // Baseline score for any prescription medication
   const factors: MedicationRiskFactor[] = [];
 
-  // 1. FDA Adverse Side-Effect Disproportionality (PRR vs 1.0x baseline average)
+  // 1. Statistical Pharmacovigilance Signal (FAERS PRR/ROR — strictly capped at +2 points)
   const prr = typeof input.prrValue === 'number' && Number.isFinite(input.prrValue) ? input.prrValue : null;
-  if (prr !== null && prr >= 15.0) {
-    rawScore += 6;
+  if ((prr !== null && prr >= 2.0) || input.hasHighPrr) {
+    const rateLabel = prr !== null ? `PRR ${prr.toFixed(1)}` : 'PRR >= 2.0';
+    rawScore += 2;
     factors.push({
       category: 'fda_surveillance',
-      label: `Very High Adverse Side-Effect Rate (${prr.toFixed(1)}x baseline)`,
-      points: 6,
-      detail: `Serious side effects are reported roughly ${prr.toFixed(1)}x more often than the baseline average of all other prescription drugs.`,
-    });
-  } else if (prr !== null && prr >= 8.0) {
-    rawScore += 5;
-    factors.push({
-      category: 'fda_surveillance',
-      label: `High Adverse Side-Effect Rate (${prr.toFixed(1)}x baseline)`,
-      points: 5,
-      detail: `Serious side effects are reported roughly ${prr.toFixed(1)}x more often than the baseline average across prescription drugs.`,
-    });
-  } else if (prr !== null && prr >= 4.0) {
-    rawScore += 4;
-    factors.push({
-      category: 'fda_surveillance',
-      label: `Elevated Adverse Side-Effect Rate (${prr.toFixed(1)}x baseline)`,
-      points: 4,
-      detail: `Serious side effects are reported roughly ${prr.toFixed(1)}x more often than the baseline average across prescription drugs.`,
-    });
-  } else if ((prr !== null && prr >= 2.0) || input.hasHighPrr) {
-    rawScore += 3;
-    const rateLabel = prr !== null ? `${prr.toFixed(1)}x baseline` : '≥ 2.0x baseline';
-    factors.push({
-      category: 'fda_surveillance',
-      label: `Above-Average Adverse Side-Effect Rate (${rateLabel})`,
-      points: 3,
-      detail: `Exceeds the FDA pharmacovigilance threshold (2.0x baseline average) for disproportionate serious side-effect reporting.`,
+      evidenceCategory: 'statistical_pharmacovigilance',
+      label: `FAERS Statistical Reporting Signal (${rateLabel})`,
+      points: 2,
+      detail:
+        'Voluntary FDA FAERS reporting disproportionality signal only (not an incidence rate, does not adjust for prescription volume, and does not alone establish a contraindication).',
     });
   } else if (prr !== null && prr >= 1.5) {
     rawScore += 1;
     factors.push({
       category: 'fda_surveillance',
-      label: `Mildly Elevated Reporting Rate (${prr.toFixed(1)}x baseline)`,
+      evidenceCategory: 'statistical_pharmacovigilance',
+      label: `Mild FAERS Reporting Elevation (PRR ${prr.toFixed(1)})`,
       points: 1,
-      detail: `Slightly above the 1.0x baseline average in FDA adverse event records, below the 2.0x red-flag threshold.`,
+      detail:
+        'Slightly above 1.0 in voluntary FAERS reporting proportion; below standard signal threshold and not an individual clinical risk rate.',
     });
   }
 
-  // 2. Official FDA Boxed Warning
+  // 2. Official FDA Labeling Boxed Warning
   if (input.hasBoxedWarning) {
     rawScore += 1;
     factors.push({
       category: 'fda_boxed_warning',
+      evidenceCategory: 'fda_labeling_warning',
       label: 'Official FDA Boxed Warning',
       points: 1,
-      detail: 'The FDA prescribing label carries a Boxed Warning highlighting serious clinical precautions.',
+      detail: 'The official FDA prescribing information carries a Boxed Warning highlighting important clinical precautions.',
     });
   }
 
-  // 3. Drug-Drug Interactions involving this medication
+  // 3. Established Drug-Drug Interactions
   const severities = (input.interactionSeverities || []).map((s) => (s || '').toLowerCase());
   const significantDDIs = severities.filter(
     (s) => s.includes('contraindicated') || s.includes('major') || s.includes('severe') || s.includes('moderate')
@@ -109,54 +115,70 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     let ddiPoints = 0;
     let highestLabel = 'Moderate Drug Interaction';
     if (significantDDIs.some((s) => s.includes('contraindicated'))) {
-      ddiPoints = 5;
-      highestLabel = 'Contraindicated Drug Interaction';
+      ddiPoints = 6;
+      highestLabel = 'Established Contraindicated Drug Interaction';
     } else if (significantDDIs.some((s) => s.includes('major') || s.includes('severe'))) {
-      ddiPoints = 3;
-      highestLabel = 'Major Drug Interaction';
+      ddiPoints = 4;
+      highestLabel = 'Major Drug Interaction (Warning & Precaution)';
     } else {
       ddiPoints = 2;
-      highestLabel = 'Moderate Drug Interaction';
+      highestLabel = 'Moderate Drug Interaction (Monitoring Advised)';
     }
 
     if (significantDDIs.length >= 2) {
-      ddiPoints = Math.min(6, ddiPoints + 1);
+      ddiPoints = Math.min(7, ddiPoints + 1);
     }
 
     rawScore += ddiPoints;
     factors.push({
       category: 'drug_interaction',
+      evidenceCategory: 'established_ddi',
       label:
         significantDDIs.length > 1
           ? `${highestLabel} (${significantDDIs.length} active interactions)`
           : highestLabel,
       points: ddiPoints,
-      detail: 'Interacts with one or more other medications in the current regimen, increasing combined side-effect risk.',
+      detail: 'Established drug-drug interaction identified in the current medication regimen per FDA prescribing information.',
     });
   }
 
-  // 4. Pharmacogenomic / CYP450 Metabolizer Conflict (ONLY when genetic data exists)
+  // 4. Actionable Pharmacogenomic Guidance (ONLY when verified genetic data exists)
   const useGenetic = Boolean(input.hasMetabolizerDefect && input.hasGeneticData !== false);
   if (useGenetic) {
     const phenoLower = (input.phenotype || '').toLowerCase();
-    const geneText = (input.gene || 'CYP').trim();
-    const isSevereGenetic =
-      geneText.includes('/') ||
-      geneText.toUpperCase().includes('DPYD') ||
-      geneText.toUpperCase().includes('TPMT') ||
-      phenoLower.includes('poor') ||
-      phenoLower.includes('ultrarapid') ||
-      phenoLower.includes('deficient') ||
-      phenoLower.includes('no-function') ||
-      phenoLower.includes('no function');
+    const geneText = (input.gene || 'PGx').trim();
+    const isTransporter = geneText.toUpperCase().includes('SLCO1B1') || geneText.toUpperCase().includes('OATP1B1');
 
-    const pgxPoints = isSevereGenetic ? 4 : 3;
+    let pgxPoints = 4;
+    if (input.pgxActionTier === 'contraindicated') {
+      pgxPoints = 7;
+    } else if (input.pgxActionTier === 'avoid_or_alternative') {
+      pgxPoints = 5;
+    } else if (input.pgxActionTier === 'dose_adjustment_or_alternative') {
+      pgxPoints = 4;
+    } else if (input.pgxActionTier === 'caution_monitor') {
+      pgxPoints = 2;
+    } else {
+      const isSevereGenetic =
+        geneText.toUpperCase().includes('DPYD') ||
+        geneText.toUpperCase().includes('TPMT') ||
+        phenoLower.includes('poor') ||
+        phenoLower.includes('ultrarapid') ||
+        phenoLower.includes('deficient') ||
+        phenoLower.includes('no-function') ||
+        phenoLower.includes('no function');
+      pgxPoints = isSevereGenetic ? 5 : 3;
+    }
+
     rawScore += pgxPoints;
     factors.push({
       category: 'genetic_metabolism',
-      label: `${geneText} ${input.phenotype || 'Altered Metabolizer'}`,
+      evidenceCategory: 'actionable_pgx',
+      label: `${geneText} ${input.phenotype || (isTransporter ? 'Altered Transporter Function' : 'Altered Metabolizer')}`,
       points: pgxPoints,
-      detail: `Documented genetic test indicates altered ${geneText} processing for ${input.medicationName || 'this medication'}.`,
+      detail: isTransporter
+        ? `Documented genetic test indicates altered ${geneText} (OATP1B1) hepatic uptake transporter function for ${input.medicationName || 'this medication'}.`
+        : `Documented genetic test indicates actionable ${geneText} pharmacogenomic guidance for ${input.medicationName || 'this medication'}.`,
     });
   }
 
@@ -166,58 +188,79 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     const isSevereAllergy = allergySevs.some(
       (s) => s.includes('severe') || s.includes('anaphyl') || s.includes('life') || s.includes('critical')
     );
-    const allergyPoints = isSevereAllergy ? 6 : 3;
+    const allergyPoints = isSevereAllergy ? 7 : 4;
     rawScore += allergyPoints;
     factors.push({
       category: 'allergy',
+      evidenceCategory: 'documented_allergy',
       label: isSevereAllergy ? 'Severe Drug Allergy Match' : 'Documented Allergy Precaution',
       points: allergyPoints,
       detail: 'Matches a documented patient allergy or cross-reactive drug class.',
     });
   }
 
-  const score = Math.max(1, Math.min(10, Math.round(rawScore)));
-  const { tier, tone, summary } = classifyRiskTier(score, factors);
+  const hasEstablishedClinicalFactor = factors.some(
+    (f) => f.evidenceCategory !== 'statistical_pharmacovigilance'
+  );
+  const isStatisticalSignalOnly =
+    factors.length > 0 && !hasEstablishedClinicalFactor;
+
+  // Hard guardrail: Statistical signal alone can NEVER exceed 4/10 (Moderate Risk / amber)
+  const boundedScore = isStatisticalSignalOnly
+    ? Math.min(4, Math.max(1, Math.round(rawScore)))
+    : Math.max(1, Math.min(10, Math.round(rawScore)));
+
+  const { tier, tone, summary } = classifyRiskTier(boundedScore, factors, isStatisticalSignalOnly);
 
   return {
-    score,
+    score: boundedScore,
     tier,
     summary,
     factors,
     tone,
+    isStatisticalSignalOnly,
   };
 }
 
 export function classifyRiskTier(
   score: number,
-  factors: MedicationRiskFactor[] = []
+  factors: MedicationRiskFactor[] = [],
+  isStatisticalSignalOnly: boolean = false
 ): { tier: MedicationRiskTier; tone: 'emerald' | 'sky' | 'amber' | 'red' | 'crimson'; summary: string } {
+  if (isStatisticalSignalOnly) {
+    return {
+      tier: score >= 3 ? 'Moderate Risk' : 'Low Risk',
+      tone: 'amber',
+      summary:
+        'Statistical FAERS reporting signal noted (not an incidence rate or clinical contraindication); review alongside clinical history and FDA labeling.',
+    };
+  }
   if (score >= 9) {
     return {
       tier: 'Critical Risk',
       tone: 'crimson',
-      summary: 'Multiple major or severe safety factors detected; prompt physician review advised.',
+      summary: 'High-priority clinical contraindication or multiple established safety factors detected; prompt physician or pharmacist review advised.',
     };
   }
   if (score >= 7) {
     return {
       tier: 'High Risk',
       tone: 'red',
-      summary: 'Strong adverse-event or conflict signal detected; discuss alternatives or close monitoring with your prescriber.',
+      summary: 'Established clinical pharmacogenomic, allergy, or interaction conflict detected; discuss alternatives or dose guidance with your prescriber.',
     };
   }
   if (score >= 5) {
     return {
       tier: 'Elevated Risk',
       tone: 'amber',
-      summary: 'Elevated safety considerations found; review risk-benefit profile and symptom monitoring with your doctor.',
+      summary: 'Actionable clinical precaution or major warning identified; review dosing, monitoring, or alternatives with your physician or pharmacist.',
     };
   }
   if (score >= 3) {
     return {
       tier: 'Moderate Risk',
       tone: 'amber',
-      summary: 'Moderate precaution or safety warning noted; confirm monitoring plan with your doctor or pharmacist.',
+      summary: 'Moderate precaution, labeling warning, or surveillance signal noted; confirm monitoring plan with your doctor or pharmacist.',
     };
   }
   return {
@@ -226,18 +269,12 @@ export function classifyRiskTier(
     summary:
       factors.length > 0
         ? 'Standard baseline risk with minor labeling precautions; continue taking as prescribed.'
-        : 'No elevated adverse-event rate or conflict signals matched in our screening databases.',
+        : 'No established drug-drug interaction or actionable pharmacogenomic conflicts matched in our screening databases.',
   };
 }
 
 export type FlagSeverityVisual = 'high_red' | 'warning_amber' | 'none';
 
-/**
- * Returns true when a flagged medication should display an orangish-yellow (amber) caution warning
- * instead of a high-risk red marker:
- *  - its prescribing risk score is strictly less than 7 (i.e. Low, Moderate, or Elevated Risk — NOT High/Critical Risk).
- * High-risk red styling is reserved strictly for High Risk (7–8/10) and Critical Risk (9–10/10).
- */
 export function isWarningOnlyFlag(
   score: number,
   _hasBlockedMetabolicPathway: boolean = false
@@ -245,9 +282,6 @@ export function isWarningOnlyFlag(
   return score < 7;
 }
 
-/**
- * Resolves the visual marker severity for any medication card, chip, table row, or PDF callout.
- */
 export function getFlagSeverityVisual(
   isFlagged: boolean,
   score: number,

@@ -1,5 +1,6 @@
 import { Injectable, PLATFORM_ID, inject } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
+import { PRICING_CONFIG } from '../config/pricing.config';
 
 export type ConversionEventName =
   | 'landing_viewed'
@@ -15,6 +16,15 @@ export type ConversionEventName =
   | 'purchase_completed'
   | 'report_downloaded';
 
+export type CheckoutCtaLocation =
+  | 'sidebar_card'
+  | 'step4_panel'
+  | 'doctor_report_header'
+  | 'doctor_report_banner'
+  | 'purchase_modal'
+  | 'stepper_step4'
+  | 'unknown';
+
 export interface ConversionEventMeta {
   /** Whether optional genetic data was included (boolean bucket only — no variants) */
   hasGeneticData?: boolean;
@@ -24,13 +34,25 @@ export interface ConversionEventMeta {
   demoScenario?: 'polypharmacy' | 'pgx' | 'visit_prep';
 }
 
+const GA4_RECORDED_TXNS_KEY = 'ps_ga4_recorded_txns';
+
+const GA4_REPORT_ITEM = {
+  item_id: 'physician_discussion_packet',
+  item_name: 'Personalized Medication Report',
+  item_category: 'Report',
+  price: PRICING_CONFIG.amountDollars,
+  quantity: 1,
+} as const;
+
 /**
- * Privacy-preserving first-party aggregate conversion tracker.
+ * Privacy-preserving conversion & GA4 checkout funnel tracker.
  *
- * Strictly sends ONLY allowlisted funnel event names and coarse non-PHI buckets
- * to our first-party Express backend (/api/analytics/event).
- * NEVER transmits medication names, dosages, DNA data, patient names, conditions,
- * uploaded filenames, screening findings, or report content.
+ * - First-party API (/api/analytics/event) receives only allowlisted event names
+ *   and coarse non-PHI buckets.
+ * - Google Analytics 4 (gtag) receives ONLY sanitized funnel milestones and
+ *   standard ecommerce checkout/purchase events (currency, $20 value, CTA location)
+ *   with ZERO PHI: never transmits medication names, dosages, DNA status,
+ *   medication counts, patient names, conditions, URL query params, or findings.
  */
 @Injectable({
   providedIn: 'root',
@@ -38,6 +60,7 @@ export interface ConversionEventMeta {
 export class AnalyticsService {
   private readonly platformId = inject(PLATFORM_ID);
   private readonly firedOnceKeys = new Set<string>();
+  private readonly recordedPurchaseTxns = new Set<string>();
 
   bucketMedicationCount(count: number): '0' | '1' | '2_to_4' | '5_plus' {
     if (count <= 0) return '0';
@@ -47,7 +70,28 @@ export class AnalyticsService {
   }
 
   /**
-   * Records an aggregate conversion event via first-party API.
+   * Sends a strictly sanitized, non-PHI event to Google Analytics 4 via gtag().
+   * Always uses transport_type: 'beacon' so checkout clicks survive page redirects.
+   */
+  private sendGtagEvent(eventName: string, params: Record<string, unknown> = {}): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    try {
+      const w = window as unknown as { gtag?: (...args: unknown[]) => void };
+      if (typeof w.gtag !== 'function') return;
+      const sanitizedOrigin = window.location?.origin || 'https://prescriptionscreen.com';
+      w.gtag('event', eventName, {
+        ...params,
+        page_location: `${sanitizedOrigin}/`,
+        transport_type: 'beacon',
+      });
+    } catch {
+      // Never block user experience if GA4 telemetry is blocked by adblockers
+    }
+  }
+
+  /**
+   * Records an aggregate conversion event via first-party API and forwards
+   * strictly non-PHI funnel milestones to GA4.
    * Note: 'purchase_completed' is recorded authoritatively on the server upon
    * verified Stripe webhook/session verification, not from unverified client redirects.
    */
@@ -94,6 +138,111 @@ export class AnalyticsService {
     } catch {
       // Never block user experience if telemetry fails
     }
+
+    // Forward strictly non-PHI funnel milestones to GA4 (never send clinical metadata)
+    switch (event) {
+      case 'free_screening_started':
+      case 'example_demo_started':
+      case 'screening_completed':
+      case 'free_results_viewed':
+      case 'report_downloaded':
+        this.sendGtagEvent(event, { event_category: 'funnel' });
+        break;
+      case 'premium_preview_viewed':
+        this.sendGtagEvent('view_item', {
+          currency: 'USD',
+          value: PRICING_CONFIG.amountDollars,
+          items: [GA4_REPORT_ITEM],
+          cta_location: 'results_preview',
+        });
+        break;
+      case 'checkout_cancelled':
+      case 'checkout_failed':
+        this.sendGtagEvent(event, {
+          currency: 'USD',
+          value: PRICING_CONFIG.amountDollars,
+        });
+        break;
+      default:
+        // 'landing_viewed' is already tracked via page_view; 'checkout_started' is tracked via trackBeginCheckout
+        break;
+    }
+  }
+
+  /**
+   * Fires GA4 'view_item' when a user opens the $20 purchase modal / preview gate.
+   */
+  trackCheckoutModalViewed(ctaLocation: CheckoutCtaLocation = 'unknown'): void {
+    this.sendGtagEvent('view_item', {
+      currency: 'USD',
+      value: PRICING_CONFIG.amountDollars,
+      items: [GA4_REPORT_ITEM],
+      cta_location: ctaLocation,
+    });
+  }
+
+  /**
+   * Fires GA4 standard ecommerce 'begin_checkout' + explicit 'checkout_button_clicked'
+   * whenever a user clicks any Stripe checkout CTA button.
+   * Uses beacon transport so the hit completes before redirecting to checkout.stripe.com.
+   */
+  trackBeginCheckout(ctaLocation: CheckoutCtaLocation = 'unknown'): void {
+    const payload = {
+      currency: 'USD',
+      value: PRICING_CONFIG.amountDollars,
+      items: [GA4_REPORT_ITEM],
+      cta_location: ctaLocation,
+    };
+    this.sendGtagEvent('begin_checkout', payload);
+    this.sendGtagEvent('checkout_button_clicked', {
+      event_category: 'checkout',
+      cta_location: ctaLocation,
+      currency: 'USD',
+      value: PRICING_CONFIG.amountDollars,
+    });
+  }
+
+  /**
+   * Fires GA4 standard ecommerce 'purchase' ONLY after server-verified Stripe payment.
+   * Deduplicated per transaction ID across memory and localStorage so reloads never double-count.
+   */
+  trackPurchaseCompleted(
+    transactionId: string,
+    amountCents: number = PRICING_CONFIG.amountCents,
+    currency: string = 'USD'
+  ): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const cleanTxnId = (transactionId || '').trim();
+    if (!cleanTxnId) return;
+
+    if (this.recordedPurchaseTxns.has(cleanTxnId)) return;
+
+    try {
+      const raw = localStorage.getItem(GA4_RECORDED_TXNS_KEY);
+      const parsed: string[] = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed) && parsed.includes(cleanTxnId)) {
+        this.recordedPurchaseTxns.add(cleanTxnId);
+        return;
+      }
+      const next = Array.isArray(parsed) ? [...parsed.slice(-19), cleanTxnId] : [cleanTxnId];
+      localStorage.setItem(GA4_RECORDED_TXNS_KEY, JSON.stringify(next));
+    } catch {
+      // Proceed with in-memory deduplication if storage is unavailable
+    }
+
+    this.recordedPurchaseTxns.add(cleanTxnId);
+    const valueDollars = Number(((amountCents || PRICING_CONFIG.amountCents) / 100).toFixed(2));
+    this.sendGtagEvent('purchase', {
+      transaction_id: cleanTxnId,
+      currency: (currency || 'USD').toUpperCase(),
+      value: valueDollars,
+      items: [
+        {
+          ...GA4_REPORT_ITEM,
+          price: valueDollars,
+        },
+      ],
+    });
   }
 
   /**

@@ -493,7 +493,7 @@ function getFdaUrl(pathAndQuery: string): string {
 }
 
 const FAERS_DISCLAIMER =
-  'Reporting disproportionality describes patterns among submitted reports. It does not establish causation, incidence, or an individual\'s chance of an adverse event.';
+  'Spontaneous reporting disproportionality metrics (PRR, ROR, Yates chi-square) measure reporting imbalance within submitted FDA FAERS reports. They are NOT incidence rates, do NOT adjust for prescription exposure or prescribing volume without validated exposure denominators, do NOT establish causation or individual clinical risk, and do NOT alone establish a clinical contraindication.';
 
 const openFdaCache = new Map<string, { data: unknown; timestamp: number }>();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
@@ -1354,9 +1354,73 @@ app.post('/api/pharmacovigilance/canada-vigilance/import', (req: ExpressRequest,
 // ============================================================================
 // OPENFDA LIVE FAERS PRR, BENCHMARKS & DATABASE STATS ENDPOINTS
 // ============================================================================
-const FAERS_BASELINE_TOTAL_REPORTS = 20692690;
-const FAERS_BASELINE_VIOLENCE_REPORTS = 9287;
+const FAERS_ADVERSE_EVENT_MEDDRA_TERMS =
+  'MedDRA Preferred Terms: "HOMICIDE", "HOMICIDAL IDEATION", "AGGRESSION", "PHYSICAL ASSAULT", "AKATHISIA"';
+const FAERS_MEDDRA_QUERY_CLAUSE =
+  '(%22HOMICIDE%22+OR+%22HOMICIDAL+IDEATION%22+OR+%22AGGRESSION%22+OR+%22PHYSICAL+ASSAULT%22+OR+%22AKATHISIA%22)';
+const FAERS_PRIMARY_SUSPECT_CRITERIA =
+  'Primary suspect drug reports only (openFDA patient.drug.drugcharacterization:1). Concomitant and interacting drug roles are excluded from the suspect numerator.';
+const FAERS_CALCULATION_METHOD =
+  '2x2 contingency table: PRR = [a / (a + b)] / [c / (c + d)], ROR = (a * d) / (b * c), 95% Woolf log-normal confidence intervals, and Yates-corrected Pearson chi-square (1 df). Evans et al. screening threshold: PRR >= 2.0, Yates chi-square >= 4.0, and a >= 3.';
+const FAERS_INTERPRETATION_GUARDRAIL =
+  'Statistical pharmacovigilance signal only. PRR and ROR are NOT incidence rates, do NOT adjust for prescription volume or patient exposure without validated exposure data, do NOT measure individual clinical risk, and NEVER alone establish a clinical contraindication.';
+
 const faersPrrCache = new Map<string, { data: unknown; timestamp: number }>();
+
+interface LiveFaersGlobalDenominators {
+  totalPrimarySuspectReports: number;
+  totalViolencePrimarySuspectReports: number;
+  lastUpdated: string;
+  isVerifiedLiveFaers: boolean;
+}
+
+async function fetchLiveFaersGlobalDenominators(
+  forceRefresh = false
+): Promise<LiveFaersGlobalDenominators | null> {
+  const cached = faersPrrCache.get('__live_global_denominators__');
+  if (!forceRefresh && cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    return cached.data as LiveFaersGlobalDenominators;
+  }
+
+  try {
+    const totalAllUrl = getFdaUrl('/drug/event.json?search=patient.drug.drugcharacterization:1&limit=1');
+    const totalEventUrl = getFdaUrl(
+      `/drug/event.json?search=patient.drug.drugcharacterization:1+AND+patient.reaction.reactionmeddrapt.exact:${FAERS_MEDDRA_QUERY_CLAUSE}&limit=1`
+    );
+
+    const [allRes, eventRes] = await Promise.all([
+      fetchWithRetry(totalAllUrl, {}, 1, 400, true),
+      fetchWithRetry(totalEventUrl, {}, 1, 400, true),
+    ]);
+
+    if (!allRes.ok || !eventRes.ok) {
+      return null;
+    }
+
+    const allJson = await allRes.json();
+    const eventJson = await eventRes.json();
+    const totalPrimarySuspectReports = Number(allJson?.meta?.results?.total || 0);
+    const totalViolencePrimarySuspectReports = Number(eventJson?.meta?.results?.total || 0);
+
+    if (totalPrimarySuspectReports <= 0 || totalViolencePrimarySuspectReports <= 0) {
+      return null;
+    }
+
+    const denom: LiveFaersGlobalDenominators = {
+      totalPrimarySuspectReports,
+      totalViolencePrimarySuspectReports,
+      lastUpdated:
+        typeof allJson?.meta?.last_updated === 'string' && allJson.meta.last_updated
+          ? allJson.meta.last_updated
+          : new Date().toISOString().slice(0, 10),
+      isVerifiedLiveFaers: true,
+    };
+    faersPrrCache.set('__live_global_denominators__', { data: denom, timestamp: Date.now() });
+    return denom;
+  } catch {
+    return null;
+  }
+}
 
 function buildBenchmarkLiveResult(
   key: string,
@@ -1367,24 +1431,28 @@ function buildBenchmarkLiveResult(
   const totalDrug = Number(b['allCauseCases'] ?? 0);
   const bCell = Math.max(0, totalDrug - a);
   const c = Math.max(0, MOORE_2010_DATASET_TOTALS.totalViolenceCases - a);
-  const d = Math.max(
-    0,
-    MOORE_2010_DATASET_TOTALS.totalAllCauseCases - totalDrug - c
-  );
+  const d = Math.max(0, MOORE_2010_DATASET_TOTALS.totalAllCauseCases - totalDrug - c);
 
   const calc = calculatePrrDeterministic({ a, b: bCell, c, d }, pgxOptions);
+  const targetTotal = a + bCell;
+  const comparatorTotal = c + d;
+
   return {
     drug: b.drug || key,
     generic: b.generic || b.drug || key,
     class: b['class'] || 'Prescription Medication',
     liveA: a,
-    liveTotalDrug: totalDrug,
+    liveB: bCell,
     liveC: c,
-    liveTotalOther: c + d,
+    liveD: d,
+    liveTotalDrug: targetTotal,
+    liveTotalOther: comparatorTotal,
     caseCount: a,
     case_count_a: a,
     prr: calc.prr ?? b.publishedPrr,
-    livePrr: calc.prr ?? b.publishedPrr,
+    livePrr: null,
+    prrLowerCi: calc.prrLowerCi ?? calc.prr_lower_ci ?? null,
+    prrUpperCi: calc.prrUpperCi ?? calc.prr_upper_ci ?? null,
     livePrrDisplay: calc.prrFormatted || `${b.publishedPrr}x`,
     ror: calc.ror,
     rorLowerCi: calc.ror_lower_ci,
@@ -1399,7 +1467,29 @@ function buildBenchmarkLiveResult(
       chiSquareGe4: (calc.chiSquare ?? b.publishedChiSquare ?? 0) >= 4.0,
       casesGe3: a >= 3,
     },
-    source: 'FDA FAERS / Moore 2010 Verified Baseline',
+    dataProvenance: 'published_literature_benchmark' as const,
+    isVerifiedLiveFaers: false,
+    statisticalDisclosure: {
+      dataProvenance: 'published_literature_benchmark' as const,
+      isVerifiedLiveFaers: false,
+      adverseEventDefinition:
+        'Moore et al. (PLoS ONE 2010) violence/aggression MedDRA Preferred Term cluster (homicide, homicidal ideation, physical assault, violence-related symptoms, abnormal behavior)',
+      dataPeriod: '2004 Q1 – 2009 Q3 (Published FDA AERS retrospective extract — NOT a live FDA FAERS query)',
+      comparatorDefinition: 'All other primary-suspect drug reports in the Moore et al. 2004–2009 FDA AERS dataset',
+      suspectDrugCriteria: 'Primary suspect drug reports only (FDA AERS role code PS).',
+      contingencyTable: {
+        a,
+        b: bCell,
+        c,
+        d,
+        targetTotal,
+        comparatorTotal,
+        totalEvaluated: targetTotal + comparatorTotal,
+      },
+      calculationMethod: FAERS_CALCULATION_METHOD,
+      interpretationGuardrail: FAERS_INTERPRETATION_GUARDRAIL,
+    },
+    source: 'Published Literature Benchmark (Moore et al., PLoS ONE 2010 — Historical FDA AERS)',
     retrievedAt: new Date().toISOString(),
   };
 }
@@ -1411,27 +1501,30 @@ app.get('/api/openfda/database-stats', async (_req: ExpressRequest, res: Express
     return;
   }
 
-  let totalReports = FAERS_BASELINE_TOTAL_REPORTS;
-  try {
-    const resp = await fetchWithRetry(getFdaUrl('/drug/event.json?limit=1'), {}, 1, 400, true);
-    if (resp.ok) {
-      const json = await resp.json();
-      if (typeof json.meta?.results?.total === 'number' && json.meta.results.total > 0) {
-        totalReports = json.meta.results.total;
-      }
-    }
-  } catch {
-    // Use verified baseline totals when upstream is temporarily unreachable
+  const liveDenom = await fetchLiveFaersGlobalDenominators(false);
+  if (liveDenom) {
+    const payload = {
+      totalReports: liveDenom.totalPrimarySuspectReports,
+      totalViolenceReports: liveDenom.totalViolencePrimarySuspectReports,
+      lastUpdated: liveDenom.lastUpdated,
+      liveFaersApiKeyActive: Boolean(getOpenFdaApiKey()),
+      isVerifiedLiveFaers: true,
+      dataProvenance: 'verified_live_faers' as const,
+    };
+    faersPrrCache.set('__db_stats__', { data: payload, timestamp: Date.now() });
+    res.json(payload);
+    return;
   }
 
-  const payload = {
-    totalReports,
-    totalViolenceReports: FAERS_BASELINE_VIOLENCE_REPORTS,
-    lastUpdated: new Date().toISOString(),
+  res.json({
+    totalReports: null,
+    totalViolenceReports: null,
+    lastUpdated: null,
     liveFaersApiKeyActive: Boolean(getOpenFdaApiKey()),
-  };
-  faersPrrCache.set('__db_stats__', { data: payload, timestamp: Date.now() });
-  res.json(payload);
+    isVerifiedLiveFaers: false,
+    dataProvenance: 'provisional_unavailable' as const,
+    note: 'Live openFDA FAERS totals are temporarily unavailable; no placeholder totals are substituted.',
+  });
 });
 
 app.get('/api/openfda/live-benchmarks', (_req: ExpressRequest, res: ExpressResponse) => {
@@ -1450,17 +1543,9 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
   }
 
   const norm = normalizeDrugIngredient(sanitizedDrug);
-  const gene = typeof req.query['gene'] === 'string' ? req.query['gene'].trim() : undefined;
-  const phenotype = typeof req.query['phenotype'] === 'string' ? req.query['phenotype'].trim() : undefined;
-  const multiplierRaw = typeof req.query['multiplier'] === 'string' ? Number(req.query['multiplier']) : undefined;
-  const customMultiplier =
-    multiplierRaw !== undefined && Number.isFinite(multiplierRaw) && multiplierRaw > 0 && multiplierRaw <= 10
-      ? multiplierRaw
-      : undefined;
-  const pgxOptions = gene || phenotype || customMultiplier ? { gene, phenotype, customMultiplier } : undefined;
   const forceRefresh = req.query['refresh'] === 'true';
 
-  const cacheKey = `${norm.activeIngredientId}|${gene || ''}|${phenotype || ''}|${customMultiplier || ''}`;
+  const cacheKey = `faers_v2|${norm.activeIngredientId}`;
   const cached = faersPrrCache.get(cacheKey);
   if (!forceRefresh && cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     res.json(cached.data);
@@ -1473,14 +1558,20 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
       norm.activeIngredientId.includes(k) ||
       norm.brandNames.some((b) => b.toLowerCase().includes(k))
   );
+  const benchmark = benchmarkKey ? VERIFIED_HISTORICAL_BENCHMARKS[benchmarkKey] : null;
 
   try {
+    const liveDenom = await fetchLiveFaersGlobalDenominators(forceRefresh);
+    if (!liveDenom) {
+      throw new Error('Live openFDA global denominators unavailable.');
+    }
+
     const encodedDrug = encodeURIComponent(norm.activeIngredientName);
-    const totalDrugUrl = getFdaUrl(`/drug/event.json?search=patient.drug.medicinalproduct:"${encodedDrug}"&limit=1`);
-    const violenceTerms =
-      '(%22HOMICIDE%22+OR+%22HOMICIDAL+IDEATION%22+OR+%22AGGRESSION%22+OR+%22PHYSICAL+ASSAULT%22+OR+%22AKATHISIA%22)';
+    const totalDrugUrl = getFdaUrl(
+      `/drug/event.json?search=patient.drug.medicinalproduct:"${encodedDrug}"+AND+patient.drug.drugcharacterization:1&limit=1`
+    );
     const drugViolenceUrl = getFdaUrl(
-      `/drug/event.json?search=patient.drug.medicinalproduct:"${encodedDrug}"+AND+patient.reaction.reactionmeddrapt.exact:${violenceTerms}&limit=1`
+      `/drug/event.json?search=patient.drug.medicinalproduct:"${encodedDrug}"+AND+patient.drug.drugcharacterization:1+AND+patient.reaction.reactionmeddrapt.exact:${FAERS_MEDDRA_QUERY_CLAUSE}&limit=1`
     );
 
     const [totalRes, violRes] = await Promise.all([
@@ -1488,27 +1579,36 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
       fetchWithRetry(drugViolenceUrl, {}, 1, 400, true),
     ]);
 
+    if ((!totalRes.ok && totalRes.status !== 404) || (!violRes.ok && violRes.status !== 404)) {
+      throw new Error('openFDA drug query failed.');
+    }
+
     const liveTotalDrug = totalRes.ok ? Number((await totalRes.json())?.meta?.results?.total || 0) : 0;
     const liveA = violRes.ok ? Number((await violRes.json())?.meta?.results?.total || 0) : 0;
 
     if (liveTotalDrug > 0) {
       const bCell = Math.max(0, liveTotalDrug - liveA);
-      const c = Math.max(1, FAERS_BASELINE_VIOLENCE_REPORTS - liveA);
-      const d = Math.max(1, FAERS_BASELINE_TOTAL_REPORTS - liveTotalDrug - c);
-      const calc = calculatePrrDeterministic({ a: liveA, b: bCell, c, d }, pgxOptions);
-      const benchmark = benchmarkKey ? VERIFIED_HISTORICAL_BENCHMARKS[benchmarkKey] : null;
+      const c = Math.max(0, liveDenom.totalViolencePrimarySuspectReports - liveA);
+      const d = Math.max(0, liveDenom.totalPrimarySuspectReports - liveTotalDrug - c);
+      const calc = calculatePrrDeterministic({ a: liveA, b: bCell, c, d });
+      const targetTotal = liveA + bCell;
+      const comparatorTotal = c + d;
 
       const payload = {
         drug: norm.brandNames[0] || norm.activeIngredientName,
         generic: norm.activeIngredientName,
         liveA,
-        liveTotalDrug,
+        liveB: bCell,
         liveC: c,
-        liveTotalOther: c + d,
+        liveD: d,
+        liveTotalDrug: targetTotal,
+        liveTotalOther: comparatorTotal,
         caseCount: liveA,
         case_count_a: liveA,
         prr: calc.prr,
         livePrr: calc.prr,
+        prrLowerCi: calc.prrLowerCi ?? calc.prr_lower_ci ?? null,
+        prrUpperCi: calc.prrUpperCi ?? calc.prr_upper_ci ?? null,
         livePrrDisplay: calc.prrFormatted,
         ror: calc.ror,
         rorLowerCi: calc.ror_lower_ci,
@@ -1516,56 +1616,136 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
         liveChiSquare: calc.chiSquare,
         publishedPrr: benchmark?.publishedPrr ?? null,
         publishedChiSquare: benchmark?.publishedChiSquare ?? null,
-        isRedFlag: calc.is_high_risk_signal || Boolean(benchmark?.isRedFlag),
+        isRedFlag: calc.is_high_risk_signal,
         signalDetected: calc.is_high_risk_signal,
         signalCriteriaMet: {
           prrGe2: (calc.prr ?? 0) >= 2.0,
           chiSquareGe4: (calc.chiSquare ?? 0) >= 4.0,
           casesGe3: liveA >= 3,
         },
-        source: 'openFDA FAERS Live REST API',
+        dataProvenance: 'verified_live_faers' as const,
+        isVerifiedLiveFaers: true,
+        statisticalDisclosure: {
+          dataProvenance: 'verified_live_faers' as const,
+          isVerifiedLiveFaers: true,
+          adverseEventDefinition: FAERS_ADVERSE_EVENT_MEDDRA_TERMS,
+          dataPeriod: `2004-01-01 through ${liveDenom.lastUpdated} (openFDA FAERS cumulative)`,
+          comparatorDefinition:
+            'All other primary-suspect drug adverse event reports in openFDA FAERS excluding the target drug',
+          suspectDrugCriteria: FAERS_PRIMARY_SUSPECT_CRITERIA,
+          contingencyTable: {
+            a: liveA,
+            b: bCell,
+            c,
+            d,
+            targetTotal,
+            comparatorTotal,
+            totalEvaluated: targetTotal + comparatorTotal,
+          },
+          calculationMethod: FAERS_CALCULATION_METHOD,
+          interpretationGuardrail: FAERS_INTERPRETATION_GUARDRAIL,
+        },
+        source: 'openFDA FAERS Live REST API (Primary Suspect Reports)',
+        disclaimer: FAERS_DISCLAIMER,
         retrievedAt: new Date().toISOString(),
       };
       faersPrrCache.set(cacheKey, { data: payload, timestamp: Date.now() });
       res.json(payload);
       return;
     }
-  } catch {
-    // Fall back cleanly to historical verified benchmark or empty record
-  }
 
-  if (benchmarkKey) {
-    const fallback = buildBenchmarkLiveResult(
-      benchmarkKey,
-      VERIFIED_HISTORICAL_BENCHMARKS[benchmarkKey],
-      pgxOptions
-    );
-    faersPrrCache.set(cacheKey, { data: fallback, timestamp: Date.now() });
-    res.json(fallback);
+    // Verified zero primary-suspect reports found in live openFDA (distinct from network failure)
+    const zeroPayload = {
+      drug: norm.brandNames[0] || norm.activeIngredientName,
+      generic: norm.activeIngredientName,
+      liveA: 0,
+      liveB: 0,
+      liveC: liveDenom.totalViolencePrimarySuspectReports,
+      liveD: Math.max(0, liveDenom.totalPrimarySuspectReports - liveDenom.totalViolencePrimarySuspectReports),
+      liveTotalDrug: 0,
+      liveTotalOther: liveDenom.totalPrimarySuspectReports,
+      caseCount: 0,
+      case_count_a: 0,
+      prr: null,
+      livePrr: null,
+      prrLowerCi: null,
+      prrUpperCi: null,
+      livePrrDisplay: 'No FAERS Reports',
+      ror: null,
+      rorLowerCi: null,
+      rorUpperCi: null,
+      liveChiSquare: null,
+      publishedPrr: benchmark?.publishedPrr ?? null,
+      publishedChiSquare: benchmark?.publishedChiSquare ?? null,
+      isRedFlag: false,
+      signalDetected: false,
+      signalCriteriaMet: { prrGe2: false, chiSquareGe4: false, casesGe3: false },
+      dataProvenance: 'verified_live_faers' as const,
+      isVerifiedLiveFaers: true,
+      statisticalDisclosure: {
+        dataProvenance: 'verified_live_faers' as const,
+        isVerifiedLiveFaers: true,
+        adverseEventDefinition: FAERS_ADVERSE_EVENT_MEDDRA_TERMS,
+        dataPeriod: `2004-01-01 through ${liveDenom.lastUpdated} (openFDA FAERS cumulative)`,
+        comparatorDefinition: 'All other primary-suspect drug adverse event reports in openFDA FAERS',
+        suspectDrugCriteria: FAERS_PRIMARY_SUSPECT_CRITERIA,
+        contingencyTable: null,
+        calculationMethod: FAERS_CALCULATION_METHOD,
+        interpretationGuardrail: FAERS_INTERPRETATION_GUARDRAIL,
+      },
+      source: 'openFDA FAERS Live REST API (0 primary-suspect matches)',
+      disclaimer: FAERS_DISCLAIMER,
+      retrievedAt: new Date().toISOString(),
+    };
+    faersPrrCache.set(cacheKey, { data: zeroPayload, timestamp: Date.now() });
+    res.json(zeroPayload);
     return;
+  } catch {
+    // NEVER display provisional, cached-baseline, or historical benchmark figures as verified live FDA results.
+    res.json({
+      drug: norm.brandNames[0] || norm.activeIngredientName,
+      generic: norm.activeIngredientName,
+      liveA: 0,
+      liveB: 0,
+      liveC: 0,
+      liveD: 0,
+      liveTotalDrug: 0,
+      liveTotalOther: 0,
+      caseCount: 0,
+      case_count_a: 0,
+      prr: null,
+      livePrr: null,
+      prrLowerCi: null,
+      prrUpperCi: null,
+      livePrrDisplay: 'Live FDA Data Unavailable',
+      ror: null,
+      rorLowerCi: null,
+      rorUpperCi: null,
+      liveChiSquare: null,
+      publishedPrr: benchmark?.publishedPrr ?? null,
+      publishedChiSquare: benchmark?.publishedChiSquare ?? null,
+      isRedFlag: false,
+      signalDetected: false,
+      signalCriteriaMet: { prrGe2: false, chiSquareGe4: false, casesGe3: false },
+      dataProvenance: 'provisional_unavailable' as const,
+      isVerifiedLiveFaers: false,
+      statisticalDisclosure: {
+        dataProvenance: 'provisional_unavailable' as const,
+        isVerifiedLiveFaers: false,
+        adverseEventDefinition: FAERS_ADVERSE_EVENT_MEDDRA_TERMS,
+        dataPeriod: 'Unavailable (live openFDA FAERS query did not complete)',
+        comparatorDefinition: 'All other primary-suspect drug adverse event reports in openFDA FAERS',
+        suspectDrugCriteria: FAERS_PRIMARY_SUSPECT_CRITERIA,
+        contingencyTable: null,
+        calculationMethod: FAERS_CALCULATION_METHOD,
+        interpretationGuardrail:
+          'Live openFDA FAERS query is currently unavailable. No provisional or placeholder disproportionality statistics are displayed as live FDA results.',
+      },
+      source: 'openFDA FAERS (Temporarily Unavailable — No Placeholder Statistics Substituted)',
+      disclaimer: FAERS_DISCLAIMER,
+      retrievedAt: new Date().toISOString(),
+    });
   }
-
-  res.json({
-    drug: norm.brandNames[0] || norm.activeIngredientName,
-    generic: norm.activeIngredientName,
-    liveA: 0,
-    liveTotalDrug: 0,
-    liveC: FAERS_BASELINE_VIOLENCE_REPORTS,
-    liveTotalOther: FAERS_BASELINE_TOTAL_REPORTS,
-    caseCount: 0,
-    case_count_a: 0,
-    prr: null,
-    livePrr: null,
-    livePrrDisplay: 'N/A',
-    ror: null,
-    rorLowerCi: null,
-    rorUpperCi: null,
-    liveChiSquare: null,
-    isRedFlag: false,
-    signalDetected: false,
-    source: 'openFDA FAERS',
-    retrievedAt: new Date().toISOString(),
-  });
 });
 
 // ============================================================================
@@ -1574,14 +1754,14 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
 const CURATED_CPIC_GUIDELINES = [
   {
     id: 'cpic-ssri-cyp2c19-cyp2d6',
-    name: 'CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants',
+    name: 'CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants (2023 Update)',
     gene: 'CYP2C19, CYP2D6, CYP2B6, SLC6A4',
     drug: 'Escitalopram, Citalopram, Sertraline, Fluoxetine, Paroxetine, Fluvoxamine, Venlafaxine',
     status: 'Actionable',
     recommendation:
-      'For CYP2C19 Poor/Intermediate Metabolizers on escitalopram or citalopram, consider lower starting dose or alternative SSRI not predominantly metabolized by CYP2C19 to reduce QT prolongation, akathisia, and toxicity.',
+      'Escitalopram/citalopram (active parent drugs): CYP2C19 Ultrarapid Metabolizers (*17/*17) have lower plasma exposure and increased risk of treatment failure — consider an alternative SSRI not predominantly metabolized by CYP2C19. CYP2C19 Poor Metabolizers (*2/*2) have increased systemic exposure — consider a 50% reduction in starting dose (FDA label max 10 mg/day) or an alternative SSRI; this is an actionable dosing/selection recommendation rather than an automatic absolute contraindication.',
     summaryMarkdown:
-      'CYP2C19 reduced-function alleles (*2, *3) increase escitalopram/citalopram exposure; CYP2D6 poor/intermediate function impairs fluoxetine/paroxetine/venlafaxine clearance.',
+      'Active parent drug clearance via CYP2C19: *17/*17 ultrarapid metabolism accelerates clearance and lowers plasma levels; *2/*2 poor metabolism slows clearance and elevates exposure.',
     sourceUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-ssri-and-snri-antidepressants/',
   },
   {
@@ -1591,57 +1771,57 @@ const CURATED_CPIC_GUIDELINES = [
     drug: 'Bupropion',
     status: 'Actionable',
     recommendation:
-      'CYP2B6 reduced-function alleles (*6/*6 or intermediate/poor phenotypes) reduce conversion of bupropion to hydroxybupropion and alter parent/metabolite ratios; monitor closely for neuropsychiatric activation or seizure threshold reduction.',
+      'CYP2B6 reduced-function alleles (*6/*6 or intermediate/poor phenotypes) reduce conversion of bupropion to its active metabolite hydroxybupropion and alter parent/metabolite ratios; monitor clinical response and adverse effects closely.',
     summaryMarkdown:
-      'Bupropion is primarily metabolized by CYP2B6 to its active metabolite hydroxybupropion; CYP2B6 variants alter exposure and clinical response.',
+      'Bupropion is primarily metabolized by CYP2B6 to its active metabolite hydroxybupropion; CYP2B6 variants alter parent-to-metabolite exposure.',
     sourceUrl: 'https://www.pharmgkb.org/chemical/PA448687',
   },
   {
     id: 'cpic-cyp2c19-clopidogrel',
-    name: 'CPIC Guideline for CYP2C19 Genotype and Clopidogrel Therapy',
+    name: 'CPIC Guideline for CYP2C19 Genotype and Clopidogrel Therapy (2022 Update)',
     gene: 'CYP2C19',
     drug: 'Clopidogrel',
-    status: 'Contraindicated',
+    status: 'Actionable',
     recommendation:
-      'Avoid clopidogrel in CYP2C19 Intermediate and Poor Metabolizers with ACS/PCI due to diminished antiplatelet effect and increased risk of stent thrombosis; use prasugrel or ticagrelor.',
+      'Clopidogrel is a prodrug requiring CYP2C19 bioactivation to its active thiol metabolite. In CYP2C19 Poor Metabolizers (*2/*2) and Intermediate Metabolizers (especially ACS/PCI), reduced formation of the active metabolite may reduce antiplatelet effect and increase risk of major adverse cardiovascular events — avoid clopidogrel and use prasugrel or ticagrelor if not contraindicated (CPIC 2022; FDA Boxed Warning).',
     summaryMarkdown:
-      'Clopidogrel requires CYP2C19 bioactivation; loss-of-function alleles (*2, *3) sharply lower active thiol metabolite formation.',
+      'Prodrug bioactivation via CYP2C19: loss-of-function alleles (*2, *3) sharply reduce active thiol metabolite formation and antiplatelet efficacy.',
     sourceUrl: 'https://cpicpgx.org/guidelines/guideline-for-clopidogrel-and-cyp2c19/',
   },
   {
     id: 'cpic-cyp2d6-opioids',
-    name: 'CPIC Guideline for CYP2D6, OPRM1, and COMT Genotypes and Opioid Therapy',
+    name: 'CPIC Guideline for CYP2D6, OPRM1, and COMT Genotypes and Opioid Therapy (2021 Update)',
     gene: 'CYP2D6',
     drug: 'Codeine, Tramadol, Hydrocodone, Oxycodone',
     status: 'Contraindicated',
     recommendation:
-      'Avoid codeine and tramadol in CYP2D6 Ultrarapid Metabolizers (fatal toxicity risk) and Poor Metabolizers (lack of analgesia).',
+      'Codeine is a prodrug bioactivated by CYP2D6 to morphine. Avoid codeine in CYP2D6 Ultrarapid Metabolizers due to increased morphine formation and life-threatening respiratory depression/opioid toxicity (FDA Boxed Warning), and avoid codeine in CYP2D6 Poor Metabolizers (*4/*4) due to reduced morphine formation and potentially inadequate analgesia.',
     summaryMarkdown:
-      'CYP2D6 mediates O-demethylation of codeine to morphine and tramadol to O-desmethyltramadol.',
+      'Prodrug bioactivation via CYP2D6: O-demethylation converts codeine to morphine; UM increases morphine toxicity risk while PM causes reduced morphine formation and poor pain relief.',
     sourceUrl: 'https://cpicpgx.org/guidelines/guideline-for-codeine-and-cyp2d6/',
   },
   {
     id: 'cpic-slco1b1-statins',
-    name: 'CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 and Statin-Associated Musculoskeletal Symptoms',
+    name: 'CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 and Statin-Associated Musculoskeletal Symptoms (2022 Update)',
     gene: 'SLCO1B1, CYP2C9, ABCG2',
     drug: 'Simvastatin, Atorvastatin, Rosuvastatin, Fluvastatin',
     status: 'Actionable',
     recommendation:
-      'For SLCO1B1 decreased/poor function (*5), prescribe lower simvastatin dose or switch to an alternative statin with lower myopathy risk.',
+      'SLCO1B1 encodes the hepatic uptake transporter OATP1B1 (not a CYP450 metabolizing enzyme). In SLCO1B1 Poor Function (*5/*5), reduced hepatic uptake increases systemic exposure to simvastatin acid and elevates myopathy/rhabdomyolysis risk — avoid simvastatin and prescribe an alternative statin (e.g., rosuvastatin, pravastatin, or fluvastatin) per CPIC 2022.',
     summaryMarkdown:
-      'SLCO1B1 c.521T>C reduces hepatic uptake of simvastatin acid, elevating systemic exposure and rhabdomyolysis risk.',
+      'Hepatic uptake transporter (OATP1B1): SLCO1B1 c.521T>C (*5) reduces hepatic uptake of simvastatin acid, elevating systemic exposure and statin-associated myopathy concern.',
     sourceUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-statins/',
   },
   {
     id: 'cpic-cyp2c9-vkorc1-warfarin',
-    name: 'CPIC Guideline for Pharmacogenetics-Guided Warfarin Dosing',
+    name: 'CPIC Guideline for Pharmacogenetics-Guided Warfarin Dosing (2017 Update)',
     gene: 'CYP2C9, VKORC1, CYP4F2',
     drug: 'Warfarin',
     status: 'Actionable',
     recommendation:
-      'Use pharmacogenetic dosing algorithms incorporating CYP2C9 (*2, *3) and VKORC1 (-1639G>A) to reduce major hemorrhage risk during initiation.',
+      'Use pharmacogenetic dosing algorithms incorporating CYP2C9 (*2, *3) and VKORC1 (-1639G>A) alongside close INR monitoring to reduce major hemorrhage risk during initiation.',
     summaryMarkdown:
-      'Reduced CYP2C9 clearance and heightened VKORC1 sensitivity substantially lower maintenance warfarin dose requirements.',
+      'Reduced CYP2C9 clearance of S-warfarin and heightened VKORC1 pharmacodynamic sensitivity lower maintenance warfarin dose requirements.',
     sourceUrl: 'https://cpicpgx.org/guidelines/guideline-for-warfarin-and-cyp2c9-and-vkorc1/',
   },
 ];

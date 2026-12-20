@@ -128,7 +128,7 @@ describe('PdfExportService — Genetic Data Gating', () => {
     expect(pdfText).toContain('Effexor');
     expect(pdfText).toContain('MEDICATION SAFETY');
     expect(pdfText).toContain('RISK SCORE');
-    expect(pdfText).toContain('7/10');
+    expect(pdfText).toContain('3/10');
 
     const forbiddenPatterns = [
       /PHARMACOGENOMIC/i,
@@ -170,7 +170,7 @@ describe('PdfExportService — Genetic Data Gating', () => {
     const doc = await service.buildDiscussionPacketDocument(data);
     const pdfText = extractPdfRenderedText(doc);
 
-    expect(pdfText).toContain('7/10');
+    expect(pdfText).toContain('3/10');
     expect(pdfText).not.toMatch(/PHARMACOGENOMIC|DNA GENOTYPING|CYP2D6|CYP2C19|CYP450|CPIC|PharmGKB|DPWG|DRUG-DRUG-GENE/i);
   });
 
@@ -190,7 +190,7 @@ describe('PdfExportService — Genetic Data Gating', () => {
     const doc = await service.buildDiscussionPacketDocument(data);
     const pdfText = extractPdfRenderedText(doc);
 
-    expect(pdfText).toContain('10/10');
+    expect(pdfText).toContain('8/10');
     expect(pdfText).toMatch(/Pharmacogenomic/i);
     expect(pdfText).toContain('CYP2D6');
     expect(pdfText).toContain('Poor Metabolizer');
@@ -229,7 +229,7 @@ describe('PdfExportService — Genetic Data Gating', () => {
     const pdfText = extractPdfRenderedText(doc);
     expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1);
     expect(pdfText).toContain('Venlafaxine');
-    expect(pdfText).toContain('7/10');
+    expect(pdfText).toContain('3/10');
   });
 
   it('sanitizes χ² and non-Latin-1 Unicode symbols so jsPDF never emits wide-spaced UTF-16BE text or Ç² garbling', async () => {
@@ -327,7 +327,7 @@ describe('PdfExportService — Genetic Data Gating', () => {
 
     const pdfText = extractPdfRenderedText(doc);
     expect(pdfText).toContain('WARNING');
-    expect(pdfText).toContain('RISK 4/10');
+    expect(pdfText).toContain('RISK 3/10');
     expect(pdfText).toContain('1 medication (1 warning)');
     expect(pdfText).toContain('Safety Warning:');
   });

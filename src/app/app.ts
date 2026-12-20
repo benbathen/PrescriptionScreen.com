@@ -46,6 +46,15 @@ import {
   isWarningOnlyFlag,
   MedicationRiskAssessment,
 } from './utils/medication-risk-score';
+import {
+  evaluateDrugSpecificPgx,
+  getGeneFunctionalRoleLabel,
+  normalizeDrugGenericKey,
+} from './utils/clinical-pgx-rules';
+import {
+  buildClinicalEvidenceSummary,
+  type ClinicalEvidenceSummary,
+} from './utils/clinical-evidence-summary';
 import { searchLocalMedicationAutocomplete } from './utils/medication-autocomplete';
 import {
   PrrCalculatorService,
@@ -580,26 +589,44 @@ export class App implements OnInit {
 
   isEnzymeTested(gene: string): boolean {
     const raw = this.patientEnzymeMetabolism()[gene];
-    return Boolean(raw && raw.source !== 'Standard Functional Clearance');
+    return Boolean(
+      raw &&
+        raw.source !== 'Not Tested' &&
+        raw.source !== 'Standard Functional Clearance' &&
+        raw.phenotype !== 'Not Tested'
+    );
   }
 
   getEnzymeMetabolism(gene: string) {
     const raw = this.patientEnzymeMetabolism()[gene];
+    const roleLabel = getGeneFunctionalRoleLabel(gene);
     if (raw) {
+      if (raw.phenotype === 'Not Tested') {
+        return {
+          ...raw,
+          gene,
+          phenotype: 'Not Tested',
+          genotype: 'Not Tested',
+          isDefective: false,
+          geneRoleLabel: roleLabel,
+        };
+      }
       const norm = normalizeEnzymePhenotype(raw.phenotype, raw.genotype, gene);
       return {
         ...raw,
         phenotype: norm.phenotype,
-        genotype: norm.genotype || (norm.isDefective ? '*2/*2' : '*1/*1'),
+        genotype: norm.genotype || (gene.toUpperCase() === 'SLCO1B1' ? '*1/*1' : norm.isDefective ? '*2/*2' : '*1/*1'),
         isDefective: norm.isDefective,
+        geneRoleLabel: roleLabel,
       };
     }
     return {
       gene,
-      phenotype: 'Normal Metabolizer' as const,
-      genotype: '*1/*1',
+      phenotype: 'Not Tested',
+      genotype: 'Not Tested',
       isDefective: false,
-      source: 'Standard Functional Clearance',
+      source: 'Not Tested',
+      geneRoleLabel: roleLabel,
     };
   }
 
@@ -846,212 +873,185 @@ export class App implements OnInit {
 
   readonly displayCurrentMedsCount = computed(() => this.currentMedications().length);
 
+  /**
+   * Shared 5-category clinical evidence summary consumed identically by the free
+   * screening dashboard and the paid Physician Discussion Packet PDF.
+   */
+  readonly clinicalEvidenceSummary = computed<ClinicalEvidenceSummary>(() => {
+    const meds = this.currentMedications();
+    const resolvedGenes = this.pgx.resolvedPharmacogenes();
+    const hasUploadedGeneticData = this.hasGeneticProfile();
+    const detectedInteractions = this.dis.screeningReport().detectedInteractions || [];
+    const prrSummaries = this.pgx.medicationPrrSummaries();
+    const packetMeds = this.summaryPacket().confirmedMedications || [];
+
+    const faersByMedication: Record<string, LiveFaersPrrResult | null> = {};
+    const publishedBenchmarksByMedication: Record<string, PublishedBenchmark | null> = {};
+    const fdaLabelWarningsByMedication: Record<string, string | null> = {};
+
+    for (const m of meds) {
+      const medLow = (m.name || '').trim().toLowerCase();
+      const genLow = (m.genericName || '').trim().toLowerCase();
+      const canonicalKey = normalizeDrugGenericKey(m.genericName || m.name);
+
+      const prrSummary = prrSummaries.find(
+        (s) =>
+          s.medicationName?.toLowerCase() === medLow ||
+          (genLow && s.genericName?.toLowerCase() === genLow) ||
+          normalizeDrugGenericKey(s.genericName || s.medicationName || '') === canonicalKey
+      );
+      if (prrSummary?.livePrrResult) {
+        faersByMedication[canonicalKey] = prrSummary.livePrrResult;
+        faersByMedication[medLow] = prrSummary.livePrrResult;
+      }
+
+      const bench = this.prrService.findBenchmark(genLow || medLow);
+      if (bench) {
+        publishedBenchmarksByMedication[canonicalKey] = bench;
+        publishedBenchmarksByMedication[medLow] = bench;
+      }
+
+      const matchedPacketMed = packetMeds.find(
+        (pm) =>
+          pm.medication?.id === m.id ||
+          pm.medication?.name?.toLowerCase() === medLow ||
+          normalizeDrugGenericKey(pm.medication?.genericName || pm.medication?.name || '') === canonicalKey
+      );
+      const boxed =
+        matchedPacketMed?.contraindicationStatus?.boxedWarningSummary ||
+        matchedPacketMed?.fdaLabel?.boxedWarning ||
+        null;
+      if (boxed) {
+        fdaLabelWarningsByMedication[canonicalKey] = String(boxed);
+        fdaLabelWarningsByMedication[medLow] = String(boxed);
+      }
+    }
+
+    return buildClinicalEvidenceSummary({
+      medications: meds.map((m) => ({
+        name: m.name,
+        genericName: m.genericName,
+        dosage: m.dose,
+        status: (m as any).status,
+        indication: m.indication,
+      })),
+      resolvedGenes,
+      hasUploadedGeneticData,
+      detectedInteractions,
+      faersByMedication,
+      publishedBenchmarksByMedication,
+      fdaLabelWarningsByMedication,
+    });
+  });
+
   readonly patientDnaFindings = computed<PatientFriendlyDnaFinding[]>(() => {
     if (!this.hasGeneticProfile()) return [];
 
-    const meds = this.currentMedications();
-    const contras = this.contraindicatedMedications();
-    const enzymes = this.patientEnzymeMetabolism();
-    const findings: PatientFriendlyDnaFinding[] = [];
-
-    // 1. First process any medications flagged with an actual pharmacogenomic / metabolizer defect
-    for (const c of contras) {
-      const cs = c.contraindicationStatus || this.getContraindicationStatus(c);
-      if (!cs?.hasMetabolizerDefect) continue;
-
-      const medName = c.medication.name;
-      const generic = c.medication.genericName || medName;
-      const id = `dna-${medName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-      if (findings.some((f) => f.id === id)) continue;
-
-      const gene = cs.gene || 'CYP2D6';
-      const phenotype = cs.phenotype || this.getEnzymeMetabolism(gene).phenotype;
-
-      let plainDesc = '';
-      const phenoLower = (phenotype || '').toLowerCase();
-      if (phenoLower.includes('poor') || phenoLower.includes('decreased') || phenoLower.includes('defic')) {
-        plainDesc = `Your liver enzyme (${gene}) breaks down this medicine much slower than usual. Standard doses may stay in your system longer and build up higher than intended.`;
-      } else if (phenoLower.includes('ultrarapid') || phenoLower.includes('rapid')) {
-        plainDesc = `Your liver enzyme (${gene}) processes this medicine very rapidly. The medicine may not stay at effective levels, or may produce sharp peaks.`;
-      } else {
-        plainDesc = `Your liver enzyme (${gene}) processes this medicine at an altered breakdown speed (${phenotype}).`;
-      }
-
-      findings.push({
+    const summary = this.clinicalEvidenceSummary();
+    return summary.actionablePharmacogenomicGuidance.map((item) => {
+      const id = `dna-${item.medicationName.toLowerCase().replace(/[^a-z0-9]/g, '')}-${item.gene.toLowerCase()}`;
+      return {
         id,
-        medicineName: medName,
-        genericName: generic,
-        badgeLabel: 'DNA finding · Clinical review',
-        simpleHeadline: 'Your DNA result may affect how your body handles this medicine.',
-        questionType: 'Ask your doctor',
-        questionPrompt: 'Does this result change my dose or choice of medicine?',
-        drawerTitle: 'View DNA result and supporting guidance',
-        gene,
-        phenotype,
-        plainPhenotypeDescription: plainDesc,
-        whatItMeans: 'Because of your genetic makeup, standard doses can produce different blood levels than intended. Your doctor may choose to adjust the dose or select an alternative medicine.',
-        clinicalGuidance: c.contraindicationReason || cs?.fullExplanation || 'International CPIC clinical guidelines advise reviewing the dose or selecting an alternative medication.',
-        cpicClassification: 'Level A / Strong Recommendation',
-      });
-    }
-
-    // 2. Cross-check remaining current medications against altered enzyme pathways
-    for (const m of meds) {
-      const mLow = m.name.toLowerCase() + ' ' + (m.genericName || '').toLowerCase();
-      let matchedGene: string | null = null;
-
-      if (mLow.includes('escitalopram') || mLow.includes('lexapro') || mLow.includes('citalopram') || mLow.includes('celexa') || mLow.includes('sertraline') || mLow.includes('zoloft') || mLow.includes('clopidogrel') || mLow.includes('plavix')) {
-        matchedGene = 'CYP2C19';
-      } else if (mLow.includes('bupropion') || mLow.includes('wellbutrin') || mLow.includes('zyban') || mLow.includes('efavirenz') || mLow.includes('methadone')) {
-        matchedGene = 'CYP2B6';
-      } else if (mLow.includes('paroxetine') || mLow.includes('paxil') || mLow.includes('fluoxetine') || mLow.includes('prozac') || mLow.includes('venlafaxine') || mLow.includes('effexor') || mLow.includes('tramadol') || mLow.includes('codeine')) {
-        matchedGene = 'CYP2D6';
-      } else if (mLow.includes('warfarin') || mLow.includes('coumadin') || mLow.includes('celecoxib') || mLow.includes('celebrex')) {
-        matchedGene = 'CYP2C9';
-      } else if (mLow.includes('simvastatin') || mLow.includes('zocor') || mLow.includes('atorvastatin') || mLow.includes('lipitor')) {
-        matchedGene = 'SLCO1B1';
-      }
-
-      if (matchedGene) {
-        const enz = enzymes[matchedGene];
-        if (enz && enz.isDefective) {
-          const id = `dna-${m.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
-          if (!findings.some((f) => f.id === id)) {
-            const phenoLower = (enz.phenotype || '').toLowerCase();
-            let plainDesc = '';
-            if (phenoLower.includes('poor') || phenoLower.includes('decreased')) {
-              plainDesc = `Your liver enzyme (${matchedGene}) breaks down this medicine much slower than normal. Standard doses can build up over time.`;
-            } else if (phenoLower.includes('ultrarapid') || phenoLower.includes('rapid')) {
-              plainDesc = `Your liver enzyme (${matchedGene}) breaks down this medicine much faster than average.`;
-            } else {
-              plainDesc = `Your liver enzyme (${matchedGene}) processes this medicine at an altered clearance speed (${enz.phenotype}).`;
-            }
-
-            findings.push({
-              id,
-              medicineName: m.name,
-              genericName: m.genericName || m.name,
-              badgeLabel: 'DNA finding · Clinical review',
-              simpleHeadline: 'Your DNA result may affect how your body handles this medicine.',
-              questionType: 'Ask your doctor',
-              questionPrompt: 'Does this result change my dose or choice of medicine?',
-              drawerTitle: 'View DNA result and supporting guidance',
-              gene: matchedGene,
-              phenotype: enz.phenotype,
-              plainPhenotypeDescription: plainDesc,
-              whatItMeans: 'Your body may process this medicine at a different speed than standard prescribing assumptions. Doctors often consider a customized dose.',
-              clinicalGuidance: `CPIC clinical guideline indicates tailored dosing or an alternative treatment for ${enz.phenotype} status.`,
-              cpicClassification: 'Level A / Clinical Recommendation',
-            });
-          }
-        }
-      }
-    }
-
-    return findings;
+        medicineName: item.medicationName,
+        genericName: item.genericKey,
+        badgeLabel: item.actionBadgeLabel,
+        simpleHeadline: `${item.gene} (${item.phenotype}${item.genotype && item.genotype !== 'Not Tested' ? ', ' + item.genotype : ''}) — ${item.clinicalImplications}`,
+        questionType: 'Ask your prescriber or pharmacist',
+        questionPrompt:
+          item.clinicalActionTier === 'contraindicated' || item.clinicalActionTier === 'avoid_or_alternative'
+            ? `Should we select an alternative therapy based on my ${item.gene} ${item.phenotype} result?`
+            : `Does my ${item.gene} ${item.phenotype} result warrant a dose adjustment or alternative choice?`,
+        drawerTitle: 'View drug-specific CPIC/FDA pharmacogenomic guidance',
+        gene: item.gene,
+        geneRoleLabel: item.geneRoleLabel,
+        phenotype: item.phenotype,
+        genotype: item.genotype,
+        clinicalActionTier: item.clinicalActionTier,
+        isAbsoluteContraindication: item.isAbsoluteContraindication,
+        plainPhenotypeDescription: item.mechanismSummary,
+        whatItMeans: item.clinicalImplications,
+        clinicalGuidance: item.prescribingGuidance,
+        cpicClassification: `${item.guidelineCitation} (${item.guidelineVersion}) · ${item.fdaLabelReference}`,
+      };
+    });
   });
 
   readonly patientInteractionFindings = computed<PatientFriendlyInteractionFinding[]>(() => {
-    const report = this.dis.screeningReport();
-    const interactions = report.detectedInteractions || [];
-    const findings: PatientFriendlyInteractionFinding[] = [];
-
-    for (const inter of interactions) {
-      if (inter.rule.severity === 'contraindicated' || inter.rule.severity === 'major' || inter.rule.severity === 'moderate') {
-        const id = `ddi-${inter.rule.id || (inter.drugA + '-' + inter.drugB)}`;
-        if (findings.some((f) => f.id === id)) continue;
-
-        let plainExpl = inter.rule.mechanismDescription;
-        if (inter.rule.severity === 'contraindicated') {
-          plainExpl = `These two medicines can strongly conflict when taken together. One can block how the liver clears the other, or they can double the risk of serious side effects.`;
-        } else if (inter.rule.title.includes('QT')) {
-          plainExpl = `Both medicines can affect the heart's electrical rhythm when combined. Taking them together warrants extra caution and monitoring.`;
-        } else if (inter.rule.title.includes('Bleed') || inter.rule.clinicalConsequences.includes('bleed')) {
-          plainExpl = `Both medicines thin the blood or irritate the stomach lining. Taking them together increases the chance of bruising or stomach upset.`;
-        } else if (inter.rule.title.includes('Serotonin') || inter.rule.clinicalConsequences.includes('serotonin')) {
-          plainExpl = `Both medicines raise serotonin levels in the body. Taking them at the same time can cause restlessness, sweating, tremors, or confusion.`;
-        }
-
-        findings.push({
-          id,
-          medicineA: inter.drugADisplay,
-          medicineB: inter.drugBDisplay,
-          medicineNames: `${inter.drugADisplay} + ${inter.drugBDisplay}`,
-          badgeLabel: 'Medicine interaction · Clinical review',
-          simpleHeadline: 'These medicines may interact when taken together.',
-          questionType: 'Ask your pharmacist',
-          questionPrompt: 'Does this combination need extra monitoring?',
-          drawerTitle: 'View interaction details and sources',
-          severity: inter.rule.severityLabel || 'Clinical review',
-          plainExplanation: plainExpl,
-          warningSigns: inter.rule.clinicalConsequences || 'Restlessness, unusual dizziness, heart fluttering, or changes in how you feel.',
-          suggestedAction: inter.rule.recommendedAction || 'Speak with your doctor or pharmacist about whether you should take these at different times or explore a substitute.',
-        });
-      }
-    }
-
-    return findings;
+    const summary = this.clinicalEvidenceSummary();
+    return summary.establishedDrugInteractions.map((inter) => {
+      const isContra = inter.classification === 'contraindication';
+      return {
+        id: `ddi-${inter.id}`,
+        medicineA: inter.drugA,
+        medicineB: inter.drugB,
+        medicineNames: `${inter.drugA} + ${inter.drugB}`,
+        badgeLabel: isContra
+          ? 'Absolute Contraindication · Established DDI'
+          : `${inter.classificationLabel} · Established DDI`,
+        simpleHeadline: inter.title,
+        questionType: 'Ask your prescriber or pharmacist',
+        questionPrompt: isContra
+          ? 'This combination is listed as contraindicated — should one of these medicines be replaced?'
+          : 'This combination carries an FDA prescribing warning/precaution — what monitoring or alternative is safest for me?',
+        drawerTitle: 'View interaction mechanism & FDA prescribing citation',
+        severity: isContra
+          ? 'Contraindicated (Avoid Combination)'
+          : `${inter.classificationLabel} (${inter.severity.toUpperCase()})`,
+        classification: inter.classification,
+        classificationLabel: inter.classificationLabel,
+        plainExplanation: inter.mechanism,
+        warningSigns: inter.clinicalConsequences,
+        suggestedAction: inter.recommendedAction,
+        evidenceCitation: inter.evidenceCitation,
+      };
+    });
   });
 
   readonly patientPrrOnlyFindings = computed(() => {
     const dnaMeds = new Set(this.patientDnaFindings().map((d) => d.medicineName.toLowerCase()));
-    const contras = this.contraindicatedMedications();
-    const items: {
-      id: string;
-      medicineName: string;
-      genericName: string;
-      badgeLabel: string;
-      prrValue: number;
-      chiSquare?: number;
-      explanation: string;
-      contextNote: string;
-      prrDetails: string;
-      rorDetails?: string;
-      isWarningOnly: boolean;
-    }[] = [];
+    const signals = this.clinicalEvidenceSummary().statisticalPharmacovigilanceSignals;
 
-    for (const m of this.currentMedications()) {
-      const mLow = m.name.toLowerCase();
-      const gLow = (m.genericName || '').toLowerCase();
-      if (dnaMeds.has(mLow) || (gLow && dnaMeds.has(gLow))) continue;
-
-      const bench = this.prrService.findBenchmark(gLow || mLow);
-      const prrSummary = this.pgx.medicationPrrSummaries().find(
-        (s) => s.medicationName?.toLowerCase() === mLow || (gLow && s.genericName?.toLowerCase() === gLow)
-      );
-      const contraMatch = contras.find(
-        (c) =>
-          c.medication.id === m.id ||
-          c.medication.name.toLowerCase() === mLow ||
-          (gLow && (c.medication.genericName || '').toLowerCase() === gLow)
-      );
-      const cs = contraMatch?.contraindicationStatus;
-      const live = prrSummary?.livePrrResult;
-      const prrVal = live?.livePrr ?? bench?.publishedPrr ?? prrSummary?.prrResult?.prr ?? cs?.prrValue;
-      const rorVal = live?.ror;
-
-      if ((typeof prrVal === 'number' && prrVal >= 2.0) || cs?.hasHighPrr) {
-        const displayPrr = typeof prrVal === 'number' ? prrVal : (typeof rorVal === 'number' ? rorVal : 2.0);
-        const chiVal = live?.liveChiSquare ?? bench?.publishedChiSquare ?? cs?.chiSquare ?? undefined;
-        const warnOnly = this.isMedicationWarningOnly(m, cs);
-        items.push({
-          id: `prr-${m.name.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-          medicineName: m.name,
-          genericName: m.genericName || m.name,
-          badgeLabel: warnOnly ? 'Safety Warning' : 'Elevated Adverse Side-Effect Rate',
-          prrValue: displayPrr,
-          chiSquare: chiVal ?? undefined,
-          explanation: warnOnly
-            ? `${m.name} carries a safety warning because FDA adverse event records show serious side effects are reported roughly ${displayPrr.toFixed(1)}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`
-            : `${m.name} was red flagged because FDA adverse event records show serious side effects are reported roughly ${displayPrr.toFixed(1)}x more often for this medication than the baseline average across all other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`,
-          contextNote: `Even after adjusting for how widely a medication is prescribed, this drug accounts for a disproportionately high share of serious side-effect reports—a pattern also documented in peer-reviewed U.S. FDA and European pharmacovigilance studies. This is a statistical safety signal to review with your doctor, not proof that you will experience these side effects.`,
-          prrDetails: `PRR: ${displayPrr.toFixed(2)}x (1.0x = baseline average; ≥ 2.0x = elevated signal)${chiVal != null ? ' • χ²: ' + chiVal : ''}`,
-          rorDetails: typeof rorVal === 'number' && rorVal >= 2.0 ? `ROR: ${rorVal.toFixed(2)}x` : undefined,
-          isWarningOnly: warnOnly,
-        });
-      }
-    }
-    return items;
+    return signals
+      .filter((sig) => !dnaMeds.has(sig.medicationName.toLowerCase()))
+      .map((sig) => {
+        const d = sig.disclosure;
+        const ct = d.contingencyTable;
+        const prrCiStr =
+          sig.prrLowerCi !== null && sig.prrUpperCi !== null
+            ? ` (95% CI: ${sig.prrLowerCi.toFixed(2)}–${sig.prrUpperCi.toFixed(2)})`
+            : '';
+        const rorStr =
+          sig.ror !== null
+            ? `ROR: ${sig.ror.toFixed(2)}x${
+                sig.rorLowerCi !== null && sig.rorUpperCi !== null
+                  ? ` (95% CI: ${sig.rorLowerCi.toFixed(2)}–${sig.rorUpperCi.toFixed(2)})`
+                  : ''
+              }`
+            : undefined;
+        return {
+          id: `prr-${sig.medicationName.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+          medicineName: sig.medicationName,
+          genericName: sig.genericKey,
+          badgeLabel: `Statistical Pharmacovigilance Signal · ${sig.provenanceLabel}`,
+          prrValue: sig.prr,
+          chiSquare: sig.chiSquare ?? undefined,
+          explanation: `${sig.medicationName} shows a spontaneous reporting disproportionality signal in ${sig.provenanceLabel} (PRR ${sig.prr.toFixed(2)}x${prrCiStr}${sig.chiSquare != null ? `, Yates χ² = ${sig.chiSquare.toFixed(1)}` : ''}, n = ${sig.caseCountA} suspect reports). This reflects higher reporting frequency among submitted reports relative to the comparator cohort, NOT an incidence rate or individual clinical risk.`,
+          contextNote: d.interpretationGuardrail,
+          prrDetails: `PRR: ${sig.prr.toFixed(2)}x${prrCiStr}${sig.chiSquare != null ? ` • Yates χ²: ${sig.chiSquare.toFixed(1)}` : ''} • Cases (a): ${sig.caseCountA}`,
+          rorDetails: rorStr,
+          isWarningOnly: true,
+          provenanceLabel: sig.provenanceLabel,
+          isVerifiedLiveFaers: sig.isVerifiedLiveFaers,
+          adverseEventDefinition: d.adverseEventDefinition,
+          dataPeriod: d.dataPeriod,
+          comparatorDefinition: d.comparatorDefinition,
+          suspectDrugCriteria: d.suspectDrugCriteria,
+          calculationMethod: d.calculationMethod,
+          contingencySummary: ct
+            ? `2×2 Contingency Table: a = ${ct.a.toLocaleString()}, b = ${ct.b.toLocaleString()}, c = ${ct.c.toLocaleString()}, d = ${ct.d.toLocaleString()} (Target N = ${ct.targetTotal.toLocaleString()}; Comparator N = ${ct.comparatorTotal.toLocaleString()})`
+            : '2×2 contingency table unavailable.',
+        };
+      });
   });
 
   readonly totalAttentionCount = computed(() => {
@@ -1068,68 +1068,32 @@ export class App implements OnInit {
   } {
     const medName = finding.medicineName.toLowerCase();
     const genName = (finding.genericName || '').toLowerCase();
-    const bench = this.prrService.findBenchmark(genName || medName);
-    const prrSummary = this.pgx.medicationPrrSummaries().find(
-      (s) => s.medicationName?.toLowerCase() === medName || (genName && s.genericName?.toLowerCase() === genName)
+    const canonicalKey = normalizeDrugGenericKey(finding.genericName || finding.medicineName);
+    const pgxEval = evaluateDrugSpecificPgx(
+      finding.medicineName,
+      finding.genericName,
+      this.pgx.resolvedPharmacogenes()
     );
-    const live = prrSummary?.livePrrResult;
+    const sig = this.clinicalEvidenceSummary().statisticalPharmacovigilanceSignals.find(
+      (s) =>
+        s.genericKey === canonicalKey ||
+        s.medicationName.toLowerCase() === medName ||
+        (genName && s.genericKey === genName)
+    );
 
-    const prrVal = live?.livePrr ?? bench?.publishedPrr ?? prrSummary?.prrResult?.prr;
-    const rorVal = live?.ror;
-    const hasHighPrrRor = (typeof prrVal === 'number' && prrVal >= 2.0) || (typeof rorVal === 'number' && rorVal >= 2.0) || (bench?.isRedFlag ?? false) || (live?.isRedFlag ?? false);
+    const hasHighPrrRor = Boolean(sig);
+    const categoryBadge = pgxEval
+      ? `${pgxEval.gene} ${pgxEval.phenotype} · ${finding.badgeLabel}`
+      : `${finding.gene} ${finding.phenotype}`;
+    const explanation = pgxEval
+      ? `${pgxEval.mechanismSummary} ${pgxEval.clinicalImplications} ${pgxEval.prescribingGuidance}`
+      : `${finding.plainPhenotypeDescription} ${finding.whatItMeans} ${finding.clinicalGuidance}`;
 
-    let explanation = '';
-    let categoryBadge = 'DNA Metabolic Defect';
-
-    if (medName.includes('escitalopram') || genName.includes('escitalopram') || medName.includes('lexapro')) {
-      const meta = this.patientEnzymeMetabolism();
-      const impairedList = (['CYP2C19', 'CYP2D6', 'CYP3A4'] as const)
-        .filter((g) => meta[g]?.isDefective)
-        .map((g) => `${g} ${meta[g].phenotype}${meta[g].genotype ? ' (' + meta[g].genotype + ')' : ''}`);
-      const pathwaySummary = impairedList.length > 0 ? impairedList.join(', ') : `${finding.gene} ${finding.phenotype}`;
-      categoryBadge = `${finding.gene || 'CYP2C19'} Impaired Clearance • Elevated Side-Effect Rate`;
-      explanation = `Your genetic profile shows impaired clearance along Escitalopram's metabolic pathways (${pathwaySummary}), reducing breakdown and increasing systemic drug concentrations. Elevated levels heighten the risk of akathisia, agitation, serotonin toxicity, and QT prolongation. In addition, FDA adverse event records show serious side effects are reported roughly ${typeof prrVal === 'number' ? prrVal.toFixed(1) : '5.0'}x more often for this medication than the baseline average across other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`;
-    } else if (medName.includes('bupropion') || genName.includes('bupropion') || medName.includes('wellbutrin')) {
-      const meta = this.patientEnzymeMetabolism();
-      const cyp2b6 = meta['CYP2B6'];
-      const cyp2d6 = meta['CYP2D6'];
-      const geneticParts: string[] = [];
-      if (cyp2b6?.isDefective) geneticParts.push(`CYP2B6 ${cyp2b6.phenotype} (${cyp2b6.genotype || '*1/*6'})`);
-      if (cyp2d6?.isDefective) geneticParts.push(`CYP2D6 ${cyp2d6.phenotype} (${cyp2d6.genotype || ''})`);
-      categoryBadge = `${cyp2b6?.isDefective ? 'CYP2B6 Impaired' : 'CYP2D6 Inhibition'} • Elevated Side-Effect Rate`;
-      explanation = `Bupropion relies on CYP2B6 for clearance and acts as a potent inhibitor of CYP2D6${geneticParts.length > 0 ? ` — compounding your documented ${geneticParts.join(' and ')} variants` : ''}. This creates metabolic competition and exposure spikes associated with blood pressure elevations, agitation, akathisia, and seizure vulnerability. In addition, FDA adverse event records show serious side effects are reported roughly ${typeof prrVal === 'number' ? prrVal.toFixed(1) : '3.9'}x more often for this medication than the baseline average across other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`;
-    } else {
-      const pheno = finding.phenotype || 'Altered Clearance';
-      const phenoLow = pheno.toLowerCase();
-      if (phenoLow.includes('poor') || phenoLow.includes('decreased') || phenoLow.includes('deficient')) {
-        categoryBadge = `${finding.gene} Poor Metabolizer`;
-        explanation = `Your ${finding.gene} test indicates ${pheno} status. Your liver clears ${finding.medicineName} significantly slower than normal, causing standard dosages to accumulate over time and elevating the risk of concentration-dependent toxicity.`;
-      } else if (phenoLow.includes('rapid') || phenoLow.includes('ultrarapid')) {
-        categoryBadge = `${finding.gene} Rapid Metabolizer`;
-        explanation = `Your ${finding.gene} test indicates ${pheno} status. Your liver processes ${finding.medicineName} at an accelerated rate, which can lead to therapeutic failure or sudden metabolite surges.`;
-      } else {
-        categoryBadge = `${finding.gene} Altered Pathway`;
-        explanation = `Your genetic test shows altered ${finding.gene} enzyme function (${pheno}), changing how your body metabolizes ${finding.medicineName}. Clinical guidelines advise a dosage re-evaluation or alternative therapy.`;
-      }
-
-      if (hasHighPrrRor && typeof prrVal === 'number') {
-        categoryBadge += ' • Elevated Side-Effect Rate';
-        explanation += ` In addition, FDA adverse event records show serious side effects are reported roughly ${prrVal.toFixed(1)}x more often for ${finding.medicineName} than the baseline average across other prescription drugs (where 1.0x is average and 2.0x or higher flags an elevated safety signal).`;
-      }
-    }
-
-    let prrDetails: string | undefined;
-    if (typeof prrVal === 'number' && prrVal >= 2.0) {
-      prrDetails = `PRR: ${prrVal.toFixed(2)}x (1.0x = baseline average; ≥ 2.0x = elevated signal)`;
-      if (live?.liveChiSquare || bench?.publishedChiSquare) {
-        prrDetails += ` • χ²: ${live?.liveChiSquare ?? bench?.publishedChiSquare}`;
-      }
-    }
-
-    let rorDetails: string | undefined;
-    if (typeof rorVal === 'number' && rorVal >= 2.0) {
-      rorDetails = `ROR: ${rorVal.toFixed(2)}x`;
-    }
+    const prrDetails = sig
+      ? `Statistical FAERS Signal (${sig.provenanceLabel}): PRR ${sig.prr.toFixed(2)}x${sig.chiSquare != null ? ` • Yates χ²: ${sig.chiSquare.toFixed(1)}` : ''} • a = ${sig.caseCountA} (spontaneous reporting metric only; not an incidence rate)`
+      : undefined;
+    const rorDetails =
+      sig && sig.ror !== null ? `ROR: ${sig.ror.toFixed(2)}x` : undefined;
 
     return {
       isRedFlag: true,
@@ -1154,14 +1118,12 @@ export class App implements OnInit {
     if (this.contraindicatedMedications().some((c) => c.medication.id === med.id || c.medication.name.toLowerCase() === medName)) {
       return true;
     }
-    const bench = this.prrService.findBenchmark(genName || medName);
-    if (bench && (bench.isRedFlag || bench.publishedPrr >= 2.0)) {
-      return true;
-    }
-    const prrSummary = this.pgx.medicationPrrSummaries().find(
-      (s) => s.medicationName?.toLowerCase() === medName || (genName && s.genericName?.toLowerCase() === genName)
-    );
-    if (prrSummary && prrSummary.isRedFlagged) {
+    const canonicalKey = normalizeDrugGenericKey(med.genericName || med.name);
+    if (
+      this.clinicalEvidenceSummary().statisticalPharmacovigilanceSignals.some(
+        (s) => s.genericKey === canonicalKey || s.medicationName.toLowerCase() === medName
+      )
+    ) {
       return true;
     }
     return false;
@@ -1239,6 +1201,10 @@ export class App implements OnInit {
       })
       .map((ac) => ac.severity || 'moderate');
 
+    const pgxEval = this.hasGeneticProfile()
+      ? evaluateDrugSpecificPgx(medName, med.genericName, this.pgx.resolvedPharmacogenes())
+      : null;
+
     return calculateMedicationRiskScore({
       medicationName: medName,
       prrValue,
@@ -1248,6 +1214,7 @@ export class App implements OnInit {
       hasGeneticData: this.hasGeneticProfile(),
       gene: cs.gene,
       phenotype: cs.phenotype,
+      pgxActionTier: pgxEval?.clinicalActionTier,
       interactionSeverities: matchingInterSeverities,
       allergySeverities: matchingAllergySevs,
     });
@@ -2971,12 +2938,12 @@ export class App implements OnInit {
         text += `   - CPIC Level A clinical guidelines recommend dosage adjustments or switching to alternative drugs when metabolic bottlenecks occur.\n`;
         text += `   - Multi-national pharmacovigilance databases provide disproportionality signals (PRR/ROR) to inform clinical vigilance.\n\n`;
       } else {
-        text += `1. DISPROPORTIONATE ADVERSE SIDE-EFFECT SIGNALS (FDA FAERS):\n`;
-        text += `   - Proportional Reporting Ratios (PRR) compare a drug's share of serious adverse event reports against the baseline average across all other prescription drugs (1.0x = average).\n`;
-        text += `   - Values >= 2.0x with chi-square >= 4.0 flag disproportionately high adverse event reporting even after adjusting for prescription volume.\n\n`;
+        text += `1. SPONTANEOUS REPORTING SIGNALS (FDA FAERS PRR / ROR):\n`;
+        text += `   - Proportional Reporting Ratios (PRR) and Reporting Odds Ratios (ROR) measure disproportionality within submitted FDA FAERS reports (1.0x = comparator baseline).\n`;
+        text += `   - They are NOT incidence rates, do NOT adjust for prescription exposure without validated exposure data, and NEVER alone establish a clinical contraindication.\n\n`;
 
-        text += `2. DRUG-DRUG INTERACTIONS & POLYPHARMACY BURDEN:\n`;
-        text += `   - Co-prescribed medications can interact pharmacokinetically or pharmacodynamically, amplifying serotonergic, CNS, or cardiovascular adverse effects.\n\n`;
+        text += `2. ESTABLISHED DRUG-DRUG INTERACTIONS (CONTRAINDICATIONS VS. WARNINGS):\n`;
+        text += `   - Co-prescribed medications are stratified into FDA Absolute Contraindications versus Warnings & Precautions (e.g., additive anticoagulant/NSAID bleeding risk).\n\n`;
 
         text += `3. CRITICAL DIAGNOSTIC DISTINCTION: AKATHISIA VS. REFRACTORY ANXIETY:\n`;
         text += `   - Severe inner motor restlessness, pacing, rocking, insomnia, intense agitation, and bruxism can represent DRUG-INDUCED AKATHISIA rather than psychiatric progression.\n\n`;
@@ -3129,6 +3096,8 @@ export class App implements OnInit {
       const medHistory = this.pgx.medicalHistory();
       const patient = this.patient();
 
+      const clinicalEvidenceSummary = this.clinicalEvidenceSummary();
+
       await this.pdfExport.exportDiscussionPacketPdf({
         packet,
         medications: meds,
@@ -3140,6 +3109,7 @@ export class App implements OnInit {
         medicalHistory: medHistory,
         patient,
         hasGeneticData: hasDna,
+        clinicalEvidenceSummary,
       });
 
       this.pdfDownloadSuccess.set(true);
