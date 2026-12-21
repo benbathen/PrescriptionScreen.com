@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  effect,
   inject,
   signal,
   computed,
@@ -1031,9 +1032,30 @@ export class App implements OnInit {
 
   readonly extractedRecordsConfirmed = signal<boolean>(false);
   readonly expandedTierMedKey = signal<string | null>(null);
+  readonly showSeriousRisksPaywallModal = signal<boolean>(false);
+  readonly dismissedSeriousRisksModalSignature = signal<string | null>(null);
 
   toggleTierMedDetails(drugKey: string): void {
+    if (!this.payment.canAccessFullReport()) {
+      this.openSeriousRisksPaywallModal();
+      return;
+    }
     this.expandedTierMedKey.update((cur) => (cur === drugKey ? null : drugKey));
+  }
+
+  openSeriousRisksPaywallModal(): void {
+    this.showSeriousRisksPaywallModal.set(true);
+  }
+
+  dismissSeriousRisksPaywallModal(): void {
+    const sig = this.seriousRisksPaywallSummary().signature;
+    this.dismissedSeriousRisksModalSignature.set(sig);
+    this.showSeriousRisksPaywallModal.set(false);
+  }
+
+  proceedToCheckoutFromSeriousRisksModal(): void {
+    this.dismissSeriousRisksPaywallModal();
+    this.proceedToStripeCheckout('serious_risks_modal');
   }
 
   confirmExtractedRecords(): void {
@@ -1498,8 +1520,9 @@ export class App implements OnInit {
 
     const highRiskCount = redCount + highPriorityCount;
     const cautionCount = orangeCount + yellowCount + grayCount;
-    const unlockedSlot: 'unified' | null = unified.cards.length > 0 ? 'unified' : null;
-    const lockedFindingsCount = Math.max(0, unified.cards.length - (unlockedSlot ? 1 : 0));
+    // Detailed safety findings remain collapsed and obfuscated until the $20 full report is unlocked.
+    const unlockedSlot: 'unified' | null = null;
+    const lockedFindingsCount = unified.cards.length;
 
     return {
       totalAlerts,
@@ -1513,6 +1536,79 @@ export class App implements OnInit {
       greenCount,
       unlockedSlot,
       lockedFindingsCount,
+    };
+  });
+
+  readonly seriousRisksPaywallSummary = computed(() => {
+    const unified = this.unifiedDetailedFindings();
+    const report = this.clinicalTierReport();
+    const scorecards = this.medicationRiskScorecards();
+
+    const formalContraindications = unified.tierCounts.RED;
+    const highPriorityAlerts = unified.tierCounts.HIGH_PRIORITY_ALERT;
+    const actionableWarnings = unified.tierCounts.ORANGE;
+    const surveillanceSignals = unified.tierCounts.YELLOW;
+    const missingOrConflicting = unified.tierCounts.GRAY;
+    const totalFlaggedFindings = unified.totalFlaggedFindings;
+
+    const seriousRisksCount = formalContraindications + highPriorityAlerts;
+    const multipleSeriousRisksMedCount = scorecards.filter(
+      (sc) => sc.assessment.hasMultipleSeriousRisks
+    ).length;
+    const affectedMedicationCount = report.medications.filter(
+      (m) => m.highestTier !== 'GREEN'
+    ).length;
+
+    const headlineRiskCount =
+      seriousRisksCount > 0
+        ? seriousRisksCount
+        : actionableWarnings > 0
+          ? actionableWarnings
+          : totalFlaggedFindings;
+
+    const headlineRiskLabel =
+      seriousRisksCount > 0
+        ? seriousRisksCount === 1
+          ? 'Serious Safety Risk'
+          : 'Serious Safety Risks'
+        : actionableWarnings > 0
+          ? actionableWarnings === 1
+            ? 'Actionable Safety Warning'
+            : 'Actionable Safety Warnings'
+          : totalFlaggedFindings === 1
+            ? 'Flagged Safety Finding'
+            : 'Flagged Safety Findings';
+
+    const previewLockedTiers = unified.cards.slice(0, 3).map((card) => ({
+      id: card.id,
+      tier: card.tier,
+      tierShortLabel: card.tierShortLabel,
+    }));
+
+    const signature = [
+      report.medications.length,
+      formalContraindications,
+      highPriorityAlerts,
+      actionableWarnings,
+      surveillanceSignals,
+      missingOrConflicting,
+      multipleSeriousRisksMedCount,
+    ].join(':');
+
+    return {
+      formalContraindications,
+      highPriorityAlerts,
+      actionableWarnings,
+      surveillanceSignals,
+      missingOrConflicting,
+      totalFlaggedFindings,
+      seriousRisksCount,
+      multipleSeriousRisksMedCount,
+      affectedMedicationCount,
+      headlineRiskCount,
+      headlineRiskLabel,
+      previewLockedTiers,
+      signature,
     };
   });
 
@@ -2159,6 +2255,40 @@ export class App implements OnInit {
 
   readonly loadedDocuments = computed(() => this.pgx.loadedDocuments());
 
+  constructor() {
+    effect(() => {
+      if (!isPlatformBrowser(this.platformId)) return;
+
+      const unlocked = this.payment.canAccessFullReport();
+      const onResultsView =
+        !this.showLandingPage() &&
+        !this.isGuideRoute() &&
+        this.activeMainTab() === 'results';
+      const summary = this.seriousRisksPaywallSummary();
+      const anyBlockingModalOpen =
+        this.payment.showPurchaseModal() ||
+        this.showSampleReportModal() ||
+        this.showLoadRecordsModal() ||
+        this.showCustomDnaModal() ||
+        Boolean(this.pendingOcrVerification());
+
+      if (unlocked || !onResultsView || summary.totalFlaggedFindings === 0) {
+        if (this.showSeriousRisksPaywallModal()) {
+          this.showSeriousRisksPaywallModal.set(false);
+        }
+        return;
+      }
+
+      if (
+        !anyBlockingModalOpen &&
+        this.dismissedSeriousRisksModalSignature() !== summary.signature &&
+        !this.showSeriousRisksPaywallModal()
+      ) {
+        this.showSeriousRisksPaywallModal.set(true);
+      }
+    });
+  }
+
   ngOnInit() {
     this.passphraseInput.set(this.crypto.currentPassphrase());
     this.isGuideRoute.set(this.matchesGuidePath(this.router.url));
@@ -2682,6 +2812,10 @@ export class App implements OnInit {
       const previous = this.patient();
       const isDiff = isDifferentPatient(previous, parsedResult.patientProfile.name, parsedResult.patientProfile.dateOfBirth);
 
+      // Real patient documents must never inherit demo-unlocked report state
+      this.pgx.isDemoMode.set(false);
+      this.payment.setDemoReportAccess(false);
+
       // Apply & append for non-OCR digital selectable-text documents
       this.pgx.applyParsedPatientRecord(
         parsedResult,
@@ -2855,6 +2989,10 @@ export class App implements OnInit {
       verifiedParsed.patientProfile.name,
       verifiedParsed.patientProfile.dateOfBirth
     );
+
+    // Real verified OCR documents must never inherit demo-unlocked report state
+    this.pgx.isDemoMode.set(false);
+    this.payment.setDemoReportAccess(false);
 
     this.pgx.applyParsedPatientRecord(
       verifiedParsed,
@@ -3272,6 +3410,10 @@ export class App implements OnInit {
       return;
     }
 
+    // Real confirmed records must never inherit demo-unlocked report state
+    this.pgx.isDemoMode.set(false);
+    this.payment.setDemoReportAccess(false);
+
     const primaryUploadedFile = this.stagedFiles()[0];
     const outcome = this.pgx.applyParsedPatientRecord(
       result,
@@ -3656,6 +3798,10 @@ export class App implements OnInit {
           size: text.length,
         },
       ]);
+      // User-pasted lab notes represent real patient data, never demo-unlocked state
+      this.pgx.isDemoMode.set(false);
+      this.payment.setDemoReportAccess(false);
+
       this.pgx.applyParsedPatientRecord(parsed);
       this.analytics.trackDnaUploaded('pasted_text');
 

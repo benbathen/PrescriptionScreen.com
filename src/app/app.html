@@ -793,15 +793,20 @@
                           <button
                             type="button"
                             (click)="toggleTierMedDetails(medTier.drugName)"
-                            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1 cursor-pointer transition-colors">
-                            <mat-icon class="text-sm">{{ isExpanded ? 'expand_less' : 'expand_more' }}</mat-icon>
-                            <span>{{ isExpanded ? 'Hide Evidence' : ('Explain (' + medTier.findings.length + ')') }}</span>
+                            class="px-3 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                            [class]="payment.canAccessFullReport() ? 'border-slate-300 bg-white hover:bg-slate-50 text-slate-700' : 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'">
+                            <mat-icon class="text-sm">
+                              {{ payment.canAccessFullReport() ? (isExpanded ? 'expand_less' : 'expand_more') : 'lock' }}
+                            </mat-icon>
+                            <span>
+                              {{ payment.canAccessFullReport() ? (isExpanded ? 'Hide Evidence' : ('Explain (' + medTier.findings.length + ')')) : ('Unlock (' + pricing.displayShort + ')') }}
+                            </span>
                           </button>
                         </div>
                       </div>
 
-                      <!-- Expanded Structured Explainable Findings -->
-                      @if (isExpanded) {
+                      <!-- Expanded Structured Explainable Findings (Unlocked with Full Report) -->
+                      @if (isExpanded && payment.canAccessFullReport()) {
                         <div class="space-y-2.5 pl-2 sm:pl-3 border-l-2" [class]="badgeStyle.border">
                           @for (f of medTier.findings; track f.id) {
                             @let fStyle = getTierBadgeClasses(f.tier);
@@ -985,6 +990,7 @@
 
             @let step3Summary = step3SafetySummary();
             @let unifiedView = unifiedDetailedFindings();
+            @let paywallSummary = seriousRisksPaywallSummary();
             <div class="space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -994,10 +1000,13 @@
                   </p>
                 </div>
                 @if (!payment.canAccessFullReport() && step3Summary.totalAlerts > 0) {
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900">
-                    <mat-icon class="text-sm text-emerald-700">visibility</mat-icon>
-                    <span>1 Summary Card Unlocked Free</span>
-                  </span>
+                  <button
+                    type="button"
+                    (click)="openSeriousRisksPaywallModal()"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-2xs cursor-pointer transition-colors">
+                    <mat-icon class="text-sm text-emerald-400">lock</mat-icon>
+                    <span>Details Locked &middot; Unlock Full Report ({{ pricing.displayShort }})</span>
+                  </button>
                 }
               </div>
 
@@ -1044,9 +1053,75 @@
               }
             </div>
 
-            <!-- Unified 6-Tier Detailed Safety Finding Cards (1st card unlocked free; remaining unlocked in full report) -->
-            @for (card of unifiedView.cards; track card.id; let idx = $index) {
-              @if (payment.canAccessFullReport() || (idx === 0 && step3Summary.unlockedSlot === 'unified')) {
+            <!-- Unpaid Visitors: Obfuscated & Collapsed Detailed Safety Findings Shell (Zero clinical detail text in DOM) -->
+            @if (!payment.canAccessFullReport() && unifiedView.cards.length > 0) {
+              <div class="relative rounded-2xl border-2 border-slate-200 bg-white overflow-hidden shadow-sm">
+                <!-- Blurred Redacted Card Placeholders -->
+                <div class="p-5 sm:p-6 space-y-4 blur-[6px] select-none pointer-events-none opacity-65" aria-hidden="true">
+                  @for (placeholder of paywallSummary.previewLockedTiers; track placeholder.id) {
+                    @let phStyle = getTierBadgeClasses(placeholder.tier);
+                    <div class="rounded-2xl border p-5 space-y-3 bg-slate-50/70" [class]="phStyle.border">
+                      <div class="flex items-center justify-between gap-3">
+                        <span class="px-2.5 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider" [class]="phStyle.badge">
+                          {{ placeholder.tier }} &middot; {{ placeholder.tierShortLabel }}
+                        </span>
+                        <div class="h-3 w-24 rounded bg-slate-300"></div>
+                      </div>
+                      <div class="h-5 w-48 rounded bg-slate-400/70"></div>
+                      <div class="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+                        <div class="h-3 w-full rounded bg-slate-300"></div>
+                        <div class="h-3 w-11/12 rounded bg-slate-300"></div>
+                        <div class="h-3 w-3/4 rounded bg-slate-200"></div>
+                      </div>
+                      <div class="h-9 w-full rounded-xl bg-slate-200/80"></div>
+                    </div>
+                  }
+                </div>
+
+                <!-- Centered High-Contrast Lock & Summary Overlay -->
+                <div class="absolute inset-0 flex items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-white/55 via-white/80 to-white/95">
+                  <div class="max-w-lg w-full rounded-2xl bg-slate-900 text-white p-5 sm:p-6 shadow-xl border border-slate-700 text-center space-y-4">
+                    <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl mx-auto shadow-md"
+                      [class]="paywallSummary.seriousRisksCount > 0 ? 'bg-red-600 text-white' : 'bg-amber-500 text-slate-950'">
+                      <mat-icon class="text-2xl">{{ paywallSummary.seriousRisksCount > 0 ? 'gpp_maybe' : 'lock' }}</mat-icon>
+                    </div>
+                    <div class="space-y-1.5">
+                      <div class="text-[11px] font-extrabold uppercase tracking-wider"
+                        [class]="paywallSummary.seriousRisksCount > 0 ? 'text-red-300' : 'text-amber-300'">
+                        {{ paywallSummary.headlineRiskCount }} {{ paywallSummary.headlineRiskLabel }} Detected
+                      </div>
+                      <h3 class="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+                        {{ unifiedView.cards.length }} Detailed Safety Finding{{ unifiedView.cards.length === 1 ? '' : 's' }} Collapsed &amp; Locked
+                      </h3>
+                      <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        Detailed medication-specific findings, gene-drug clearance mechanisms, drug interactions, peer-reviewed citations, and clinician questions are hidden until you unlock your full Physician Discussion Packet for {{ pricing.displayShort }}.
+                      </p>
+                    </div>
+                    <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        (click)="proceedToStripeCheckout('step3_paywall_card')"
+                        [disabled]="payment.isRedirectingToCheckout()"
+                        class="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold text-xs sm:text-sm shadow-md transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+                        <mat-icon class="text-base">lock_open</mat-icon>
+                        <span>Pay {{ pricing.displayShort }} to Unlock Full Report</span>
+                      </button>
+                      <button
+                        type="button"
+                        (click)="openSeriousRisksPaywallModal()"
+                        class="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white font-semibold text-xs sm:text-sm transition-colors flex items-center justify-center gap-1.5 cursor-pointer">
+                        <mat-icon class="text-base text-red-300">summarize</mat-icon>
+                        <span>Risk Summary</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            }
+
+            <!-- Unified 6-Tier Detailed Safety Finding Cards (Rendered only after $20 Full Report Unlock) -->
+            @if (payment.canAccessFullReport()) {
+              @for (card of unifiedView.cards; track card.id) {
                 @let tierStyle = getTierBadgeClasses(card.tier);
                 @let medRisk = getRiskScoreByName(card.drugName, card.activeIngredient);
                 @let riskTone = getRiskToneClasses(medRisk.tone);
@@ -1329,7 +1404,7 @@
                         </h3>
                         <p class="text-xs sm:text-sm text-slate-300 leading-relaxed max-w-2xl">
                           @if (step3Summary.lockedFindingsCount > 0) {
-                            Unlock {{ step3Summary.lockedFindingsCount }} remaining detailed safety finding{{ step3Summary.lockedFindingsCount === 1 ? '' : 's' }}, CPIC safer alternatives, international regulatory warnings, and printable citations tailored to your medications.
+                            Unlock all {{ step3Summary.lockedFindingsCount }} detailed safety finding{{ step3Summary.lockedFindingsCount === 1 ? '' : 's' }}, CPIC safer alternatives, international regulatory warnings, and printable citations tailored to your medications.
                           } @else {
                             Unlock CPIC safer alternative options, international regulatory warnings (Health Canada / EMA / Japan), and formatted clinical citations to bring to your appointment.
                           }
@@ -7995,6 +8070,155 @@
             class="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-xs cursor-pointer shadow-2xs">
             Done
           </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- ========================================================================= -->
+  <!-- MODAL: SERIOUS RISKS SUMMARY & FULL REPORT PAYWALL ($20.00) -->
+  <!-- ========================================================================= -->
+  @if (showSeriousRisksPaywallModal()) {
+    @let modalRiskSummary = seriousRisksPaywallSummary();
+    <div
+      class="fixed inset-0 z-[58] flex items-center justify-center bg-slate-950/75 backdrop-blur-xs p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="serious-risks-modal-title">
+      <div class="bg-white rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-slate-200 space-y-5 max-h-[94vh] overflow-y-auto">
+        <!-- Header -->
+        <div class="flex items-start justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div
+              class="w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 shadow-md"
+              [class]="modalRiskSummary.seriousRisksCount > 0 ? 'bg-red-600 text-white' : 'bg-amber-500 text-slate-950'">
+              <mat-icon class="text-2xl">{{ modalRiskSummary.seriousRisksCount > 0 ? 'gpp_maybe' : 'warning' }}</mat-icon>
+            </div>
+            <div>
+              <div class="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider"
+                [class]="modalRiskSummary.seriousRisksCount > 0 ? 'text-red-700' : 'text-amber-800'">
+                <span>Medication Safety Screening Summary</span>
+              </div>
+              <h3 id="serious-risks-modal-title" class="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight leading-tight mt-0.5">
+                {{ modalRiskSummary.headlineRiskCount }} {{ modalRiskSummary.headlineRiskLabel }} Found
+              </h3>
+              <p class="text-xs text-slate-600 mt-1">
+                Across {{ modalRiskSummary.affectedMedicationCount }} flagged medication{{ modalRiskSummary.affectedMedicationCount === 1 ? '' : 's' }} ({{ modalRiskSummary.totalFlaggedFindings }} total finding{{ modalRiskSummary.totalFlaggedFindings === 1 ? '' : 's' }}).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            (click)="dismissSeriousRisksPaywallModal()"
+            aria-label="Close serious risks summary dialog"
+            class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer">
+            <mat-icon class="text-xl">close</mat-icon>
+          </button>
+        </div>
+
+        <!-- Synchronized 6-Tier Risk Breakdown -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div class="rounded-xl border p-3 text-center"
+            [class]="modalRiskSummary.formalContraindications > 0 ? 'bg-rose-50 border-rose-300' : 'bg-slate-50 border-slate-200'">
+            <div class="text-2xl font-black tabular-nums"
+              [class]="modalRiskSummary.formalContraindications > 0 ? 'text-rose-900' : 'text-slate-400'">
+              {{ modalRiskSummary.formalContraindications }}
+            </div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5">
+              Formal Contraindications
+            </div>
+          </div>
+          <div class="rounded-xl border p-3 text-center"
+            [class]="modalRiskSummary.highPriorityAlerts > 0 ? 'bg-red-50 border-red-300' : 'bg-slate-50 border-slate-200'">
+            <div class="text-2xl font-black tabular-nums"
+              [class]="modalRiskSummary.highPriorityAlerts > 0 ? 'text-red-700' : 'text-slate-400'">
+              {{ modalRiskSummary.highPriorityAlerts }}
+            </div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5">
+              High-Priority Alerts
+            </div>
+          </div>
+          <div class="rounded-xl border p-3 text-center"
+            [class]="modalRiskSummary.actionableWarnings > 0 ? 'bg-orange-50 border-orange-300' : 'bg-slate-50 border-slate-200'">
+            <div class="text-2xl font-black tabular-nums"
+              [class]="modalRiskSummary.actionableWarnings > 0 ? 'text-orange-800' : 'text-slate-400'">
+              {{ modalRiskSummary.actionableWarnings }}
+            </div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5">
+              Actionable Warnings
+            </div>
+          </div>
+          <div class="rounded-xl border p-3 text-center"
+            [class]="modalRiskSummary.surveillanceSignals > 0 ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'">
+            <div class="text-2xl font-black tabular-nums"
+              [class]="modalRiskSummary.surveillanceSignals > 0 ? 'text-amber-800' : 'text-slate-400'">
+              {{ modalRiskSummary.surveillanceSignals }}
+            </div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5">
+              Surveillance / PK
+            </div>
+          </div>
+          <div class="rounded-xl border p-3 text-center"
+            [class]="modalRiskSummary.missingOrConflicting > 0 ? 'bg-slate-100 border-slate-300' : 'bg-slate-50 border-slate-200'">
+            <div class="text-2xl font-black tabular-nums"
+              [class]="modalRiskSummary.missingOrConflicting > 0 ? 'text-slate-800' : 'text-slate-400'">
+              {{ modalRiskSummary.missingOrConflicting }}
+            </div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5">
+              Missing / Conflicting
+            </div>
+          </div>
+          <div class="rounded-xl border p-3 text-center"
+            [class]="modalRiskSummary.multipleSeriousRisksMedCount > 0 ? 'bg-red-50/70 border-red-200' : 'bg-slate-50 border-slate-200'">
+            <div class="text-2xl font-black tabular-nums"
+              [class]="modalRiskSummary.multipleSeriousRisksMedCount > 0 ? 'text-red-800' : 'text-slate-400'">
+              {{ modalRiskSummary.multipleSeriousRisksMedCount }}
+            </div>
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-700 mt-0.5">
+              Multiple Serious Risks
+            </div>
+          </div>
+        </div>
+
+        <!-- Clear Paywall Message -->
+        <div class="rounded-2xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-xs sm:text-sm text-slate-700 leading-relaxed">
+          <p class="font-semibold text-slate-900">
+            Detailed safety findings on this page are collapsed and obfuscated until you unlock the full report.
+          </p>
+          <p>
+            For complete details on every flagged risk &mdash; including medication-specific gene-drug mechanisms, drug interactions, FDA/international warnings, CPIC safer alternatives, citations, and your downloadable Physician Discussion Packet PDF &mdash; pay the one-time <strong>{{ pricing.displayFull }}</strong> report fee.
+          </p>
+        </div>
+
+        <!-- Actions -->
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <button
+            type="button"
+            (click)="proceedToCheckoutFromSeriousRisksModal()"
+            [disabled]="payment.isRedirectingToCheckout()"
+            class="flex-1 min-h-[48px] px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold text-sm shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer">
+            @if (payment.isRedirectingToCheckout()) {
+              <mat-icon class="text-lg animate-spin">autorenew</mat-icon>
+              <span>Connecting to Stripe...</span>
+            } @else {
+              <mat-icon class="text-lg">lock_open</mat-icon>
+              <span>Pay {{ pricing.displayShort }} to Unlock Full Report &amp; PDF</span>
+            }
+          </button>
+          <button
+            type="button"
+            (click)="dismissSeriousRisksPaywallModal()"
+            class="min-h-[48px] px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs sm:text-sm transition-colors cursor-pointer">
+            Continue to Obfuscated Preview
+          </button>
+        </div>
+
+        <div class="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-100">
+          <span class="flex items-center gap-1">
+            <mat-icon class="text-xs text-emerald-700">lock</mat-icon>
+            <span>{{ pricing.termsLabel }}</span>
+          </span>
+          <span>Zero health data sent to Stripe</span>
         </div>
       </div>
     </div>

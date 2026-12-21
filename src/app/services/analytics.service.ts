@@ -24,6 +24,7 @@ export type CheckoutCtaLocation =
   | 'doctor_report_header'
   | 'doctor_report_banner'
   | 'purchase_modal'
+  | 'serious_risks_modal'
   | 'stepper_step4'
   | 'unknown';
 
