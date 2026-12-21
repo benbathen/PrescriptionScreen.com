@@ -32,6 +32,16 @@ export interface MedicationRiskAssessment {
   isStatisticalSignalOnly: boolean;
   /** Deprecated compatibility field. Reporting disproportionality plus PGx is not a contraindication. */
   isDualMetabolicAdrContraindicated: boolean;
+  /**
+   * True when more than one distinct risk factor indicates some level of risk for this medication
+   * (for example, CYP450 DNA genetic variations combined with a disproportionately high adverse drug
+   * event rate, or multiple independent safety factors). Visual caution flag only; never alters score math.
+   */
+  hasMultipleSeriousRisks: boolean;
+  /** Count of independent risk factors detected on this medication (0..5) */
+  riskFactorCount: number;
+  /** Display label ('Multiple Serious Risks') when hasMultipleSeriousRisks is true, otherwise null */
+  multipleSeriousRisksLabel: string | null;
 }
 
 export interface RiskScoreInput {
@@ -41,6 +51,8 @@ export interface RiskScoreInput {
   hasBoxedWarning?: boolean;
   hasMetabolizerDefect?: boolean;
   hasGeneticData?: boolean;
+  /** True when the patient's CYP450 DNA analysis documents an altered/non-normal CYP450 variation */
+  hasCyp450GeneticVariation?: boolean;
   gene?: string;
   phenotype?: string;
   pgxActionTier?:
@@ -94,6 +106,42 @@ export function isBlockedOrReducedMetabolicPhenotype(phenotype?: string | null):
     p.includes('null') ||
     p === 'pm' ||
     p === 'im'
+  );
+}
+
+/**
+ * Returns true when a CYP450 gene has an altered (non-normal, non-untested, non-conflicting)
+ * metabolizer phenotype (e.g., Poor, Intermediate, Reduced, Rapid, Ultrarapid, or Increased).
+ */
+export function hasAlteredCyp450Phenotype(
+  gene?: string | null,
+  phenotype?: string | null
+): boolean {
+  const g = (gene || '').toUpperCase().trim();
+  if (!g || !g.includes('CYP')) return false;
+  const p = (phenotype || '').toLowerCase().trim();
+  if (!p) return false;
+  if (
+    p.includes('normal') ||
+    p.includes('extensive') ||
+    p.includes('not tested') ||
+    p.includes('untested') ||
+    p.includes('indeterminate') ||
+    p.includes('conflicting') ||
+    p.includes('unknown')
+  ) {
+    return false;
+  }
+  return (
+    isBlockedOrReducedMetabolicPhenotype(p) ||
+    p.includes('rapid') ||
+    p.includes('ultrarapid') ||
+    p.includes('ultra-rapid') ||
+    p.includes('increased') ||
+    p.includes('altered') ||
+    p.includes('variant') ||
+    p === 'rm' ||
+    p === 'um'
   );
 }
 
@@ -267,6 +315,24 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     isDualMetabolicAdrContraindicated
   );
 
+  // Non-score-altering indicator when > 1 independent risk factor is present
+  // (e.g., CYP450 DNA genetic variation + disproportionately high adverse drug event rate).
+  const hasCyp450OrPgxRiskSignal =
+    input.hasGeneticData !== false &&
+    (useGenetic ||
+      Boolean(input.hasCyp450GeneticVariation) ||
+      hasAlteredCyp450Phenotype(input.gene, input.phenotype));
+
+  const riskFactorCount =
+    (hasDisproportionateAdr ? 1 : 0) +
+    (hasCyp450OrPgxRiskSignal ? 1 : 0) +
+    (input.hasBoxedWarning ? 1 : 0) +
+    (significantDDIs.length > 0 ? 1 : 0) +
+    (allergySevs.length > 0 ? 1 : 0);
+
+  const hasMultipleSeriousRisks = riskFactorCount >= 2;
+  const multipleSeriousRisksLabel = hasMultipleSeriousRisks ? 'Multiple Serious Risks' : null;
+
   return {
     score: boundedScore,
     tier,
@@ -275,6 +341,9 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
     tone,
     isStatisticalSignalOnly,
     isDualMetabolicAdrContraindicated,
+    hasMultipleSeriousRisks,
+    riskFactorCount,
+    multipleSeriousRisksLabel,
   };
 }
 

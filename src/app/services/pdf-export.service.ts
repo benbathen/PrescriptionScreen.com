@@ -1,12 +1,17 @@
 import { Injectable } from '@angular/core';
 import type { jsPDF as JsPDFDocument } from 'jspdf';
 import {
+  ConfirmedAdverseReactionRecord,
   EvidenceSummaryPacket,
   Medication,
   MedicationReferenceInfo,
   PatientProfile,
 } from '../models/health.models';
-import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
+import {
+  calculateMedicationRiskScore,
+  hasAlteredCyp450Phenotype,
+  isWarningOnlyFlag,
+} from '../utils/medication-risk-score';
 import type { ClinicalEvidenceSummary } from '../utils/clinical-evidence-summary';
 import {
   buildClinicalTierClassification,
@@ -17,6 +22,7 @@ import {
 } from '../utils/clinical-tier-classifier';
 import {
   evaluateDrugSpecificPgx,
+  normalizeDrugGenericKey,
   resolveCanonicalGenePhenotype,
   type ClinicalActionTier,
   type ResolvedGeneStatus,
@@ -36,6 +42,8 @@ export interface DiscussionPacketExportData {
     { gene: string; phenotype: string; genotype?: string; isDefective: boolean; source: string }
   >;
   hasGeneticData?: boolean;
+  hasCyp450GeneticVariation?: boolean;
+  confirmedAdverseReactions?: ConfirmedAdverseReactionRecord[];
   clinicalEvidenceSummary?: ClinicalEvidenceSummary;
   clinicalTierReport?: ClinicalTierClassificationReport;
 }
@@ -63,6 +71,8 @@ interface NormalizedRedFlagCard {
   isWarningOnly: boolean;
   isDualMetabolicAdrContraindicated?: boolean;
   isContraindicatedBadge?: boolean;
+  isHighPrioritySafetyAlert?: boolean;
+  hasMultipleSeriousRisks?: boolean;
 }
 
 type RgbColor = [number, number, number];
@@ -745,9 +755,27 @@ export class PdfExportService {
     y += totalBriefBoxH + 5;
 
     // =========================================================================
-    // 3B. SEPARATED CLINICAL EVIDENCE SUMMARY (5-TIER MODEL + 5 CATEGORIES)
+    // 3B. SEPARATED CLINICAL EVIDENCE SUMMARY (SAFETY CLASSIFICATION + CATEGORIES)
     // =========================================================================
     const evSummary = data.clinicalEvidenceSummary;
+    const confirmedAdrs: ConfirmedAdverseReactionRecord[] = (
+      data.confirmedAdverseReactions ??
+      evSummary?.confirmedAdverseReactions ??
+      packet.confirmedAdverseReactions ??
+      []
+    ).filter((adr) => Boolean(adr && adr.confirmed === true));
+
+    const hasCyp450VariationForPdf =
+      typeof data.hasCyp450GeneticVariation === 'boolean'
+        ? data.hasCyp450GeneticVariation
+        : hasGeneticData &&
+          ((packet.laboratoryFindings || []).some((lf) =>
+            hasAlteredCyp450Phenotype(lf.gene, lf.phenotype)
+          ) ||
+            (data.dnaFindings || []).some((df) =>
+              hasAlteredCyp450Phenotype(df.gene, df.phenotype)
+            ));
+
     const tierReport: ClinicalTierClassificationReport | null =
       data.clinicalTierReport ??
       (evSummary
@@ -761,19 +789,52 @@ export class PdfExportService {
             })),
             evidenceSummary: evSummary,
             hasUploadedGeneticData: hasGeneticData,
+            confirmedAdverseReactions: confirmedAdrs,
           })
         : null);
+
+    // Helper: crisp red-bordered caution triangle + "Multiple Serious Risks" badge (matches dashboard)
+    const drawMultipleSeriousRisksBadge = (x: number, yTop: number): number => {
+      const label = 'Multiple Serious Risks';
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.8);
+      const badgeW = measureWidth(label) + 7.2;
+      const badgeH = 4.6;
+      doc.setFillColor(254, 242, 242);
+      doc.setDrawColor(239, 68, 68);
+      doc.setLineWidth(0.35);
+      doc.roundedRect(x, yTop, badgeW, badgeH, 1.0, 1.0, 'FD');
+
+      // Mini caution triangle
+      const tx = x + 2.6;
+      const tyTop = yTop + 0.9;
+      const tyBot = yTop + 3.6;
+      doc.setDrawColor(220, 38, 38);
+      doc.setFillColor(255, 255, 255);
+      doc.setLineWidth(0.35);
+      doc.triangle(tx, tyTop, tx - 1.5, tyBot, tx + 1.5, tyBot, 'FD');
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(4.5);
+      doc.setTextColor(15, 23, 42);
+      putText('!', tx, tyBot - 0.5, { align: 'center' });
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.8);
+      doc.setTextColor(185, 28, 28);
+      putText(label, x + 5.2, yTop + 3.1);
+      return badgeW;
+    };
 
     if (tierReport && tierReport.medications.length > 0) {
       ensureSpace(46);
       drawSectionHeader(
-        '5-TIER EVIDENCE CLASSIFICATION (EXPLAINABLE MEDICATION REVIEW)',
-        'RED Contraindication · ORANGE Actionable Warning · YELLOW Surveillance/Research · GRAY Missing/Uncertain · GREEN No Conflict in Coverage (NOT a guarantee of safety)'
+        '5-TIER EVIDENCE CLASSIFICATION & HIGH-PRIORITY SAFETY ALERTS (DASHBOARD PARITY)',
+        'RED Formal Contraindication · Red HIGH-PRIORITY SAFETY ALERT (converging risks, not formal contraindication) · ORANGE Actionable Warning/ADR · YELLOW Surveillance/Research · GRAY Missing/Conflicting · GREEN No Conflict in Coverage (NOT a guarantee of safety)'
       );
 
-      const tColW = (contentWidth - 8) / 5;
+      const tColW = (contentWidth - 10) / 6;
       const tierStrip: Array<{
-        key: 'RED' | 'ORANGE' | 'YELLOW' | 'GRAY' | 'GREEN';
+        key: 'RED' | 'HIGH_PRIORITY_ALERT' | 'ORANGE' | 'YELLOW' | 'GRAY' | 'GREEN';
         label: string;
         count: number;
         sub: string;
@@ -783,14 +844,21 @@ export class PdfExportService {
           key: 'RED',
           label: 'RED · CONTRA.',
           count: tierReport.tierCounts.RED,
-          sub: 'Applicable only',
-          accent: CRIMSON,
+          sub: 'Formal contra.',
+          accent: CRIMSON_DARK,
+        },
+        {
+          key: 'HIGH_PRIORITY_ALERT',
+          label: 'HIGH-PRIORITY',
+          count: tierReport.tierCounts.HIGH_PRIORITY_ALERT,
+          sub: 'Safety Alert',
+          accent: [220, 38, 38],
         },
         {
           key: 'ORANGE',
           label: 'ORANGE · ACTION',
           count: tierReport.tierCounts.ORANGE,
-          sub: 'Clinical review',
+          sub: 'Warning / ADR',
           accent: [194, 65, 12],
         },
         {
@@ -804,7 +872,7 @@ export class PdfExportService {
           key: 'GRAY',
           label: 'GRAY · GAPS',
           count: tierReport.tierCounts.GRAY,
-          sub: 'Untested/conflict',
+          sub: 'Untested/confl.',
           accent: [71, 85, 105],
         },
         {
@@ -818,30 +886,198 @@ export class PdfExportService {
 
       tierStrip.forEach((item, idx) => {
         const bx = margin + idx * (tColW + 2);
-        doc.setFillColor(248, 250, 252);
-        doc.setDrawColor(...BORDER_SUBTLE);
-        doc.setLineWidth(0.25);
+        doc.setFillColor(
+          ...(item.key === 'HIGH_PRIORITY_ALERT' && item.count > 0
+            ? ([254, 242, 242] as RgbColor)
+            : ([248, 250, 252] as RgbColor))
+        );
+        doc.setDrawColor(...(item.key === 'HIGH_PRIORITY_ALERT' ? ([239, 68, 68] as RgbColor) : BORDER_SUBTLE));
+        doc.setLineWidth(item.key === 'HIGH_PRIORITY_ALERT' ? 0.45 : 0.25);
         doc.roundedRect(bx, y, tColW, 15.5, 1.3, 1.3, 'FD');
 
         doc.setFillColor(...item.accent);
         doc.roundedRect(bx, y, tColW, 1.6, 0.6, 0.6, 'F');
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(5.5);
+        doc.setFontSize(5.0);
         doc.setTextColor(...item.accent);
-        putText(item.label, bx + 2.0, y + 5.2);
+        putText(item.label, bx + 1.8, y + 5.2);
 
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.5);
+        doc.setFontSize(9.2);
         doc.setTextColor(...INK_PRIMARY);
-        putText(String(item.count), bx + 2.0, y + 10.6);
+        putText(String(item.count), bx + 1.8, y + 10.6);
 
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(5.4);
+        doc.setFontSize(5.1);
         doc.setTextColor(...INK_MUTED);
-        putText(item.sub, bx + 2.0, y + 14.0);
+        putText(item.sub, bx + 1.8, y + 14.0);
       });
-      y += 19.0;
+      y += 18.5;
+
+      // Per-medication identical classification & explainable findings parity block
+      for (const medTier of tierReport.medications) {
+        const matchedMed = safeMeds.find(
+          (m) =>
+            normalizeDrugGenericKey(m.genericName || m.name) === medTier.activeIngredient ||
+            m.name.toLowerCase() === medTier.drugName.toLowerCase()
+        );
+        const matchedCard = redFlagCards.find(
+          (c) =>
+            normalizeDrugGenericKey(c.genericName || c.name) === medTier.activeIngredient ||
+            c.name.toLowerCase() === medTier.drugName.toLowerCase()
+        );
+        const medRiskScore = calculateMedicationRiskScore({
+          medicationName: medTier.drugName,
+          prrValue: matchedCard?.prrValue ?? null,
+          hasHighPrr: Boolean(
+            (evSummary?.statisticalPharmacovigilanceSignals || []).some(
+              (s) => s.genericKey === medTier.activeIngredient
+            ) || matchedCard?.prrValue
+          ),
+          hasBoxedWarning: Boolean(
+            (evSummary?.fdaLabelingWarnings || []).some(
+              (w) => w.genericKey === medTier.activeIngredient && w.warningType === 'FDA Boxed Warning'
+            ) || matchedCard?.boxedWarningSummary
+          ),
+          hasMetabolizerDefect: Boolean(
+            hasGeneticData &&
+              (evSummary?.actionablePharmacogenomicGuidance || []).some(
+                (g) => g.genericKey === medTier.activeIngredient && g.isActionable
+              )
+          ),
+          hasGeneticData,
+          hasCyp450GeneticVariation: hasCyp450VariationForPdf,
+          interactionSeverities: matchedMed
+            ? this.getMatchingInteractionSeverities(matchedMed.name, matchedMed.genericName, safeInteractions)
+            : [],
+        });
+
+        const accentForTier: RgbColor =
+          medTier.highestTier === 'RED'
+            ? CRIMSON_DARK
+            : medTier.highestTier === 'HIGH_PRIORITY_ALERT'
+              ? [220, 38, 38]
+              : medTier.highestTier === 'ORANGE'
+                ? [194, 65, 12]
+                : medTier.highestTier === 'YELLOW'
+                  ? AMBER
+                  : medTier.highestTier === 'GRAY'
+                    ? [71, 85, 105]
+                    : EMERALD;
+
+        const badgeLabelText =
+          medTier.highestTier === 'HIGH_PRIORITY_ALERT'
+            ? 'HIGH-PRIORITY SAFETY ALERT'
+            : medTier.highestTier === 'RED'
+              ? 'RED · FORMAL CONTRAINDICATION'
+              : `${medTier.highestTier} · ${medTier.tierShortLabel.toUpperCase()}`;
+
+        const summaryLines: string[] = [];
+        for (const f of medTier.findings.slice(0, 4)) {
+          summaryLines.push(`[${f.tierLabel}] (${f.evidenceType}) ${f.exactFinding} Source: ${f.sourceAndVersion}. Limitations: ${f.limitations}`);
+        }
+        if (medTier.independentResearchCitations && medTier.independentResearchCitations.length > 0) {
+          for (const cit of medTier.independentResearchCitations.slice(0, 2)) {
+            summaryLines.push(
+              `Independent Research: ${cit.citation} (${cit.studyType}${cit.pmidOrDoi ? `; ${cit.pmidOrDoi}` : ''}). Finding: ${cit.keyFinding} Limitations: ${cit.limitations}`
+            );
+          }
+        }
+
+        const innerW = contentWidth - 10;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        const wrappedLines = summaryLines.map((line) => splitLines(line, innerW - 3));
+        const boxH =
+          9.5 +
+          wrappedLines.reduce((sum, l) => sum + l.length * 3.0 + 1.3, 0) +
+          2.2;
+
+        ensureSpace(boxH + 3.0);
+        doc.setFillColor(
+          ...(medTier.highestTier === 'HIGH_PRIORITY_ALERT' || medTier.highestTier === 'RED'
+            ? ([255, 250, 250] as RgbColor)
+            : ([255, 255, 255] as RgbColor))
+        );
+        doc.setDrawColor(...accentForTier);
+        doc.setLineWidth(medTier.highestTier === 'HIGH_PRIORITY_ALERT' || medTier.highestTier === 'RED' ? 0.5 : 0.3);
+        doc.roundedRect(margin, y, contentWidth, boxH, 1.4, 1.4, 'FD');
+        doc.setFillColor(...accentForTier);
+        doc.roundedRect(margin, y, 1.8, boxH, 0.7, 0.7, 'F');
+
+        // Header line: Badge + Drug Name + optional "Multiple Serious Risks" caution badge
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.8);
+        const pillW = Math.min(measureWidth(badgeLabelText) + 4.5, 56);
+        doc.setFillColor(...accentForTier);
+        doc.roundedRect(margin + 4.0, y + 2.2, pillW, 4.6, 0.9, 0.9, 'F');
+        doc.setTextColor(255, 255, 255);
+        putText(badgeLabelText, margin + 4.0 + pillW / 2, y + 5.3, { align: 'center' });
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.6);
+        doc.setTextColor(...INK_PRIMARY);
+        const drugTitleX = margin + 4.0 + pillW + 2.8;
+        putText(medTier.drugName, drugTitleX, y + 5.5);
+        const titleW = measureWidth(medTier.drugName);
+
+        if (medRiskScore.hasMultipleSeriousRisks) {
+          const badgeX = drugTitleX + titleW + 3.0;
+          if (badgeX + 34 < pageWidth - margin) {
+            drawMultipleSeriousRisksBadge(badgeX, y + 2.2);
+          }
+        }
+
+        let cy = y + 9.8;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.5);
+        for (const lines of wrappedLines) {
+          doc.setFillColor(...accentForTier);
+          doc.circle(margin + 5.4, cy - 0.9, 0.48, 'F');
+          doc.setTextColor(...INK_SECONDARY);
+          putText(lines, margin + 7.4, cy);
+          cy += lines.length * 3.0 + 1.3;
+        }
+        y += boxH + 2.6;
+      }
+
+      if (confirmedAdrs.length > 0) {
+        const adrInnerW = contentWidth - 10;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.6);
+        const adrRows = confirmedAdrs.map((adr) =>
+          splitLines(
+            `[${adr.severity.toUpperCase()}] ${adr.drugName}${adr.drugClass ? ` (${adr.drugClass})` : ''}: ${adr.reaction}${adr.sourceDocumentName ? ` — Source: ${adr.sourceDocumentName}` : ''}`,
+            adrInnerW - 3
+          )
+        );
+        const adrBoxH = 6.2 + adrRows.reduce((sum, l) => sum + l.length * 3.1 + 1.4, 0) + 2.0;
+        ensureSpace(adrBoxH + 3.5);
+        doc.setFillColor(254, 242, 242);
+        doc.setDrawColor(239, 68, 68);
+        doc.setLineWidth(0.35);
+        doc.roundedRect(margin, y, contentWidth, adrBoxH, 1.4, 1.4, 'FD');
+        doc.setFillColor(220, 38, 38);
+        doc.roundedRect(margin, y, 1.8, adrBoxH, 0.7, 0.7, 'F');
+
+        let ay = y + 4.4;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.0);
+        doc.setTextColor(153, 27, 27);
+        putText(`CONFIRMED PRIOR ADVERSE REACTION HISTORY FROM MEDICAL RECORDS (${confirmedAdrs.length})`, margin + 4.8, ay);
+        ay += 3.8;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.6);
+        for (const lines of adrRows) {
+          doc.setFillColor(220, 38, 38);
+          doc.circle(margin + 5.8, ay - 0.9, 0.5, 'F');
+          doc.setTextColor(...INK_SECONDARY);
+          putText(lines, margin + 8.0, ay);
+          ay += lines.length * 3.1 + 1.4;
+        }
+        y += adrBoxH + 3.0;
+      }
     }
 
     if (evSummary) {
@@ -1079,14 +1315,24 @@ export class PdfExportService {
         const titleWithStatus = rf.isDiscontinued ? `${titleBase} [PRIOR / DISCONTINUED]` : titleBase;
 
         // Right-hand visual risk meter + badge width
-        const scoreBadgeText = rf.isContraindicatedBadge
-          ? `CONTRAINDICATED \u00B7 RISK ${rf.riskScore}/10`
-          : rf.isWarningOnly
-            ? `WARNING \u00B7 RISK ${rf.riskScore}/10`
-            : `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
+        const matchedTierForCard = tierReport?.medications.find(
+          (mt) =>
+            mt.activeIngredient === normalizeDrugGenericKey(rf.genericName || rf.name) ||
+            mt.drugName.toLowerCase() === rf.name.toLowerCase()
+        );
+        const cardIsFormalContra = Boolean(matchedTierForCard?.isContraindicated || rf.isContraindicatedBadge);
+        const cardIsHighPriorityAlert = Boolean(!cardIsFormalContra && matchedTierForCard?.isHighPrioritySafetyAlert);
+
+        const scoreBadgeText = cardIsFormalContra
+          ? `FORMAL CONTRA. \u00B7 RISK ${rf.riskScore}/10`
+          : cardIsHighPriorityAlert
+            ? `HIGH-PRIORITY ALERT \u00B7 ${rf.riskScore}/10`
+            : rf.isWarningOnly
+              ? `WARNING \u00B7 RISK ${rf.riskScore}/10`
+              : `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.2);
-        const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 66);
+        const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 68);
         const meterW = 19.5; // 10 mini segments
         const rightClusterW = badgeW + meterW + 4;
 
@@ -1097,17 +1343,17 @@ export class PdfExportService {
         const headerH = Math.max(10.5, titleLines.length * 4.0 + 5.0);
 
         const regimenText = `Regimen: ${rf.dose || 'As documented'}  \u00B7  ${rf.route || 'Oral'}  \u00B7  ${rf.frequency || 'As directed'
-          }${rf.isDiscontinued ? '  (Prior / Discontinued Exposure)' : ''}`;
+          }${rf.isDiscontinued ? '  (Prior / Discontinued Exposure)' : ''}${rf.hasMultipleSeriousRisks ? '  \u00B7  [!] Multiple Serious Risks' : ''}`;
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(7.2);
         const regimenLines = splitLines(regimenText, innerW);
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.4);
-        const reasonPrefix = rf.isDualMetabolicAdrContraindicated
-          ? 'CONTRAINDICATED (Blocked/Reduced Metabolic Pathway + Disproportionately High ADR Signal): '
-          : rf.isContraindicatedBadge
-            ? 'CONTRAINDICATED: '
+        const reasonPrefix = cardIsFormalContra
+          ? 'FORMAL CONTRAINDICATION: '
+          : cardIsHighPriorityAlert
+            ? 'HIGH-PRIORITY SAFETY ALERT (Not Formal Contraindication): '
             : rf.isWarningOnly
               ? 'Safety Warning: '
               : 'Primary Safety Finding: ';
@@ -2016,23 +2262,26 @@ export class PdfExportService {
         hasBoxedWarning: Boolean(cs?.hasBoxedWarning || cm.fdaLabel?.boxedWarning),
         hasMetabolizerDefect: useGeneticDefect,
         hasGeneticData,
+        hasCyp450GeneticVariation: hasGeneticData && (
+          (cm.relevantLabFindings || []).some((lf: { gene?: string; phenotype?: string }) =>
+            hasAlteredCyp450Phenotype(lf.gene, lf.phenotype)
+          ) ||
+          dnaFindings.some((df) => hasAlteredCyp450Phenotype(df.gene, df.phenotype)) ||
+          hasAlteredCyp450Phenotype(cs?.gene, cs?.phenotype)
+        ),
         gene: useGeneticDefect ? cs?.gene : undefined,
         phenotype: useGeneticDefect ? cs?.phenotype : undefined,
         pgxActionTier: evaluatedPgxTier,
         interactionSeverities: this.getMatchingInteractionSeverities(m.name, m.genericName, interactions),
       });
 
-      const isDualMetabolicAdrContraindicated = Boolean(risk.isDualMetabolicAdrContraindicated);
-      const isContraindicatedBadge = Boolean(
-        isDualMetabolicAdrContraindicated || evaluatedPgxTier === 'contraindicated'
-      );
+      const isDualMetabolicAdrContraindicated = false;
+      const isContraindicatedBadge = Boolean(evaluatedPgxTier === 'contraindicated');
       const warnOnly = isContraindicatedBadge
         ? false
-        : isWarningOnlyFlag(risk.score, useGeneticDefect, isDualMetabolicAdrContraindicated);
-      if (isDualMetabolicAdrContraindicated) {
-        badgeText = 'CONTRAINDICATED · DNA + HIGH ADR';
-      } else if (isContraindicatedBadge) {
-        badgeText = 'CONTRAINDICATED';
+        : isWarningOnlyFlag(risk.score, useGeneticDefect, false);
+      if (isContraindicatedBadge) {
+        badgeText = 'FORMAL CONTRAINDICATION';
       }
 
       cards.push({
@@ -2058,6 +2307,7 @@ export class PdfExportService {
         isWarningOnly: warnOnly,
         isDualMetabolicAdrContraindicated,
         isContraindicatedBadge,
+        hasMultipleSeriousRisks: risk.hasMultipleSeriousRisks,
       });
     }
 

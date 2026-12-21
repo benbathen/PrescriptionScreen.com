@@ -1,28 +1,43 @@
 /**
- * Shared Deterministic 5-Tier Clinical Evidence Classification Module
+ * Shared Deterministic Medication Safety Classification Module
  *
  * Consumed identically by BOTH the free screening dashboard (App) and the
  * Physician Discussion Packet PDF (PdfExportService).
  *
- * Five strictly separated, explainable evidence tiers:
- *  - RED    : Established contraindication, specifically applicable & authoritatively supported.
- *  - ORANGE : Actionable clinical finding or documented warning requiring clinician review.
- *  - YELLOW : Statistical surveillance signal or research/PK association; NEVER a contraindication.
- *  - GRAY   : Missing, unsupported, uncertain, or conflicting information.
- *  - GREEN  : No supported conflict identified within screening coverage; NOT a guarantee of safety.
+ * Strictly separates formal regulatory/guideline contraindications from
+ * high-priority patient-specific safety alerts and lower evidence tiers:
+ *  - RED                  : Formal Contraindication — official FDA Section 4 / Boxed
+ *                           Contraindication, absolute CPIC contraindication, contraindicated DDI,
+ *                           or confirmed severe drug allergy.
+ *  - HIGH_PRIORITY_ALERT  : Red HIGH-PRIORITY SAFETY ALERT — clinically significant patient-specific
+ *                           convergence of verified drug-specific actionable PGx, confirmed prior
+ *                           serious adverse reactions, relevant drug interactions/phenoconversion,
+ *                           and/or serious pharmacovigilance signals (or direct re-exposure to a
+ *                           confirmed prior serious ADR). NEVER misrepresents statistical
+ *                           associations as formal contraindications and NEVER computes unsupported
+ *                           individual risk probabilities.
+ *  - ORANGE               : Actionable clinical finding or documented warning requiring clinician review.
+ *  - YELLOW               : Statistical surveillance signal or informational PK/research association;
+ *                           NEVER a contraindication.
+ *  - GRAY                 : Missing, unsupported, uncertain, or conflicting information.
+ *  - GREEN                : No supported conflict identified within screening coverage; NOT a guarantee of safety.
  *
  * Guardrails:
  *  - Multiple findings coexist independently per medication.
- *  - Unrelated evidence (e.g., reduced metabolism + FAERS PRR) is NEVER combined into a contraindication.
- *  - An applicable RED contraindication is NEVER hidden or downgraded by a composite/heuristic score.
+ *  - FAERS statistical signals alone NEVER trigger RED or HIGH_PRIORITY_ALERT.
+ *  - Non-actionable informational PK associations (e.g., CPIC Level C) + FAERS NEVER trigger RED or HIGH_PRIORITY_ALERT.
+ *  - An applicable RED Formal Contraindication is NEVER hidden or downgraded by a composite/heuristic score.
+ *  - Independent clinical & pharmacokinetic research citations include explicit evidence limitations.
  *  - Deterministic rules govern all clinical classification; never instructs autonomous medication changes.
  */
 
 import {
   ClinicalContextVariables,
+  ClinicalResearchCitation,
   PhenoconversionAdvisory,
   evaluateDrugSpecificPgx,
   evaluatePhenoconversionAdvisories,
+  getIndependentClinicalResearchCitations,
   normalizeDrugGenericKey,
   ResolvedGeneStatus,
 } from './clinical-pgx-rules';
@@ -30,9 +45,24 @@ import {
   ClinicalEvidenceSummary,
   ClinicalEvidenceMedicationInput,
 } from './clinical-evidence-summary';
+import { ConfirmedAdverseReactionRecord } from '../models/health.models';
 import { FAERS_POPULATION_DISCLAIMER } from './prr-math';
 
-export type ClinicalEvidenceTier = 'RED' | 'ORANGE' | 'YELLOW' | 'GRAY' | 'GREEN';
+export type ClinicalEvidenceTier =
+  | 'RED'
+  | 'HIGH_PRIORITY_ALERT'
+  | 'ORANGE'
+  | 'YELLOW'
+  | 'GRAY'
+  | 'GREEN';
+
+export type MedicationSafetyClassification =
+  | 'FORMAL_CONTRAINDICATION'
+  | 'HIGH_PRIORITY_SAFETY_ALERT'
+  | 'ACTIONABLE_CLINICAL_WARNING'
+  | 'SURVEILLANCE_OR_RESEARCH_SIGNAL'
+  | 'DATA_GAP_OR_CONFLICT'
+  | 'NO_SUPPORTED_CONFLICT';
 
 export type ClinicalFindingEvidenceType =
   | 'FDA Labeling (Contraindication)'
@@ -41,6 +71,8 @@ export type ClinicalFindingEvidenceType =
   | 'CPIC / FDA Pharmacogenomic Guideline'
   | 'Established Drug-Drug Interaction'
   | 'Phenoconversion Advisory'
+  | 'Confirmed Prior Adverse Reaction History'
+  | 'Converging Patient-Specific Safety Alert'
   | 'Statistical Pharmacovigilance Surveillance (FAERS)'
   | 'Research / Pharmacokinetic Association'
   | 'Data Gap / Conflicting Result'
@@ -59,15 +91,21 @@ export interface ExplainableClinicalFinding {
   sourceAndVersion: string;
   limitations: string;
   clinicianQuestions: string[];
+  independentResearchCitations?: ClinicalResearchCitation[];
 }
 
 export interface MedicationTierSummary {
   drugName: string;
   activeIngredient: string;
   highestTier: ClinicalEvidenceTier;
+  safetyClassification: MedicationSafetyClassification;
   tierLabel: string;
   tierShortLabel: string;
   isContraindicated: boolean;
+  isHighPrioritySafetyAlert: boolean;
+  contributingAlertFactors: string[];
+  confirmedAdverseReactions: ConfirmedAdverseReactionRecord[];
+  independentResearchCitations: ClinicalResearchCitation[];
   findings: ExplainableClinicalFinding[];
   coexistingTierCounts: Record<ClinicalEvidenceTier, number>;
   notAGuaranteeOfSafetyNotice: string;
@@ -78,6 +116,8 @@ export interface ClinicalTierClassificationReport {
   allFindings: ExplainableClinicalFinding[];
   tierCounts: Record<ClinicalEvidenceTier, number>;
   medicationTierCounts: Record<ClinicalEvidenceTier, number>;
+  highPriorityAlertCount: number;
+  confirmedAdverseReactions: ConfirmedAdverseReactionRecord[];
   urgentSymptomNotice: string;
   extractedRecordReviewNotice: string;
   scopeAndLimitationsNotice: string;
@@ -89,14 +129,28 @@ export interface ClinicalTierClassifierInput {
   resolvedGenes?: Record<string, ResolvedGeneStatus>;
   hasUploadedGeneticData?: boolean;
   clinicalContext?: ClinicalContextVariables;
+  confirmedAdverseReactions?: ConfirmedAdverseReactionRecord[];
 }
 
 export const TIER_PRIORITY_ORDER: Record<ClinicalEvidenceTier, number> = {
-  RED: 5,
+  RED: 6,
+  HIGH_PRIORITY_ALERT: 5,
   ORANGE: 4,
   YELLOW: 3,
   GRAY: 2,
   GREEN: 1,
+};
+
+export const TIER_TO_SAFETY_CLASSIFICATION: Record<
+  ClinicalEvidenceTier,
+  MedicationSafetyClassification
+> = {
+  RED: 'FORMAL_CONTRAINDICATION',
+  HIGH_PRIORITY_ALERT: 'HIGH_PRIORITY_SAFETY_ALERT',
+  ORANGE: 'ACTIONABLE_CLINICAL_WARNING',
+  YELLOW: 'SURVEILLANCE_OR_RESEARCH_SIGNAL',
+  GRAY: 'DATA_GAP_OR_CONFLICT',
+  GREEN: 'NO_SUPPORTED_CONFLICT',
 };
 
 export const TIER_METADATA: Record<
@@ -108,16 +162,22 @@ export const TIER_METADATA: Record<
   }
 > = {
   RED: {
-    label: 'RED · Established Contraindication',
-    shortLabel: 'Established Contraindication',
+    label: 'RED · Formal Contraindication',
+    shortLabel: 'Formal Contraindication',
     description:
-      'Specifically applicable, authoritatively supported contraindication (FDA Section 4, Boxed Warning contraindication, or CPIC/FDA contraindicated drug-gene/DDI pair).',
+      'Specifically applicable, authoritatively supported formal contraindication (FDA Section 4, Boxed Warning contraindication, absolute CPIC/FDA contraindicated drug-gene/DDI pair, or confirmed drug allergy).',
+  },
+  HIGH_PRIORITY_ALERT: {
+    label: 'HIGH-PRIORITY SAFETY ALERT',
+    shortLabel: 'High-Priority Safety Alert',
+    description:
+      'Red patient-specific safety alert triggered by clinically significant converging risk factors (verified drug-specific actionable PGx, confirmed prior serious adverse reaction history, relevant drug interactions/phenoconversion, and/or serious pharmacovigilance signals). NOT a formal FDA contraindication and does NOT calculate an unsupported individual risk probability.',
   },
   ORANGE: {
     label: 'ORANGE · Actionable Clinical Finding',
     shortLabel: 'Actionable Warning',
     description:
-      'Actionable CPIC/FDA pharmacogenomic recommendation, official FDA labeling warning/dosage restriction, established DDI warning, or supported phenoconversion advisory requiring clinician review.',
+      'Actionable CPIC/FDA pharmacogenomic recommendation, official FDA labeling warning/dosage restriction, established DDI warning, confirmed prior adverse reaction, or supported phenoconversion advisory requiring clinician review.',
   },
   YELLOW: {
     label: 'YELLOW · Surveillance / Research Association',
@@ -143,13 +203,70 @@ export const URGENT_SYMPTOM_EVALUATION_NOTICE =
   'Do not start, stop, or adjust any prescribed medication on your own. If you experience urgent or severe symptoms (such as chest pain, difficulty breathing, severe rash/swelling, acute agitation/akathisia, suicidal thoughts, or severe bleeding), seek immediate in-person medical or emergency evaluation rather than relying on an automated tool.';
 
 export const EXTRACTED_RECORD_REVIEW_NOTICE =
-  'Any medications, doses, allergies, or genetic genotypes extracted from uploaded files must be reviewed and confirmed against your original pharmacy bottles and laboratory reports before clinical discussion.';
+  'Any medications, doses, allergies, prior adverse reactions, or genetic genotypes extracted from uploaded files must be reviewed and confirmed against your original pharmacy bottles and laboratory reports before clinical discussion.';
 
 export const SCOPE_AND_LIMITATIONS_NOTICE =
-  'Prescription Screen organizes documented medication-safety evidence and structured questions for clinician review. Independent clinical validation has not been completed; screening coverage is limited to verified rules and available public datasets. A "No Supported Conflict Identified" result is NOT a guarantee of safety.';
+  'Prescription Screen organizes documented medication-safety evidence and structured questions for clinician review. Formal contraindications are strictly separated from patient-specific HIGH-PRIORITY SAFETY ALERTS and statistical FAERS signals; individual risk probabilities are never calculated. Independent clinical validation has not been completed; a "No Supported Conflict Identified" result is NOT a guarantee of safety.';
+
+const PHARMACOLOGICAL_CLASS_MAP: Record<string, string> = {
+  escitalopram: 'SSRI',
+  citalopram: 'SSRI',
+  fluoxetine: 'SSRI',
+  sertraline: 'SSRI',
+  paroxetine: 'SSRI',
+  fluvoxamine: 'SSRI',
+  venlafaxine: 'SNRI',
+  desvenlafaxine: 'SNRI',
+  duloxetine: 'SNRI',
+  bupropion: 'NDRI',
+  amitriptyline: 'TCA',
+  nortriptyline: 'TCA',
+  imipramine: 'TCA',
+  clomipramine: 'TCA',
+  simvastatin: 'Statin',
+  atorvastatin: 'Statin',
+  rosuvastatin: 'Statin',
+  pravastatin: 'Statin',
+  lovastatin: 'Statin',
+  fluvastatin: 'Statin',
+  pitavastatin: 'Statin',
+  codeine: 'Opioid',
+  tramadol: 'Opioid',
+  oxycodone: 'Opioid',
+  hydrocodone: 'Opioid',
+  morphine: 'Opioid',
+  warfarin: 'Anticoagulant',
+  apixaban: 'Anticoagulant',
+  rivaroxaban: 'Anticoagulant',
+  dabigatran: 'Anticoagulant',
+  clopidogrel: 'Antiplatelet',
+  prasugrel: 'Antiplatelet',
+  ticagrelor: 'Antiplatelet',
+  ibuprofen: 'NSAID',
+  naproxen: 'NSAID',
+  celecoxib: 'NSAID',
+  meloxicam: 'NSAID',
+  diclofenac: 'NSAID',
+  ketorolac: 'NSAID',
+  omeprazole: 'PPI',
+  esomeprazole: 'PPI',
+  lansoprazole: 'PPI',
+  pantoprazole: 'PPI',
+};
+
+function getDrugPharmacologicalClass(genericKey: string): string | null {
+  return PHARMACOLOGICAL_CLASS_MAP[genericKey] ?? null;
+}
 
 function emptyTierCounts(): Record<ClinicalEvidenceTier, number> {
-  return { RED: 0, ORANGE: 0, YELLOW: 0, GRAY: 0, GREEN: 0 };
+  return {
+    RED: 0,
+    HIGH_PRIORITY_ALERT: 0,
+    ORANGE: 0,
+    YELLOW: 0,
+    GRAY: 0,
+    GREEN: 0,
+  };
 }
 
 function matchesMedicationName(
@@ -167,8 +284,59 @@ function matchesMedicationName(
   return tLow === cLow || tLow.includes(cLow) || cLow.includes(tLow);
 }
 
+interface MatchedAdverseReaction {
+  record: ConfirmedAdverseReactionRecord;
+  matchType: 'exact_drug' | 'same_class';
+}
+
+function matchConfirmedAdverseReactions(
+  drugName: string,
+  genericKey: string,
+  confirmedAdrs: ConfirmedAdverseReactionRecord[]
+): MatchedAdverseReaction[] {
+  const drugClass = getDrugPharmacologicalClass(genericKey);
+  const matches: MatchedAdverseReaction[] = [];
+
+  for (const adr of confirmedAdrs) {
+    if (!adr || adr.confirmed !== true) continue;
+    const suspectedGeneric = normalizeDrugGenericKey(adr.genericName || adr.drugName);
+
+    if (matchesMedicationName(drugName, genericKey, adr.drugName, suspectedGeneric)) {
+      matches.push({ record: adr, matchType: 'exact_drug' });
+      continue;
+    }
+
+    const adrClass =
+      adr.drugClass?.trim().toUpperCase() ||
+      (suspectedGeneric ? getDrugPharmacologicalClass(suspectedGeneric)?.toUpperCase() : undefined) ||
+      (/\bssri\b/i.test(adr.drugName) ? 'SSRI' : undefined) ||
+      (/\bsnri\b/i.test(adr.drugName) ? 'SNRI' : undefined) ||
+      (/\bstatin\b/i.test(adr.drugName) ? 'STATIN' : undefined) ||
+      (/\bopioid\b/i.test(adr.drugName) ? 'OPIOID' : undefined) ||
+      (/\bnsaid\b/i.test(adr.drugName) ? 'NSAID' : undefined);
+
+    if (drugClass && adrClass && drugClass.toUpperCase() === adrClass) {
+      matches.push({ record: adr, matchType: 'same_class' });
+    }
+  }
+
+  return matches;
+}
+
+function dedupeResearchCitations(citations: ClinicalResearchCitation[]): ClinicalResearchCitation[] {
+  const seen = new Set<string>();
+  const out: ClinicalResearchCitation[] = [];
+  for (const c of citations) {
+    const key = (c?.pmidOrDoi || c?.citation || '').trim().toLowerCase();
+    if (!c || !key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(c);
+  }
+  return out;
+}
+
 /**
- * Deterministic 5-tier clinical evidence classifier shared between the dashboard and PDF.
+ * Deterministic clinical safety classifier shared identically between the dashboard and PDF.
  */
 export function buildClinicalTierClassification(
   input: ClinicalTierClassifierInput
@@ -176,6 +344,11 @@ export function buildClinicalTierClassification(
   const ev = input.evidenceSummary;
   const resolvedGenes = input.resolvedGenes ?? {};
   const hasDna = Boolean(input.hasUploadedGeneticData);
+
+  // Use explicitly confirmed ADRs from input or evidenceSummary (unconfirmed items are excluded)
+  const confirmedAdrs: ConfirmedAdverseReactionRecord[] = (
+    input.confirmedAdverseReactions ?? ev.confirmedAdverseReactions ?? []
+  ).filter((adr) => Boolean(adr && adr.confirmed === true && adr.drugName?.trim()));
 
   // Deduplicate medications by normalized generic key
   const uniqueMeds: Array<{ med: ClinicalEvidenceMedicationInput; genericKey: string }> = [];
@@ -212,6 +385,9 @@ export function buildClinicalTierClassification(
     const drugName = med.name;
     const activeIngredient = genericKey || med.genericName || med.name;
     const findings: ExplainableClinicalFinding[] = [];
+    const medCitations: ClinicalResearchCitation[] = [
+      ...getIndependentClinicalResearchCitations(genericKey),
+    ];
 
     const baseInputs: string[] = [
       `Medication: ${drugName}${med.dosage ? ` (${med.dosage})` : ''}${med.status ? ` [${med.status}]` : ''}`,
@@ -229,7 +405,14 @@ export function buildClinicalTierClassification(
       baseInputs.push('Documented hepatic impairment');
     }
 
-    // 0. Confirmed documented allergy match -> RED contraindication
+    // Track converging high-priority safety factors independently (distinct from Formal Contraindications)
+    const alertFactorCategories = new Set<
+      'verified_actionable_pgx' | 'confirmed_prior_serious_adr' | 'relevant_ddi_or_phenoconversion' | 'serious_pharmacovigilance_signal'
+    >();
+    const contributingAlertFactors: string[] = [];
+    let hasDirectReexposureSeriousAdr = false;
+
+    // 0. Confirmed documented allergy match -> RED Formal Contraindication
     const matchedAllergy = documentedAllergies.find(
       (allergy) =>
         allergy === activeIngredient.toLowerCase() ||
@@ -258,7 +441,7 @@ export function buildClinicalTierClassification(
       });
     }
 
-    // 1. Established Drug-Drug Interactions (RED for contraindication, ORANGE for warning/monitoring)
+    // 1. Established Drug-Drug Interactions (RED for formal contraindication, ORANGE for warning/monitoring)
     for (const ddi of ev.establishedDrugInteractions) {
       const involvesDrug =
         matchesMedicationName(drugName, genericKey, ddi.drugA) ||
@@ -267,6 +450,13 @@ export function buildClinicalTierClassification(
 
       const partner = matchesMedicationName(drugName, genericKey, ddi.drugA) ? ddi.drugB : ddi.drugA;
       const tier: ClinicalEvidenceTier = ddi.classification === 'contraindication' ? 'RED' : 'ORANGE';
+      if (ddi.classification !== 'contraindication') {
+        alertFactorCategories.add('relevant_ddi_or_phenoconversion');
+        contributingAlertFactors.push(
+          `Relevant Drug Interaction: ${ddi.drugA} + ${ddi.drugB} (${ddi.title})`
+        );
+      }
+
       findings.push({
         id: `ddi-${ddi.id}-${genericKey}`,
         tier,
@@ -289,13 +479,24 @@ export function buildClinicalTierClassification(
       });
     }
 
-    // 2. Actionable Pharmacogenomic Guidance (RED if contraindicated, ORANGE if actionable)
+    // 2. Actionable Pharmacogenomic Guidance (RED if formal contraindication, ORANGE if actionable)
     for (const pgx of ev.actionablePharmacogenomicGuidance) {
       if (!matchesMedicationName(drugName, genericKey, pgx.medicationName, pgx.genericKey)) continue;
-      const tier: ClinicalEvidenceTier =
-        pgx.clinicalActionTier === 'contraindicated' || pgx.isAbsoluteContraindication
-          ? 'RED'
-          : 'ORANGE';
+      const isFormalContra =
+        pgx.clinicalActionTier === 'contraindicated' || pgx.isAbsoluteContraindication;
+      const tier: ClinicalEvidenceTier = isFormalContra ? 'RED' : 'ORANGE';
+
+      if (pgx.independentResearchCitations && pgx.independentResearchCitations.length > 0) {
+        medCitations.push(...pgx.independentResearchCitations);
+      }
+
+      if (!isFormalContra && pgx.isActionable && pgx.clinicalActionTier !== 'informational_pk_only') {
+        alertFactorCategories.add('verified_actionable_pgx');
+        contributingAlertFactors.push(
+          `Verified Actionable PGx: ${pgx.gene} ${pgx.genotype || ''} (${pgx.phenotype}) affecting ${drugName}`
+        );
+      }
+
       findings.push({
         id: `pgx-actionable-${pgx.gene}-${genericKey}`,
         tier,
@@ -311,18 +512,24 @@ export function buildClinicalTierClassification(
         mechanism: pgx.mechanismSummary,
         sourceAndVersion: `${pgx.guidelineCitation} (${pgx.guidelineVersion}); ${pgx.fdaLabelReference}`,
         limitations:
+          pgx.limitations ||
           'Applies only if the reported genotype came from a validated clinical pharmacogenomic assay. Non-genetic factors (dose, organ function, co-medications) must also be evaluated by the prescriber.',
         clinicianQuestions: [
           `My lab report lists ${pgx.gene} ${pgx.genotype || ''} (${pgx.phenotype}). Does this warrant a dose adjustment or alternative to ${drugName}?`,
           'Should my genetic result be verified with a clinical CLIA-certified laboratory report before making any therapy change?',
         ],
+        independentResearchCitations: pgx.independentResearchCitations,
       });
     }
 
     // 2B. Informational Pharmacokinetic / Research PGx Associations (e.g., bupropion/CYP2B6, fluoxetine/CYP2D6) -> YELLOW
+    //     NEVER counts as verified_actionable_pgx and NEVER escalates into HIGH_PRIORITY_ALERT or RED.
     if (hasDna) {
       const directEval = evaluateDrugSpecificPgx(drugName, med.genericName, resolvedGenes);
       if (directEval && directEval.clinicalActionTier === 'informational_pk_only') {
+        if (directEval.independentResearchCitations && directEval.independentResearchCitations.length > 0) {
+          medCitations.push(...directEval.independentResearchCitations);
+        }
         findings.push({
           id: `pgx-info-${directEval.gene}-${genericKey}`,
           tier: 'YELLOW',
@@ -338,10 +545,12 @@ export function buildClinicalTierClassification(
           mechanism: directEval.mechanismSummary,
           sourceAndVersion: `${directEval.guidelineCitation} (${directEval.guidelineVersion}); ${directEval.fdaLabelReference}`,
           limitations:
+            directEval.limitations ||
             'Pharmacokinetic variation alone does not establish an actionable prescribing guideline or contraindication. CPIC / FDA currently do not recommend genotype-guided dosing changes solely for this pair.',
           clinicianQuestions: [
             `My report shows ${directEval.gene} ${directEval.genotype || ''} (${directEval.phenotype}). Even though there is no formal genotype-based dosing rule for ${drugName}, should we monitor clinically for tolerability or response?`,
           ],
+          independentResearchCitations: directEval.independentResearchCitations,
         });
       }
     }
@@ -350,6 +559,11 @@ export function buildClinicalTierClassification(
     for (const advisory of phenoconversionAdvisories) {
       if (!matchesMedicationName(drugName, genericKey, advisory.substrateDrug)) continue;
       const mechanismLabel = advisory.mechanism.replace(/_/g, ' ');
+      alertFactorCategories.add('relevant_ddi_or_phenoconversion');
+      contributingAlertFactors.push(
+        `Phenoconversion Advisory: ${advisory.perpetratorDrug} (${mechanismLabel} of ${advisory.enzyme})`
+      );
+
       findings.push({
         id: `phenoconversion-${advisory.enzyme}-${normalizeDrugGenericKey(advisory.perpetratorDrug)}-${genericKey}`,
         tier: 'ORANGE',
@@ -374,9 +588,56 @@ export function buildClinicalTierClassification(
       });
     }
 
+    // 2D. Confirmed Prior Adverse Reaction History (from uploaded medical records / verified clinical history)
+    const matchedAdrs = matchConfirmedAdverseReactions(drugName, genericKey, confirmedAdrs);
+    for (const { record: adr, matchType } of matchedAdrs) {
+      const scopeLabel =
+        matchType === 'exact_drug'
+          ? `Same-Drug Prior Reaction (${adr.drugName})`
+          : `Same-Class Prior Reaction (${adr.drugName}${adr.drugClass ? ` / ${adr.drugClass}` : ''})`;
+
+      if (adr.severity === 'serious') {
+        alertFactorCategories.add('confirmed_prior_serious_adr');
+        contributingAlertFactors.push(
+          `Confirmed Prior Serious Adverse Reaction (${scopeLabel}): ${adr.reaction}`
+        );
+        if (matchType === 'exact_drug') {
+          hasDirectReexposureSeriousAdr = true;
+        }
+      }
+
+      findings.push({
+        id: `adr-${adr.id}-${genericKey}`,
+        tier: 'ORANGE',
+        tierLabel: TIER_METADATA.ORANGE.label,
+        drugName,
+        activeIngredient,
+        relevantPatientInputs: [
+          ...baseInputs,
+          `Confirmed medical-record history (${scopeLabel}): ${adr.reaction}`,
+          ...(adr.sourceDocumentName ? [`Source record: ${adr.sourceDocumentName}`] : []),
+          ...(adr.dateDocumented ? [`Recorded date: ${adr.dateDocumented}`] : []),
+        ],
+        exactFinding: `Confirmed Prior ${adr.severity === 'serious' ? 'Serious' : 'Documented'} Adverse Reaction (${scopeLabel}): ${adr.reaction}.${adr.exactSupportingText ? ` Chart note excerpt: "${adr.exactSupportingText}"` : ''}`,
+        evidenceType: 'Confirmed Prior Adverse Reaction History',
+        mechanism:
+          matchType === 'exact_drug'
+            ? `Documented prior adverse reaction directly attributed to ${adr.drugName} indicates potential recurrence risk upon re-exposure.`
+            : `Documented prior adverse reaction to ${adr.drugName} within the same pharmacological class (${getDrugPharmacologicalClass(genericKey) || adr.drugClass || 'shared class'}) warrants heightened clinician evaluation for class-related intolerance or cross-reactivity.`,
+        sourceAndVersion: adr.sourceDocumentName
+          ? `Patient-Confirmed Medical Record (${adr.sourceDocumentName})`
+          : 'Patient-Confirmed Clinical Adverse Reaction History',
+        limitations:
+          'Historical adverse reaction records depend on clinical chart attribution, concomitant therapies, and dosing context at the time of the event. A documented prior reaction does not automatically constitute a formal FDA contraindication and does not calculate a numeric recurrence probability.',
+        clinicianQuestions: [
+          `My medical records document a prior ${adr.severity} reaction (${adr.reaction}) linked to ${adr.drugName}. How does this history affect prescribing or monitoring ${drugName}?`,
+          'Should we consider an alternative pharmacological class, slower titration, or closer early symptom follow-up?',
+        ],
+      });
+    }
+
     // 3. Official FDA Labeling Warnings -> ORANGE (general/conditional label warnings require clinician applicability check;
-    //    patient-specifically applicable contraindications such as concurrent DDI pairs, verified HLA/PGx contraindications,
-    //    or confirmed allergies are classified as RED above).
+    //    patient-specifically applicable formal contraindications are classified as RED above).
     for (const warn of ev.fdaLabelingWarnings) {
       if (!matchesMedicationName(drugName, genericKey, warn.medicationName, warn.genericKey)) continue;
       const isFdaContra = warn.warningType === 'FDA Contraindication';
@@ -407,13 +668,26 @@ export function buildClinicalTierClassification(
       });
     }
 
-    // 4. Statistical Pharmacovigilance Signals (ALWAYS YELLOW — NEVER RED/Contraindication)
+    // 4. Statistical Pharmacovigilance Signals (ALWAYS YELLOW — NEVER a Formal Contraindication alone)
     for (const sig of ev.statisticalPharmacovigilanceSignals) {
       if (!matchesMedicationName(drugName, genericKey, sig.medicationName, sig.genericKey)) continue;
       const table = sig.disclosure.contingencyTable;
       const countsText = table
         ? `2x2 counts: a=${table.a}, b=${table.b}, c=${table.c}, d=${table.d}`
         : `Case count a=${sig.caseCountA}`;
+
+      // Track as a supporting pharmacovigilance factor ONLY (cannot trigger HIGH_PRIORITY_ALERT without a patient-specific clinical factor)
+      if (
+        sig.prr >= 2.0 &&
+        sig.caseCountA >= 3 &&
+        (sig.chiSquare === null || sig.chiSquare >= 4.0)
+      ) {
+        alertFactorCategories.add('serious_pharmacovigilance_signal');
+        contributingAlertFactors.push(
+          `Serious Pharmacovigilance Signal (${sig.provenanceLabel}): PRR ${sig.prr.toFixed(2)}x (a=${sig.caseCountA}; population disproportionality only)`
+        );
+      }
+
       findings.push({
         id: `faers-${sig.dataProvenance}-${genericKey}`,
         tier: 'YELLOW',
@@ -434,6 +708,48 @@ export function buildClinicalTierClassification(
       });
     }
 
+    // 4B. Red HIGH-PRIORITY SAFETY ALERT (Strictly separated from Formal Contraindications!)
+    // Triggers ONLY when:
+    //  (a) >= 2 distinct verified risk factor categories converge AND at least 1 is a patient-specific
+    //      clinical factor (verified actionable PGx, confirmed prior serious ADR, or relevant DDI/phenoconversion), OR
+    //  (b) A confirmed prior serious adverse reaction directly matches the exact active drug (re-exposure alert).
+    // NEVER triggers from FAERS alone, and NEVER triggers from non-actionable Level C PK associations + FAERS.
+    const hasPatientSpecificAlertFactor =
+      alertFactorCategories.has('verified_actionable_pgx') ||
+      alertFactorCategories.has('confirmed_prior_serious_adr') ||
+      alertFactorCategories.has('relevant_ddi_or_phenoconversion');
+
+    const qualifiesForHighPriorityAlert =
+      hasDirectReexposureSeriousAdr ||
+      (hasPatientSpecificAlertFactor && alertFactorCategories.size >= 2);
+
+    const uniqueCitations = dedupeResearchCitations(medCitations);
+
+    if (qualifiesForHighPriorityAlert) {
+      const factorSummary = contributingAlertFactors.join(' + ');
+      findings.push({
+        id: `high-priority-alert-${genericKey}`,
+        tier: 'HIGH_PRIORITY_ALERT',
+        tierLabel: TIER_METADATA.HIGH_PRIORITY_ALERT.label,
+        drugName,
+        activeIngredient,
+        relevantPatientInputs: [...baseInputs, ...contributingAlertFactors],
+        exactFinding: `HIGH-PRIORITY SAFETY ALERT (Patient-Specific Converging Risks — Not a Formal Contraindication): ${drugName} combines ${contributingAlertFactors.length} verified safety factors (${factorSummary}). Prompt prescriber review is strongly recommended before initiating, continuing, or escalating therapy.`,
+        evidenceType: 'Converging Patient-Specific Safety Alert',
+        mechanism:
+          'Multiple independent lines of patient-specific clinical evidence (verified actionable pharmacogenomics, confirmed prior serious adverse reaction history, established drug interactions/phenoconversion, and/or serious post-marketing pharmacovigilance signals) converge on this medication. Each contributing evidence source is presented transparently below without merging statistical surveillance into a contraindication or estimating an unsupported individual probability.',
+        sourceAndVersion:
+          'Prescription Screen Deterministic Multi-Factor Safety Classifier (CPIC/FDA PGx + Confirmed Medical-Record ADR History + Curated DDI/Phenoconversion + Disclosed Pharmacovigilance Signals)',
+        limitations:
+          'This HIGH-PRIORITY SAFETY ALERT is NOT a formal FDA Section 4 contraindication and does NOT calculate an individual risk probability. Statistical FAERS signals reflect voluntary population reporting only; clinical decisions require individualized physician or pharmacist evaluation.',
+        clinicianQuestions: [
+          `Because ${drugName} triggered a HIGH-PRIORITY SAFETY ALERT across multiple converging factors (${contributingAlertFactors.slice(0, 2).join('; ')}), should we consider an alternative therapy, lower starting dose, or structured early monitoring?`,
+          'How should we weigh my verified pharmacogenomic/clinical history against the expected therapeutic benefit before making any medication change?',
+        ],
+        independentResearchCitations: uniqueCitations.length > 0 ? uniqueCitations : undefined,
+      });
+    }
+
     // 5. Unknown, Untested, Conflicting, or Unavailable Data -> GRAY
     for (const gap of ev.unknownOrInsufficientInformation) {
       const appliesToMed =
@@ -449,7 +765,9 @@ export function buildClinicalTierClassification(
         activeIngredient,
         relevantPatientInputs: [
           ...baseInputs,
-          gap.gene ? `Pharmacogene status: ${gap.gene} (${gap.reasonType.replace(/_/g, ' ')})` : `Data gap: ${gap.reasonType.replace(/_/g, ' ')}`,
+          gap.gene
+            ? `Pharmacogene status: ${gap.gene} (${gap.reasonType.replace(/_/g, ' ')})`
+            : `Data gap: ${gap.reasonType.replace(/_/g, ' ')}`,
         ],
         exactFinding: `${gap.title}: ${gap.detail}`,
         evidenceType: 'Data Gap / Conflicting Result',
@@ -467,7 +785,7 @@ export function buildClinicalTierClassification(
       });
     }
 
-    // 6. Verified Normal Control / No Supported Conflict in Coverage -> GREEN (ONLY when zero RED/ORANGE/YELLOW/GRAY exist, OR add a GREEN control note if normal PGx verified)
+    // 6. Verified Normal Control / No Supported Conflict in Coverage -> GREEN (ONLY when zero higher/GRAY findings exist)
     const normalPgxControl = ev.normalPharmacogenomicControls.find(
       (n) =>
         n.clinicalActionTier === 'standard_use' &&
@@ -489,7 +807,7 @@ export function buildClinicalTierClassification(
           : [...baseInputs],
         exactFinding: normalPgxControl
           ? `No supported conflict identified within screening coverage. Verified ${normalPgxControl.gene} (${normalPgxControl.genotype || normalPgxControl.phenotype}) supports standard FDA label-recommended dosing. NOT a guarantee of safety.`
-          : 'No supported conflict identified within current screening coverage (checked against curated DDI rules, verified PGx rules, and available FDA labeling/FAERS data). NOT a guarantee of safety.',
+          : 'No supported conflict identified within current screening coverage (checked against curated DDI rules, verified PGx rules, confirmed ADR history, and available FDA labeling/FAERS data). NOT a guarantee of safety.',
         evidenceType: 'Screening Coverage Control',
         mechanism: normalPgxControl
           ? normalPgxControl.mechanismSummary
@@ -505,7 +823,7 @@ export function buildClinicalTierClassification(
       });
     }
 
-    // Sort findings strictly RED > ORANGE > YELLOW > GRAY > GREEN so a RED contraindication is ALWAYS first
+    // Sort findings strictly RED > HIGH_PRIORITY_ALERT > ORANGE > YELLOW > GRAY > GREEN
     findings.sort((a, b) => TIER_PRIORITY_ORDER[b.tier] - TIER_PRIORITY_ORDER[a.tier]);
 
     const coexisting = emptyTierCounts();
@@ -519,13 +837,15 @@ export function buildClinicalTierClassification(
     const highestTier: ClinicalEvidenceTier =
       coexisting.RED > 0
         ? 'RED'
-        : coexisting.ORANGE > 0
-          ? 'ORANGE'
-          : coexisting.YELLOW > 0
-            ? 'YELLOW'
-            : coexisting.GRAY > 0
-              ? 'GRAY'
-              : 'GREEN';
+        : coexisting.HIGH_PRIORITY_ALERT > 0
+          ? 'HIGH_PRIORITY_ALERT'
+          : coexisting.ORANGE > 0
+            ? 'ORANGE'
+            : coexisting.YELLOW > 0
+              ? 'YELLOW'
+              : coexisting.GRAY > 0
+                ? 'GRAY'
+                : 'GREEN';
 
     medicationTierCounts[highestTier] += 1;
 
@@ -533,19 +853,26 @@ export function buildClinicalTierClassification(
       drugName,
       activeIngredient,
       highestTier,
+      safetyClassification: TIER_TO_SAFETY_CLASSIFICATION[highestTier],
       tierLabel: TIER_METADATA[highestTier].label,
       tierShortLabel: TIER_METADATA[highestTier].shortLabel,
       isContraindicated: highestTier === 'RED',
+      isHighPrioritySafetyAlert: coexisting.HIGH_PRIORITY_ALERT > 0,
+      contributingAlertFactors,
+      confirmedAdverseReactions: matchedAdrs.map((m) => m.record),
+      independentResearchCitations: uniqueCitations,
       findings,
       coexistingTierCounts: coexisting,
       notAGuaranteeOfSafetyNotice:
         highestTier === 'GREEN'
           ? 'No supported conflict identified within screening coverage — NOT a guarantee of safety.'
-          : 'Review all coexisting evidence categories independently with a licensed physician or clinical pharmacist.',
+          : highestTier === 'HIGH_PRIORITY_ALERT'
+            ? 'Patient-specific HIGH-PRIORITY SAFETY ALERT — NOT a formal FDA contraindication and does NOT calculate an individual risk probability. Review all contributing evidence with a licensed clinician.'
+            : 'Review all coexisting evidence categories independently with a licensed physician or clinical pharmacist.',
     });
   }
 
-  // Sort medications strictly RED > ORANGE > YELLOW > GRAY > GREEN
+  // Sort medications strictly RED > HIGH_PRIORITY_ALERT > ORANGE > YELLOW > GRAY > GREEN
   medicationSummaries.sort(
     (a, b) => TIER_PRIORITY_ORDER[b.highestTier] - TIER_PRIORITY_ORDER[a.highestTier]
   );
@@ -555,6 +882,8 @@ export function buildClinicalTierClassification(
     allFindings,
     tierCounts: globalTierCounts,
     medicationTierCounts,
+    highPriorityAlertCount: medicationTierCounts.HIGH_PRIORITY_ALERT,
+    confirmedAdverseReactions: confirmedAdrs,
     urgentSymptomNotice: URGENT_SYMPTOM_EVALUATION_NOTICE,
     extractedRecordReviewNotice: EXTRACTED_RECORD_REVIEW_NOTICE,
     scopeAndLimitationsNotice: SCOPE_AND_LIMITATIONS_NOTICE,

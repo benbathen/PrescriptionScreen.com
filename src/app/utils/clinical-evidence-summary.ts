@@ -18,6 +18,7 @@ import {
   DetectedPairwiseInteraction,
 } from '../models/drug-interaction.models';
 import {
+  ConfirmedAdverseReactionRecord,
   FaersDataProvenance,
   FaersStatisticalDisclosure,
   LiveFaersPrrResult,
@@ -25,6 +26,7 @@ import {
 } from '../models/health.models';
 import {
   ClinicalPgxEvaluation,
+  ClinicalResearchCitation,
   ResolvedGeneStatus,
   evaluateDrugSpecificPgx,
   getGeneFunctionalRole,
@@ -70,6 +72,8 @@ export interface ActionablePgxEvidenceItem {
   guidelineCitation: string;
   guidelineVersion: string;
   fdaLabelReference: string;
+  limitations?: string;
+  independentResearchCitations?: ClinicalResearchCitation[];
 }
 
 export type FdaWarningDisplayType =
@@ -128,6 +132,7 @@ export interface ClinicalEvidenceSummary {
   establishedDrugInteractions: EstablishedDdiEvidenceItem[];
   actionablePharmacogenomicGuidance: ActionablePgxEvidenceItem[];
   normalPharmacogenomicControls: ActionablePgxEvidenceItem[];
+  confirmedAdverseReactions: ConfirmedAdverseReactionRecord[];
   fdaLabelingWarnings: FdaLabelWarningEvidenceItem[];
   statisticalPharmacovigilanceSignals: StatisticalSignalEvidenceItem[];
   unknownOrInsufficientInformation: UnknownInformationEvidenceItem[];
@@ -136,6 +141,7 @@ export interface ClinicalEvidenceSummary {
     establishedDdiWarningsPrecautions: number;
     actionablePgx: number;
     normalPgxControls: number;
+    confirmedSeriousAdrs: number;
     fdaLabelingWarnings: number;
     statisticalSignals: number;
     unknownOrInsufficient: number;
@@ -157,6 +163,7 @@ export interface ClinicalEvidenceInput {
   resolvedGenes: Record<string, ResolvedGeneStatus>;
   hasUploadedGeneticData: boolean;
   detectedInteractions: DetectedPairwiseInteraction[];
+  confirmedAdverseReactions?: ConfirmedAdverseReactionRecord[];
   faersByMedication?: Record<string, LiveFaersPrrResult | null | undefined>;
   publishedBenchmarksByMedication?: Record<string, PublishedBenchmark | null | undefined>;
   fdaLabelWarningsByMedication?: Record<string, string | null | undefined>;
@@ -331,6 +338,8 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
           guidelineCitation: evaluation.guidelineCitation,
           guidelineVersion: evaluation.guidelineVersion,
           fdaLabelReference: evaluation.fdaLabelReference,
+          limitations: evaluation.limitations,
+          independentResearchCitations: evaluation.independentResearchCitations,
         };
 
         if (evaluation.clinicalActionTier === 'untested') {
@@ -562,10 +571,16 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
     });
   }
 
+  // Only explicitly confirmed adverse reactions enter deterministic screening
+  const confirmedAdverseReactions = (input.confirmedAdverseReactions || []).filter(
+    (adr) => Boolean(adr && adr.confirmed === true && adr.drugName?.trim() && adr.reaction?.trim())
+  );
+
   return {
     establishedDrugInteractions,
     actionablePharmacogenomicGuidance,
     normalPharmacogenomicControls,
+    confirmedAdverseReactions,
     fdaLabelingWarnings,
     statisticalPharmacovigilanceSignals,
     unknownOrInsufficientInformation,
@@ -578,11 +593,12 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
       ).length,
       actionablePgx: actionablePharmacogenomicGuidance.length,
       normalPgxControls: normalPharmacogenomicControls.length,
+      confirmedSeriousAdrs: confirmedAdverseReactions.filter((adr) => adr.severity === 'serious').length,
       fdaLabelingWarnings: fdaLabelingWarnings.length,
       statisticalSignals: statisticalPharmacovigilanceSignals.length,
       unknownOrInsufficient: unknownOrInsufficientInformation.length,
     },
     clinicalReviewNotice:
-      'Evidence categories are strictly separated to distinguish established drug-drug interactions, actionable CPIC/FDA pharmacogenomic guidance, official FDA labeling warnings, statistical FAERS reporting signals, and untested/conflicting data. Statistical FAERS reporting ratios alone never establish a clinical contraindication. Review all findings with a licensed physician or clinical pharmacist before modifying any medication.',
+      'Evidence categories are strictly separated to distinguish formal contraindications, high-priority patient-specific safety alerts, established drug-drug interactions, actionable CPIC/FDA pharmacogenomic guidance, confirmed prior adverse reaction histories, official FDA labeling warnings, statistical FAERS reporting signals, and untested/conflicting data. Statistical FAERS reporting ratios alone never establish a clinical contraindication or individual risk probability. Review all findings with a licensed physician or clinical pharmacist before modifying any medication.',
   };
 }

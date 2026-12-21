@@ -19,6 +19,7 @@ import { PdfExportService } from './services/pdf-export.service';
 import { GeneDrugMatrix } from './components/gene-drug-matrix';
 import { DocumentManager } from './components/document-manager';
 import { FaersPrrRorGraph } from './components/faers-prr-ror-graph';
+import { MultipleRisksBadge } from './components/multiple-risks-badge';
 import { getApiUrl } from './utils/api.utils';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import {
@@ -39,10 +40,12 @@ import {
   MedicationTypeVisualInfo,
   getMedicationVisualInfo,
   FdaMedicationSuggestion,
+  ConfirmedAdverseReactionRecord,
 } from './models/health.models';
 import { generatePatientPharmacovigilanceRows } from './utils/pharmacovigilance-dataset';
 import {
   calculateMedicationRiskScore,
+  hasAlteredCyp450Phenotype,
   isWarningOnlyFlag,
   MedicationRiskAssessment,
 } from './utils/medication-risk-score';
@@ -99,6 +102,8 @@ export interface PendingOcrVerificationState {
   medications: UserConfirmedMedication[];
   selectedMedIndices: boolean[];
   selectedVariantIndices: boolean[];
+  adverseReactions: ConfirmedAdverseReactionRecord[];
+  selectedAdrIndices: boolean[];
   warnings: string[];
   averageConfidence: number;
   totalPagesProcessed: number;
@@ -159,6 +164,7 @@ const GUIDE_ROUTE_PREFIXES = [
     MultiSourceDashboard,
     DrugInteractionScreener,
     LandingPage,
+    MultipleRisksBadge,
   ],
   templateUrl: './app.html',
   styleUrl: './app.css',
@@ -475,6 +481,20 @@ export class App implements OnInit {
     const state = this.pendingOcrVerification();
     if (!state) return 0;
     return state.selectedVariantIndices.filter(Boolean).length;
+  });
+  readonly pendingOcrSelectedAdrCount = computed(() => {
+    const state = this.pendingOcrVerification();
+    if (!state) return 0;
+    return state.selectedAdrIndices.filter(Boolean).length;
+  });
+  readonly patientAdverseReactions = computed(() => this.pgx.confirmedAdverseReactions());
+  readonly confirmedAdverseReactionsCount = computed(
+    () => this.patientAdverseReactions().filter((r) => r.confirmed).length
+  );
+  readonly adrEntryForm: FormGroup = this.fb.group({
+    suspectedDrug: ['', Validators.required],
+    reactionSummary: ['', Validators.required],
+    severity: ['serious', Validators.required],
   });
   readonly activeSampleBundle = signal<'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri' | null>(null);
   readonly lastAppliedOutcome = signal<{
@@ -976,6 +996,7 @@ export class App implements OnInit {
       resolvedGenes,
       hasUploadedGeneticData,
       detectedInteractions,
+      confirmedAdverseReactions: this.pgx.confirmedAdverseReactions(),
       faersByMedication,
       publishedBenchmarksByMedication,
       fdaLabelWarningsByMedication,
@@ -998,6 +1019,7 @@ export class App implements OnInit {
       evidenceSummary,
       resolvedGenes,
       hasUploadedGeneticData,
+      confirmedAdverseReactions: this.pgx.confirmedAdverseReactions(),
     });
   });
 
@@ -1010,6 +1032,34 @@ export class App implements OnInit {
 
   confirmExtractedRecords(): void {
     this.extractedRecordsConfirmed.set(true);
+  }
+
+  toggleAdverseReactionConfirmation(id: string, event: Event): void {
+    const checked = Boolean((event.target as HTMLInputElement).checked);
+    this.pgx.confirmAdverseReaction(id, checked);
+  }
+
+  removeAdverseReactionRecord(id: string): void {
+    this.pgx.removeConfirmedAdverseReaction(id);
+  }
+
+  submitManualAdverseReaction(): void {
+    if (this.adrEntryForm.invalid) return;
+    const raw = this.adrEntryForm.value;
+    const drug = String(raw.suspectedDrug || '').trim();
+    const reaction = String(raw.reactionSummary || '').trim();
+    const severity = raw.severity === 'moderate' ? 'moderate' : raw.severity === 'mild' ? 'mild' : 'serious';
+    if (!drug || !reaction) return;
+    this.pgx.addConfirmedAdverseReaction({
+      id: `adr-manual-${Date.now().toString(36)}`,
+      drugName: drug,
+      genericName: normalizeDrugGenericKey(drug) || drug.toLowerCase(),
+      reaction,
+      severity,
+      confirmed: true,
+      sourceDocumentName: 'Patient-Confirmed Clinical History',
+    });
+    this.adrEntryForm.reset({ suspectedDrug: '', reactionSummary: '', severity: 'serious' });
   }
 
   getMedicationTierSummary(med: Medication): MedicationTierSummary | null {
@@ -1034,10 +1084,18 @@ export class App implements OnInit {
     switch (tier) {
       case 'RED':
         return {
-          badge: 'bg-red-700 text-white border-red-800',
-          border: 'border-red-300',
-          bg: 'bg-red-50/70',
-          text: 'text-red-800',
+          badge: 'bg-rose-900 text-white border-rose-950',
+          border: 'border-rose-400',
+          bg: 'bg-rose-50/80',
+          text: 'text-rose-950',
+          dot: 'bg-rose-800',
+        };
+      case 'HIGH_PRIORITY_ALERT':
+        return {
+          badge: 'bg-red-600 text-white border-red-700',
+          border: 'border-red-400',
+          bg: 'bg-red-50/85',
+          text: 'text-red-900',
           dot: 'bg-red-600',
         };
       case 'ORANGE':
@@ -1197,6 +1255,7 @@ export class App implements OnInit {
   getDnaFindingRedFlag(finding: PatientFriendlyDnaFinding): {
     isRedFlag: boolean;
     isContraindicated: boolean;
+    isHighPrioritySafetyAlert: boolean;
     isDualMetabolicAdrContraindicated: boolean;
     categoryBadge: string;
     explanation: string;
@@ -1212,7 +1271,11 @@ export class App implements OnInit {
       finding.genericName,
       this.pgx.resolvedPharmacogenes()
     );
-    const risk = this.getRiskScoreByName(finding.medicineName, finding.genericName);
+    const tierMed = this.clinicalTierReport().medications.find(
+      (m) =>
+        (canonicalKey && m.activeIngredient.toLowerCase() === canonicalKey.toLowerCase()) ||
+        m.drugName.toLowerCase().trim() === medName
+    );
     const sig = this.clinicalEvidenceSummary().statisticalPharmacovigilanceSignals.find(
       (s) =>
         s.genericKey === canonicalKey ||
@@ -1221,24 +1284,28 @@ export class App implements OnInit {
     );
 
     const hasHighPrrRor = Boolean(sig);
-    const isDualMetabolicAdrContraindicated = Boolean(risk.isDualMetabolicAdrContraindicated);
-    const isContraindicated =
-      isDualMetabolicAdrContraindicated || pgxEval?.clinicalActionTier === 'contraindicated';
+    const isContraindicated = Boolean(
+      tierMed?.isContraindicated || pgxEval?.clinicalActionTier === 'contraindicated'
+    );
+    const isHighPrioritySafetyAlert = Boolean(
+      !isContraindicated && tierMed?.isHighPrioritySafetyAlert
+    );
+    const isDualMetabolicAdrContraindicated = false;
 
     const baseBadge = pgxEval
       ? `${pgxEval.gene} ${pgxEval.phenotype} · ${finding.badgeLabel}`
       : `${finding.gene} ${finding.phenotype}`;
-    const categoryBadge = isDualMetabolicAdrContraindicated
-      ? `CONTRAINDICATED · ${finding.gene} ${finding.phenotype} + High ADR Signal`
-      : isContraindicated
-        ? `CONTRAINDICATED · ${baseBadge}`
+    const categoryBadge = isContraindicated
+      ? `FORMAL CONTRAINDICATION · ${baseBadge}`
+      : isHighPrioritySafetyAlert
+        ? `HIGH-PRIORITY SAFETY ALERT · ${baseBadge}`
         : baseBadge;
     const explanation = pgxEval
       ? `${pgxEval.mechanismSummary} ${pgxEval.clinicalImplications} ${pgxEval.prescribingGuidance}`
       : `${finding.plainPhenotypeDescription} ${finding.whatItMeans} ${finding.clinicalGuidance}`;
 
     const prrDetails = sig
-      ? `Statistical FAERS Signal (${sig.provenanceLabel}): PRR ${sig.prr.toFixed(2)}x${sig.chiSquare != null ? ` • Yates χ²: ${sig.chiSquare.toFixed(1)}` : ''} • a = ${sig.caseCountA} (spontaneous reporting metric only; not an incidence rate)`
+      ? `Statistical FAERS Signal (${sig.provenanceLabel}): PRR ${sig.prr.toFixed(2)}x${sig.chiSquare != null ? ` • Yates χ²: ${sig.chiSquare.toFixed(1)}` : ''} • a = ${sig.caseCountA} (spontaneous reporting metric only; not a contraindication or incidence rate)`
       : undefined;
     const rorDetails =
       sig && sig.ror !== null ? `ROR: ${sig.ror.toFixed(2)}x` : undefined;
@@ -1246,6 +1313,7 @@ export class App implements OnInit {
     return {
       isRedFlag: true,
       isContraindicated,
+      isHighPrioritySafetyAlert,
       isDualMetabolicAdrContraindicated,
       categoryBadge,
       explanation,
@@ -1362,6 +1430,7 @@ export class App implements OnInit {
       hasBoxedWarning: cs.hasBoxedWarning,
       hasMetabolizerDefect: this.hasGeneticProfile() && cs.hasMetabolizerDefect,
       hasGeneticData: this.hasGeneticProfile(),
+      hasCyp450GeneticVariation: this.hasAnyCyp450GeneticVariation(),
       gene: cs.gene,
       phenotype: cs.phenotype,
       pgxActionTier: pgxEval?.clinicalActionTier,
@@ -1369,6 +1438,18 @@ export class App implements OnInit {
       allergySeverities: matchingAllergySevs,
     });
   }
+
+  /**
+   * True when the patient's uploaded CYP450 DNA analysis shows any altered (non-normal)
+   * CYP450 metabolizer variation (e.g., Poor, Intermediate, Rapid, Ultrarapid).
+   */
+  readonly hasAnyCyp450GeneticVariation = computed(() => {
+    if (!this.hasGeneticProfile()) return false;
+    const resolved = Object.values(this.pgx.resolvedPharmacogenes());
+    return resolved.some(
+      (g) => g.isTested && !g.hasConflict && hasAlteredCyp450Phenotype(g.gene, g.phenotype)
+    );
+  });
 
   /**
    * Returns true when a flagged medication should use amber/orange caution styling
@@ -1470,11 +1551,20 @@ export class App implements OnInit {
       combinedScore >= 9 ? 'crimson' : combinedScore >= 7 ? 'red' : combinedScore >= 3 ? 'amber' : 'emerald';
     const tier: MedicationRiskAssessment['tier'] =
       combinedScore >= 9 ? 'Critical Risk' : combinedScore >= 7 ? 'High Risk' : combinedScore >= 5 ? 'Elevated Risk' : combinedScore >= 3 ? 'Moderate Risk' : 'Low Risk';
+    const hasMultipleSeriousRisks =
+      base.hasMultipleSeriousRisks ||
+      scoreA.hasMultipleSeriousRisks ||
+      scoreB.hasMultipleSeriousRisks ||
+      scoreA.riskFactorCount >= 2 ||
+      scoreB.riskFactorCount >= 2;
     return {
       ...base,
       score: combinedScore,
       tier,
       tone,
+      hasMultipleSeriousRisks,
+      riskFactorCount: Math.max(base.riskFactorCount, scoreA.riskFactorCount, scoreB.riskFactorCount),
+      multipleSeriousRisksLabel: hasMultipleSeriousRisks ? 'Multiple Serious Risks' : null,
     };
   }
 
@@ -2569,6 +2659,7 @@ export class App implements OnInit {
           parsedResult.currentMedications ?? parsedResult.medications ?? []
         ).map((m) => ({ ...m }));
         const extractedVariants = parsedResult.detectedVariants ?? parsedResult.genomicFindings ?? [];
+        const extractedAdrs = (parsedResult.adverseReactionHistory ?? []).map((a) => ({ ...a }));
         const avgConfidence =
           ocrConfidences.length > 0
             ? Math.round(ocrConfidences.reduce((sum, v) => sum + v, 0) / ocrConfidences.length)
@@ -2579,7 +2670,7 @@ export class App implements OnInit {
           .trim();
 
         this.ocrVerificationConfirmed.set(false);
-        this.showOcrRawTextEditor.set(extractedMeds.length === 0 && extractedVariants.length === 0);
+        this.showOcrRawTextEditor.set(extractedMeds.length === 0 && extractedVariants.length === 0 && extractedAdrs.length === 0);
         this.pendingOcrVerification.set({
           sourceFiles: processedFiles,
           editableText: combinedEditableText,
@@ -2587,13 +2678,15 @@ export class App implements OnInit {
           medications: extractedMeds,
           selectedMedIndices: extractedMeds.map(() => true),
           selectedVariantIndices: extractedVariants.map(() => true),
+          adverseReactions: extractedAdrs,
+          selectedAdrIndices: extractedAdrs.map(() => true),
           warnings: extractionWarnings,
           averageConfidence: avgConfidence,
           totalPagesProcessed: totalOcrPages,
           ocrEngine: LOCAL_OCR_ENGINE_LABEL,
         });
         this.uploadStatusMessage.set(
-          'Local browser OCR completed. Please verify the extracted medications and genetic findings before applying.'
+          'Local browser OCR completed. Please verify the extracted medications, genetic findings, and prior adverse reactions before applying.'
         );
         return;
       }
@@ -2674,6 +2767,15 @@ export class App implements OnInit {
     });
   }
 
+  toggleOcrAdrSelection(index: number) {
+    this.pendingOcrVerification.update((state) => {
+      if (!state) return null;
+      const next = [...state.selectedAdrIndices];
+      next[index] = !next[index];
+      return { ...state, selectedAdrIndices: next };
+    });
+  }
+
   updatePendingOcrMedicationField(
     index: number,
     field: 'name' | 'dose' | 'frequency',
@@ -2719,6 +2821,7 @@ export class App implements OnInit {
         reparsed.currentMedications ?? reparsed.medications ?? []
       ).map((m) => ({ ...m }));
       const extractedVariants = reparsed.detectedVariants ?? reparsed.genomicFindings ?? [];
+      const extractedAdrs = (reparsed.adverseReactionHistory ?? []).map((a) => ({ ...a }));
 
       this.ocrVerificationConfirmed.set(false);
       this.pendingOcrVerification.set({
@@ -2727,6 +2830,8 @@ export class App implements OnInit {
         medications: extractedMeds,
         selectedMedIndices: extractedMeds.map(() => true),
         selectedVariantIndices: extractedVariants.map(() => true),
+        adverseReactions: extractedAdrs,
+        selectedAdrIndices: extractedAdrs.map(() => true),
       });
     } finally {
       this.isReparsingOcrText.set(false);
@@ -2743,6 +2848,9 @@ export class App implements OnInit {
     const allVariants =
       state.parsedResult.detectedVariants ?? state.parsedResult.genomicFindings ?? [];
     const verifiedVariants = allVariants.filter((_, idx) => state.selectedVariantIndices[idx]);
+    const verifiedAdrs = state.adverseReactions
+      .filter((_, idx) => state.selectedAdrIndices[idx])
+      .map((a) => ({ ...a, confirmed: true }));
 
     const verifiedParsed: ParsedPatientDocumentResult = {
       ...state.parsedResult,
@@ -2750,6 +2858,7 @@ export class App implements OnInit {
       medications: verifiedMeds,
       detectedVariants: verifiedVariants,
       genomicFindings: verifiedVariants,
+      adverseReactionHistory: verifiedAdrs,
     };
 
     const previous = this.patient();
@@ -3837,6 +3946,8 @@ export class App implements OnInit {
         medicalHistory: medHistory,
         patient,
         hasGeneticData: hasDna,
+        hasCyp450GeneticVariation: this.hasAnyCyp450GeneticVariation(),
+        confirmedAdverseReactions: this.pgx.confirmedAdverseReactions(),
         clinicalEvidenceSummary,
         clinicalTierReport,
       });

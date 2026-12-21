@@ -1,0 +1,597 @@
+import { describe, it, expect } from 'vitest';
+import {
+  evaluateDrugSpecificPgx,
+  getIndependentClinicalResearchCitations,
+  isPlaceholderOrDeferredLabValue,
+  resolveCanonicalGenePhenotype,
+  resolveGeneStatusWithConflictDetection,
+} from './clinical-pgx-rules';
+import { buildClinicalEvidenceSummary } from './clinical-evidence-summary';
+import {
+  buildClinicalTierClassification,
+  TIER_PRIORITY_ORDER,
+} from './clinical-tier-classifier';
+import {
+  COMPREHENSIVE_CONTRAINDICATIONS_DB,
+  getContraindicationDetail,
+  synthesizeDynamicContraindicationDetail,
+} from './contraindication-detail-database';
+import { calculateMedicationRiskScore } from './medication-risk-score';
+import { CLINICAL_DRUG_INTERACTION_RULES } from './drug-interaction-database';
+import {
+  extractAdverseReactionHistoryFromText,
+  PharmacogenomicsAdvisor,
+} from '../services/pharmacogenomics.service';
+import { PdfExportService } from '../services/pdf-export.service';
+import type {
+  ConfirmedAdverseReactionRecord,
+  LiveFaersPrrResult,
+} from '../models/health.models';
+import type { DetectedPairwiseInteraction } from '../models/drug-interaction.models';
+
+function makeLiveFaers(drug: string, prr: number, caseCountA: number): LiveFaersPrrResult {
+  return {
+    drug,
+    livePrr: prr,
+    liveChiSquare: 82.4,
+    ror: Number((prr * 1.03).toFixed(2)),
+    liveA: caseCountA,
+    liveB: 12000,
+    liveC: 50000,
+    liveD: 20000000,
+    liveTotalDrug: 12000 + caseCountA,
+    liveTotalOther: 20050000,
+    caseCount: caseCountA,
+    dataProvenance: 'verified_live_faers',
+    isVerifiedLiveFaers: true,
+    fetchedAt: '2026-12-21T00:00:00.000Z',
+    sourceLabel: 'Verified Live openFDA FAERS Query',
+  };
+}
+
+describe('Medication Safety Classification Redesign — Regression Suite', () => {
+  // ---------------------------------------------------------------------------
+  // 1. CYP2C19 *1/*3 from OneOme & Quest reports + "See Below" placeholder handling
+  // ---------------------------------------------------------------------------
+  describe('OneOme & Quest CYP2C19 *1/*3 parsing and "See Below" placeholder resilience', () => {
+    it('recognizes deferred lab placeholders without treating genuine alleles as placeholders', () => {
+      expect(isPlaceholderOrDeferredLabValue('See Below')).toBe(true);
+      expect(isPlaceholderOrDeferredLabValue('See Report')).toBe(true);
+      expect(isPlaceholderOrDeferredLabValue('Refer to Comment')).toBe(true);
+      expect(isPlaceholderOrDeferredLabValue('See Interpretation')).toBe(true);
+      expect(isPlaceholderOrDeferredLabValue('Not Reported')).toBe(true);
+      expect(isPlaceholderOrDeferredLabValue('*1/*3')).toBe(false);
+      expect(isPlaceholderOrDeferredLabValue('Intermediate Metabolizer')).toBe(false);
+    });
+
+    it('resolves CYP2C19 *1/*3 alongside a "See Below" summary row into an actionable escitalopram PGx finding', () => {
+      const resolved = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: 'See Below', reportedPhenotype: 'See Below', source: 'Quest Diagnostics Summary Table' },
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'Quest Diagnostics Detail' },
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'See Report', source: 'OneOme RightMed Report' },
+      ]);
+
+      expect(resolved.hasConflict).toBe(false);
+      expect(resolved.isTested).toBe(true);
+      expect(resolved.genotype).toBe('*1/*3');
+      expect(resolved.phenotype).toBe('Intermediate Metabolizer');
+      expect(resolved.isActionableVariant).toBe(true);
+
+      const evaluation = evaluateDrugSpecificPgx('Escitalopram (Lexapro)', 'escitalopram', {
+        CYP2C19: resolved,
+      });
+
+      expect(evaluation).not.toBeNull();
+      expect(evaluation!.isActionable).toBe(true);
+      expect(evaluation!.clinicalActionTier).toBe('caution_monitor');
+      expect(evaluation!.isAbsoluteContraindication).toBe(false);
+      expect(evaluation!.phenotype).toBe('Intermediate Metabolizer');
+      expect(evaluation!.independentResearchCitations?.length).toBeGreaterThanOrEqual(2);
+      expect(evaluation!.limitations).toBeTruthy();
+    });
+
+    it('extracts CYP2C19 *1/*3 from realistic OneOme and Quest Diagnostics reports containing "See Below"', async () => {
+      const advisor = Object.create(PharmacogenomicsAdvisor.prototype) as PharmacogenomicsAdvisor;
+      (advisor as unknown as Record<string, unknown>)['patientProfile'] = () => null;
+
+      const questReport = `
+        QUEST DIAGNOSTICS PHARMACOGENOMICS PANEL
+        Patient Name: Jordan Avery
+        Medication: Escitalopram 10 mg daily
+        Summary Table:
+        CYP2C19   See Below   See Below
+        Detailed Molecular Interpretation:
+        CYP2C19
+        Genotype: *1/*3
+        Phenotype: Intermediate Metabolizer
+      `;
+
+      const oneOmeReport = `
+        ONEOME RIGHTMED COMPREHENSIVE REPORT
+        Patient Name: Jordan Avery
+        CYP2C19: See Below
+        Gene Results Detail:
+        CYP2C19 | *1/*3 | Intermediate Metabolizer
+      `;
+
+      const parsed = await advisor.parsePatientDocuments([
+        { name: 'Quest_PGx_Report.pdf', type: 'application/pdf', textContent: questReport, size: 1200 },
+        { name: 'OneOme_RightMed_Report.pdf', type: 'application/pdf', textContent: oneOmeReport, size: 1100 },
+      ]);
+
+      const cyp2c19Findings = (parsed.laboratoryFindings ?? []).filter(
+        (lf) => lf.gene.toUpperCase() === 'CYP2C19'
+      );
+      expect(cyp2c19Findings.length).toBeGreaterThanOrEqual(1);
+      expect(
+        cyp2c19Findings.every((lf) => !/see below/i.test(lf.reportedGenotype || lf.genotype || ''))
+      ).toBe(true);
+      expect(
+        cyp2c19Findings.every((lf) => !/see below/i.test(lf.reportedPhenotype || lf.phenotype || ''))
+      ).toBe(true);
+
+      const resolved = resolveGeneStatusWithConflictDetection(
+        'CYP2C19',
+        cyp2c19Findings.map((lf) => ({
+          gene: 'CYP2C19',
+          reportedGenotype: lf.reportedGenotype || lf.genotype,
+          reportedPhenotype: lf.reportedPhenotype || lf.phenotype,
+          source: lf.sourceDocumentName || lf.sourceLab || 'Uploaded PGx Report',
+        }))
+      );
+      expect(resolved.hasConflict).toBe(false);
+      expect(resolved.genotype).toBe('*1/*3');
+      expect(resolved.phenotype).toBe('Intermediate Metabolizer');
+
+      const evalEsc = evaluateDrugSpecificPgx('Escitalopram', 'escitalopram', { CYP2C19: resolved });
+      expect(evalEsc?.isActionable).toBe(true);
+      expect(evalEsc?.clinicalActionTier).toBe('caution_monitor');
+    });
+
+    it('still fails closed on genuine conflicting lab results without overriding conflicts', () => {
+      // Conflict 1: Two labs disagree (*1/*3 IM vs *1/*17 RM)
+      const crossLabConflict = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'OneOme' },
+        { gene: 'CYP2C19', reportedGenotype: '*1/*17', reportedPhenotype: 'Rapid Metabolizer', source: 'Quest Diagnostics' },
+      ]);
+      expect(crossLabConflict.hasConflict).toBe(true);
+      expect(crossLabConflict.phenotype).toBe('Indeterminate / Conflicting');
+      expect(crossLabConflict.isActionableVariant).toBe(false);
+
+      // Conflict 2: Internal genotype vs phenotype contradiction (*1/*3 reported as Normal Metabolizer)
+      const internalConflict = resolveCanonicalGenePhenotype('CYP2C19', 'Normal Metabolizer', '*1/*3');
+      expect(internalConflict.phenotype).toBe('Indeterminate / Conflicting');
+
+      // Conflict 3: Unsupported star allele (*1/*99)
+      const unsupported = resolveCanonicalGenePhenotype('CYP2C19', undefined, '*1/*99');
+      expect(unsupported.phenotype).toBe('Indeterminate / Conflicting');
+
+      // Conflicting gene must withhold actionable PGx -> GRAY gap, NEVER HIGH_PRIORITY_ALERT or RED
+      const ev = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        resolvedGenes: { CYP2C19: crossLabConflict },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+        faersByMedication: { escitalopram: makeLiveFaers('escitalopram', 4.5, 420) },
+      });
+      expect(ev.actionablePharmacogenomicGuidance.length).toBe(0);
+      expect(ev.unknownOrInsufficientInformation.some((u) => u.reasonType === 'conflicting_genetic_result')).toBe(true);
+
+      const report = buildClinicalTierClassification({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        evidenceSummary: ev,
+        resolvedGenes: { CYP2C19: crossLabConflict },
+        hasUploadedGeneticData: true,
+      });
+      const esc = report.medications[0];
+      expect(esc.isContraindicated).toBe(false);
+      expect(esc.isHighPrioritySafetyAlert).toBe(false);
+      expect(esc.coexistingTierCounts.GRAY).toBeGreaterThan(0);
+    });
+
+    it('handles missing genetic data safely by routing to GRAY without inventing genotypes', () => {
+      const ev = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+      });
+      expect(ev.actionablePharmacogenomicGuidance.length).toBe(0);
+      expect(ev.unknownOrInsufficientInformation.some((u) => u.reasonType === 'untested_gene')).toBe(true);
+
+      const report = buildClinicalTierClassification({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        evidenceSummary: ev,
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+      });
+      expect(report.medications[0].isContraindicated).toBe(false);
+      expect(report.medications[0].isHighPrioritySafetyAlert).toBe(false);
+      expect(report.medications[0].coexistingTierCounts.GRAY).toBeGreaterThan(0);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 2. Confirmed Adverse Reaction History Extraction & Deterministic Screening
+  // ---------------------------------------------------------------------------
+  describe('Confirmed adverse reaction history from uploaded medical records', () => {
+    it('extracts documented prior serious reactions, ignores negated statements, and defaults to unconfirmed until verified', () => {
+      const clinicalNote = `
+        ASSESSMENT & PLAN:
+        Patient experienced severe akathisia and acute agitation on sertraline in 2024 requiring emergency department visit; medication was discontinued.
+        Patient denies any adverse reaction to amlodipine.
+        No history of allergy or intolerance to metformin.
+      `;
+
+      const extracted = extractAdverseReactionHistoryFromText(clinicalNote, 'Psychiatry_Progress_Note.pdf');
+      expect(extracted.length).toBe(1);
+      expect(extracted[0].genericName.toLowerCase()).toBe('sertraline');
+      expect(extracted[0].severity).toBe('serious');
+      expect(extracted[0].confirmed).toBe(false);
+      expect(extracted[0].sourceDocumentName).toBe('Psychiatry_Progress_Note.pdf');
+    });
+
+    it('excludes unconfirmed ADR records from screening until explicitly confirmed', () => {
+      const unconfirmedAdr: ConfirmedAdverseReactionRecord = {
+        id: 'adr-unconfirmed',
+        drugName: 'Escitalopram',
+        genericName: 'escitalopram',
+        drugClass: 'SSRI',
+        reaction: 'Severe akathisia and suicidal ideation',
+        severity: 'serious',
+        confirmed: false,
+        sourceDocumentName: 'Clinic_Note.pdf',
+      };
+
+      const evUnconfirmed = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+        confirmedAdverseReactions: [unconfirmedAdr],
+      });
+      expect(evUnconfirmed.confirmedAdverseReactions.length).toBe(0);
+
+      const reportUnconfirmed = buildClinicalTierClassification({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        evidenceSummary: evUnconfirmed,
+        confirmedAdverseReactions: [unconfirmedAdr],
+      });
+      expect(reportUnconfirmed.medications[0].isHighPrioritySafetyAlert).toBe(false);
+      expect(reportUnconfirmed.medications[0].isContraindicated).toBe(false);
+
+      // Once confirmed, direct serious re-exposure triggers HIGH-PRIORITY SAFETY ALERT (NOT Formal Contraindication)
+      const confirmedAdr: ConfirmedAdverseReactionRecord = { ...unconfirmedAdr, confirmed: true };
+      const evConfirmed = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+        confirmedAdverseReactions: [confirmedAdr],
+      });
+      expect(evConfirmed.confirmedAdverseReactions.length).toBe(1);
+
+      const reportConfirmed = buildClinicalTierClassification({
+        medications: [{ name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' }],
+        evidenceSummary: evConfirmed,
+        confirmedAdverseReactions: [confirmedAdr],
+      });
+      const esc = reportConfirmed.medications[0];
+      expect(esc.highestTier).toBe('HIGH_PRIORITY_ALERT');
+      expect(esc.safetyClassification).toBe('HIGH_PRIORITY_SAFETY_ALERT');
+      expect(esc.isHighPrioritySafetyAlert).toBe(true);
+      expect(esc.isContraindicated).toBe(false);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3. Strict Separation: Formal Contraindication (RED) vs HIGH-PRIORITY SAFETY ALERT
+  // ---------------------------------------------------------------------------
+  describe('Separation of Formal Contraindications vs Red HIGH-PRIORITY SAFETY ALERTS', () => {
+    it('classifies converging verified CYP2C19 *1/*3 PGx + serious FAERS signal as HIGH-PRIORITY SAFETY ALERT (never Formal Contraindication)', () => {
+      const cyp2c19Im = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'OneOme' },
+      ]);
+      const ev = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Escitalopram (Lexapro)', genericName: 'escitalopram', dosage: '10 mg' }],
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+        faersByMedication: { escitalopram: makeLiveFaers('escitalopram', 3.4, 310) },
+      });
+
+      const report = buildClinicalTierClassification({
+        medications: [{ name: 'Escitalopram (Lexapro)', genericName: 'escitalopram', dosage: '10 mg' }],
+        evidenceSummary: ev,
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+      });
+
+      const esc = report.medications[0];
+      expect(esc.highestTier).toBe('HIGH_PRIORITY_ALERT');
+      expect(esc.safetyClassification).toBe('HIGH_PRIORITY_SAFETY_ALERT');
+      expect(esc.isHighPrioritySafetyAlert).toBe(true);
+      expect(esc.isContraindicated).toBe(false);
+      expect(esc.contributingAlertFactors.length).toBeGreaterThanOrEqual(2);
+      expect(esc.findings[0].tier).toBe('HIGH_PRIORITY_ALERT');
+      expect(esc.findings[0].limitations).toMatch(/NOT a formal FDA Section 4 contraindication/i);
+      expect(esc.findings[0].limitations).toMatch(/does NOT calculate an individual risk probability/i);
+      expect(esc.independentResearchCitations.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('NEVER triggers RED or HIGH_PRIORITY_ALERT from FAERS signal alone or Level C PK + FAERS', () => {
+      // Case A: FAERS signal alone (no DNA, no DDI, no confirmed ADR)
+      const evFaersOnly = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Amlodipine', genericName: 'amlodipine', dosage: '5 mg' }],
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+        faersByMedication: { amlodipine: makeLiveFaers('amlodipine', 4.8, 500) },
+      });
+      const reportFaersOnly = buildClinicalTierClassification({
+        medications: [{ name: 'Amlodipine', genericName: 'amlodipine', dosage: '5 mg' }],
+        evidenceSummary: evFaersOnly,
+      });
+      expect(reportFaersOnly.medications[0].highestTier).toBe('YELLOW');
+      expect(reportFaersOnly.medications[0].isContraindicated).toBe(false);
+      expect(reportFaersOnly.medications[0].isHighPrioritySafetyAlert).toBe(false);
+
+      // Case B: Fluoxetine + CYP2D6 *1/*4 (CPIC Level C informational_pk_only) + Live FAERS PRR 5.0
+      const cyp2d6Im = resolveGeneStatusWithConflictDetection('CYP2D6', [
+        { gene: 'CYP2D6', reportedGenotype: '*1/*4', reportedPhenotype: 'Intermediate Metabolizer', source: 'OneOme' },
+      ]);
+      const evFluox = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Fluoxetine', genericName: 'fluoxetine', dosage: '20 mg' }],
+        resolvedGenes: { CYP2D6: cyp2d6Im },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+        faersByMedication: { fluoxetine: makeLiveFaers('fluoxetine', 5.0, 1400) },
+      });
+      const reportFluox = buildClinicalTierClassification({
+        medications: [{ name: 'Fluoxetine', genericName: 'fluoxetine', dosage: '20 mg' }],
+        evidenceSummary: evFluox,
+        resolvedGenes: { CYP2D6: cyp2d6Im },
+        hasUploadedGeneticData: true,
+      });
+      expect(reportFluox.medications[0].highestTier).toBe('ORANGE');
+      expect(reportFluox.medications[0].isContraindicated).toBe(false);
+      expect(reportFluox.medications[0].isHighPrioritySafetyAlert).toBe(false);
+    });
+
+    it('sorts Formal Contraindications (RED) strictly ahead of HIGH-PRIORITY SAFETY ALERTS', () => {
+      expect(TIER_PRIORITY_ORDER.RED).toBeGreaterThan(TIER_PRIORITY_ORDER.HIGH_PRIORITY_ALERT);
+      expect(TIER_PRIORITY_ORDER.HIGH_PRIORITY_ALERT).toBeGreaterThan(TIER_PRIORITY_ORDER.ORANGE);
+
+      const cyp2c19Im = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'Quest' },
+      ]);
+      const rule = CLINICAL_DRUG_INTERACTION_RULES.find(
+        (r) =>
+          (r.drug1 === 'simvastatin' && r.drug2 === 'clarithromycin') ||
+          (r.drug1 === 'clarithromycin' && r.drug2 === 'simvastatin')
+      )!;
+      const ddi: DetectedPairwiseInteraction[] = [
+        {
+          drugA: 'simvastatin',
+          drugB: 'clarithromycin',
+          drugADisplay: 'Simvastatin',
+          drugBDisplay: 'Clarithromycin',
+          rule,
+          timestamp: '2026-12-21T00:00:00.000Z',
+        },
+      ];
+      const meds = [
+        { name: 'Escitalopram', genericName: 'escitalopram', dosage: '10 mg' },
+        { name: 'Simvastatin', genericName: 'simvastatin', dosage: '40 mg' },
+        { name: 'Clarithromycin', genericName: 'clarithromycin', dosage: '500 mg' },
+      ];
+      const ev = buildClinicalEvidenceSummary({
+        medications: meds,
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+        detectedInteractions: ddi,
+        faersByMedication: { escitalopram: makeLiveFaers('escitalopram', 3.4, 310) },
+      });
+      const report = buildClinicalTierClassification({
+        medications: meds,
+        evidenceSummary: ev,
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+      });
+
+      expect(report.medications[0].highestTier).toBe('RED');
+      expect(report.medications[0].isContraindicated).toBe(true);
+      const esc = report.medications.find((m) => m.activeIngredient === 'escitalopram')!;
+      expect(esc.highestTier).toBe('HIGH_PRIORITY_ALERT');
+      expect(esc.isContraindicated).toBe(false);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 4. Multiple Serious Risks Caution Flag Without Altering Score Math
+  // ---------------------------------------------------------------------------
+  describe('Multiple Serious Risks caution indicator (non-score-altering)', () => {
+    it('flags Multiple Serious Risks for CYP450 variation + high ADE rate without changing numeric score math', () => {
+      const baseline = calculateMedicationRiskScore({
+        medicationName: 'Bupropion',
+        prrValue: 4.2,
+        hasHighPrr: true,
+        hasBoxedWarning: false,
+        hasMetabolizerDefect: false,
+        hasGeneticData: true,
+        hasCyp450GeneticVariation: false,
+      });
+
+      const withCypVariation = calculateMedicationRiskScore({
+        medicationName: 'Bupropion',
+        prrValue: 4.2,
+        hasHighPrr: true,
+        hasBoxedWarning: false,
+        hasMetabolizerDefect: false,
+        hasGeneticData: true,
+        hasCyp450GeneticVariation: true,
+      });
+
+      // Exact same numeric score math!
+      expect(withCypVariation.score).toBe(baseline.score);
+      expect(baseline.hasMultipleSeriousRisks).toBe(false);
+      expect(withCypVariation.hasMultipleSeriousRisks).toBe(true);
+      expect(withCypVariation.multipleSeriousRisksLabel).toBe('Multiple Serious Risks');
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 5. Legacy Contraindication Detail Database Cleanliness
+  // ---------------------------------------------------------------------------
+  describe('Legacy contraindication-detail-database.ts integrity', () => {
+    it('contains zero hardcoded patient genotypes or inflated clinical claims', () => {
+      for (const [key, entry] of Object.entries(COMPREHENSIVE_CONTRAINDICATIONS_DB)) {
+        const serialized = JSON.stringify(entry);
+        expect(serialized, `${key} must not contain patientGenotypeObserved`).not.toContain(
+          'patientGenotypeObserved'
+        );
+        expect(serialized, `${key} must not contain patientPhenotypeObserved`).not.toContain(
+          'patientPhenotypeObserved'
+        );
+        expect(entry.clinicalSummary, `${key} must not claim individual probability`).not.toMatch(
+          /\d+% chance of/i
+        );
+      }
+
+      // Escitalopram monograph must cite CPIC 2023 accurately and NOT fabricate a 10 mg/day FDA cap or blanket contraindication
+      const escDetail = getContraindicationDetail('Escitalopram (Lexapro)');
+      expect(escDetail).not.toBeNull();
+      expect(escDetail!.clinicalSummary).not.toMatch(/FDA-mandated ceiling of 10 mg\/day/i);
+      expect(escDetail!.severityBadge).toMatch(/NOT A FORMAL CONTRAINDICATION/i);
+
+      // Simvastatin monograph must NOT mislabel the 80 mg dosage restriction as an FDA Boxed Warning
+      const simvaDetail = getContraindicationDetail('Simvastatin');
+      expect(simvaDetail).not.toBeNull();
+      expect(simvaDetail!.clinicalEvidence.fdaBoxedWarningExcerpt || '').not.toMatch(/FDA Boxed Warning/i);
+      expect(simvaDetail!.clinicalEvidence.primaryBiomarker).toMatch(/SLCO1B1/i);
+
+      // Dynamic fallback must NOT assert hardcoded patient genotypes
+      const fallback = synthesizeDynamicContraindicationDetail('UnknownDrugXYZ');
+      expect(JSON.stringify(fallback)).not.toContain('patientGenotypeObserved');
+      expect(fallback.severityBadge).not.toMatch(/FORMAL CONTRAINDICATION/i);
+    });
+
+    it('provides peer-reviewed independent clinical & pharmacokinetic citations with limitations', () => {
+      const escCitations = getIndependentClinicalResearchCitations('escitalopram');
+      expect(escCitations.length).toBeGreaterThanOrEqual(2);
+      for (const c of escCitations) {
+        expect(c.citation.length).toBeGreaterThan(10);
+        expect(c.keyFinding.length).toBeGreaterThan(15);
+        expect(c.limitations.length).toBeGreaterThan(15);
+      }
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // 6. Dashboard-to-Physician-PDF Exact Parity
+  // ---------------------------------------------------------------------------
+  describe('Dashboard and Physician PDF parity', () => {
+    it('renders identical HIGH-PRIORITY SAFETY ALERT, Multiple Serious Risks, confirmed ADR history, and research citations in PDF', async () => {
+      const cyp2c19Im = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'OneOme RightMed' },
+      ]);
+      const confirmedAdrs: ConfirmedAdverseReactionRecord[] = [
+        {
+          id: 'adr-ssri-1',
+          drugName: 'Sertraline',
+          genericName: 'sertraline',
+          drugClass: 'SSRI',
+          reaction: 'Severe akathisia and acute agitation',
+          severity: 'serious',
+          confirmed: true,
+          sourceDocumentName: 'Psychiatry_Chart_Note.pdf',
+        },
+      ];
+      const meds = [
+        {
+          id: 'm1',
+          name: 'Escitalopram (Lexapro)',
+          genericName: 'escitalopram',
+          dose: '10 mg',
+          route: 'Oral',
+          frequency: 'Daily',
+          status: 'active' as const,
+        },
+      ];
+
+      const ev = buildClinicalEvidenceSummary({
+        medications: meds.map((m) => ({
+          name: m.name,
+          genericName: m.genericName,
+          dosage: m.dose,
+          status: m.status,
+        })),
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+        confirmedAdverseReactions: confirmedAdrs,
+        faersByMedication: { escitalopram: makeLiveFaers('escitalopram', 3.4, 310) },
+      });
+
+      const tierReport = buildClinicalTierClassification({
+        medications: meds.map((m) => ({
+          name: m.name,
+          genericName: m.genericName,
+          dosage: m.dose,
+          status: m.status,
+        })),
+        evidenceSummary: ev,
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+        confirmedAdverseReactions: confirmedAdrs,
+      });
+
+      expect(tierReport.medications[0].highestTier).toBe('HIGH_PRIORITY_ALERT');
+      expect(tierReport.medications[0].isContraindicated).toBe(false);
+
+      const pdfService = new PdfExportService();
+      const doc = await pdfService.buildDiscussionPacketDocument({
+        packet: {
+          generatedDate: '2026-12-21',
+          patientProfile: { name: 'Parity Verification Patient' },
+          confirmedMedications: [],
+          laboratoryFindings: [
+            {
+              gene: 'CYP2C19',
+              genotype: '*1/*3',
+              phenotype: 'Intermediate Metabolizer',
+              sourceLab: 'OneOme RightMed',
+            },
+          ],
+          confirmedAdverseReactions: confirmedAdrs,
+          generalDiscussionQuestions: ['Should we consider an alternative to escitalopram?'],
+        },
+        medications: meds,
+        dnaFindings: [],
+        interactions: [],
+        questions: ['Should we consider an alternative to escitalopram?'],
+        medicalHistory: 'Generalized anxiety disorder',
+        patient: { name: 'Parity Verification Patient' },
+        hasGeneticData: true,
+        hasCyp450GeneticVariation: true,
+        confirmedAdverseReactions: confirmedAdrs,
+        clinicalEvidenceSummary: ev,
+        clinicalTierReport: tierReport,
+      });
+
+      const pages: string[] = [];
+      for (const p of (doc as any).internal.pages) {
+        if (Array.isArray(p)) pages.push(p.join('\n'));
+      }
+      const pdfText = pages.join('\n').replace(/\\\(/g, '(').replace(/\\\)/g, ')');
+
+      expect(pdfText).toContain('HIGH-PRIORITY SAFETY ALERT');
+      expect(pdfText).toContain('Multiple Serious Risks');
+      expect(pdfText).toContain('CONFIRMED PRIOR ADVERSE REACTION HISTORY');
+      expect(pdfText).toContain('Severe akathisia and acute agitation');
+      expect(pdfText).toContain('Independent Research:');
+      expect(pdfText).toContain('Jukic');
+      expect(pdfText).toContain('NOT a formal FDA Section 4 contraindication');
+    });
+  });
+});

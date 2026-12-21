@@ -3,79 +3,84 @@ import {
 } from '../models/contraindication-detail.models';
 
 /**
- * COMPREHENSIVE CLINICAL CONTRAINDICATION KNOWLEDGE BASE
+ * CLINICAL REFERENCE KNOWLEDGE BASE (DRUG-GENE & DRUG-DRUG MECHANISM MONOGRAPHS)
  *
- * Grounded in CPIC Level A/B Guidelines, PharmGKB Level 1A Annotations,
- * FDA Black Box Warnings, and Validated Disproportionality Signals.
+ * Strictly reference-level pharmacology and clinical guidelines (CPIC, PharmGKB,
+ * FDA Structured Product Labeling, ACC/AHA).
+ *
+ * Guardrails:
+ *  - Contains ZERO hardcoded patient genotypes, phenotypes, or assumed clinical findings.
+ *  - Separates formal FDA Section 4 / Boxed Contraindications from actionable CPIC dosing guidance
+ *    and population-level pharmacovigilance surveillance signals.
+ *  - Never misrepresents FAERS disproportionality signals as formal contraindications or
+ *    individual patient probabilities.
  */
 export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
   string,
   ComprehensiveContraindicationDetail
 > = {
   // =========================================================================
-  // 1. ESCITALOPRAM (Lexapro) - Active Patient Scenario (CYP2C19 Poor Metabolizer + High PRR)
+  // 1. ESCITALOPRAM (Lexapro) — CYP2C19 Pharmacogenomic Reference Monograph
   // =========================================================================
   escitalopram: {
-    id: 'contra-escitalopram-cyp2c19-pm',
+    id: 'ref-escitalopram-cyp2c19',
     medicationName: 'Escitalopram',
     genericName: 'escitalopram',
     brandName: 'Lexapro',
     therapeuticClass: 'Selective Serotonin Reuptake Inhibitor (SSRI)',
-    category: 'dual_contraindication',
-    severity: 'critical_dual_contraindication',
-    severityBadge: 'CONTRAINDICATED • DUAL HIGH RISK (METABOLISM + PRR)',
+    category: 'gene_drug_metabolism',
+    severity: 'major_category_d',
+    severityBadge: 'ACTIONABLE PGX GUIDANCE · CPIC 2023 (NOT A FORMAL CONTRAINDICATION)',
     headline:
-      'Dual Clinical Contraindication: Impaired CYP2C19 Metabolism (*2/*2 Poor Metabolizer) Combined with Disproportionate Pharmacovigilance Signal (Moore et al. PRR 2.11x)',
+      'CYP2C19 Pharmacogenomic Reference: Reduced CYP2C19 Metabolism Increases Escitalopram Exposure (CPIC 2023 Level A)',
     clinicalSummary:
-      'Escitalopram is strongly contraindicated for this patient. The patient has a documented CYP2C19 *2/*2 poor metabolizer phenotype (zero enzyme function), which produces a 2.2-fold higher area-under-the-curve (AUC) exposure and saturates cardiac hERG channels. Concurrently, independent epidemiological surveillance identifies an excessively high adverse event reporting ratio (PRR 2.11x, χ²: 28.4), predisposing the patient to paradoxical agitation, severe daytime bruxism, and refractory akathisia.',
+      'Escitalopram is an active parent SSRI predominantly cleared by hepatic CYP2C19 (with secondary contributions from CYP3A4 and CYP2D6). Per CPIC 2023 (Bousman et al., Clin Pharmacol Ther 2023) and independent pharmacokinetic cohorts (Jukic et al., Am J Psychiatry 2018; Milosavljevic et al., JAMA Psychiatry 2021), reduced CYP2C19 activity increases steady-state systemic exposure. This is an actionable dosing/selection precaution (and may contribute to a high-priority patient-specific safety alert when combined with prior serious adverse reactions, interacting drugs, or serious surveillance signals), NOT a blanket formal FDA contraindication.',
     interactionMechanism: {
-      title: 'CYP2C19 S-Demethylation Blockade & Cardiac I_Kr / Neuropsychiatric Toxicity Cascade',
-      type: 'dual_metabolic_accumulation',
-      typeDisplay: 'Pharmacokinetic Enzyme Defect & Pharmacodynamic Receptor Saturation',
+      title: 'CYP2C19-Mediated Clearance & Dose-Dependent Exposure Variability',
+      type: 'pharmacokinetic_cyp',
+      typeDisplay: 'Pharmacokinetic CYP2C19 Clearance Variability',
       summary:
-        'Escitalopram is primarily cleared via hepatic CYP2C19 (70-80% of total metabolic flux). In patients lacking functional CYP2C19 alleles, systemic exposure accumulates dramatically, leading to secondary clearance via saturated CYP2D6 and CYP3A4, toxic peak plasma levels, dose-dependent QTc prolongation, and extrapyramidal dopaminergic suppression in the basal ganglia.',
-      enzymesInvolved: ['CYP2C19 (Primary Defect: No Function)', 'CYP2D6 (Overwhelmed S-demethylation)', 'CYP3A4'],
+        'CYP2C19 mediates primary N-demethylation of escitalopram. Patients with verified CYP2C19 intermediate or poor metabolizer genotypes exhibit reduced hepatic clearance and higher steady-state plasma concentrations compared with normal metabolizers, whereas ultrarapid metabolizers exhibit accelerated clearance and lower concentrations. Actual clinical impact depends on dose, age, hepatic function, co-medications, and individual tolerability.',
+      enzymesInvolved: ['CYP2C19 (Primary Clearance Enzyme)', 'CYP3A4 (Parallel Pathway)', 'CYP2D6 (Minor Pathway)'],
       transportersInvolved: ['P-glycoprotein (ABCB1)'],
       stepByStepCascade: [
-        'Genotype CYP2C19 *2/*2 results in complete absence of functional S-mephenytoin 4′-hydroxylase enzyme.',
-        'Oral escitalopram escapes first-pass hepatic extraction, elevating Cmax by +110% and circulating AUC by +150% at standard doses.',
-        'Excessive unmetabolized escitalopram inhibits human ether-à-go-go-related gene (hERG) cardiac potassium channels (I_Kr), causing ventricular repolarization delay and risk of Torsades de Pointes.',
-        'High central serotonin concentrations overstimulate 5-HT2A and 5-HT2C receptors on dopamine neurons in the substantia nigra and ventral tegmental area, triggering dopamine deficit manifested as severe bruxism and akathisia (Garrett & Hawley; Lucire & Crotty).',
+        'Verified reduced-function or no-function CYP2C19 alleles decrease hepatic N-demethylation of active parent escitalopram.',
+        'Published population pharmacokinetic studies report higher steady-state exposure in CYP2C19 intermediate and poor metabolizers (cohort averages; individual exposure varies substantially).',
+        'Elevated exposure can increase susceptibility to dose-dependent adverse effects (e.g., neuropsychiatric activation, akathisia, gastrointestinal effects, or QTc prolongation when combined with other cardiac risk factors).',
+        'Conversely, verified CYP2C19 ultrarapid metabolizers clear escitalopram more rapidly and may experience inadequate antidepressant efficacy at standard doses.',
       ],
       affectedOrganSystems: [
-        'Cardiovascular System (Dose-dependent QTc prolongation, ventricular arrhythmia)',
-        'Central Nervous System & Movement (Akathisia, diurnal jaw-clenching bruxism, severe dysphoria)',
-        'Hepatic System (Enzyme saturation and clearance congestion)',
+        'Central Nervous System (Dose-dependent agitation, akathisia, insomnia, or somnolence)',
+        'Cardiovascular System (Dose-dependent QTc considerations, especially with co-prescribed QT-prolonging drugs)',
+        'Hepatic System (CYP2C19-dependent clearance)',
       ],
       secondaryRiskFactors:
-        'Concurrent use of other QTc-prolonging drugs (e.g., fluoroquinolones, macrolides, antiarrhythmics), baseline bradycardia, hypokalemia, or co-administration of CYP2C19 inhibitors (e.g., omeprazole, fluconazole).',
+        'Co-prescribed CYP2C19 inhibitors (e.g., omeprazole, esomeprazole, fluconazole), prior serious SSRI adverse reactions, hepatic impairment, older age, hypokalemia, or concurrent QT-prolonging agents.',
     },
     clinicalEvidence: {
       cpicLevel: 'Level A',
       cpicLevelDescription:
-        'CPIC Level A: Genetic information ought to be used to change prescribing of the affected drug. Standard dosing is strictly not recommended.',
+        'CPIC 2023 SSRI Guideline: Moderate recommendation for CYP2C19 Intermediate Metabolizers (slower titration / consider lower maintenance dose); Strong recommendation for CYP2C19 Poor Metabolizers (consider alternative not primarily metabolized by CYP2C19 or 50% lower target maintenance dose) and Ultrarapid Metabolizers (consider alternative).',
       cpicGuidelineTitle:
-        'CPIC Guideline for Selective Serotonin Reuptake Inhibitors and CYP2D6 and CYP2C19 Genotypes (Hicks et al.)',
-      cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/guideline-for-selective-serotonin-reuptake-inhibitors-and-cyp2d6-and-cyp2c19/',
+        'CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants (Bousman et al., 2023)',
+      cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-ssri-and-snri-antidepressants/',
       pharmGkbLevel: 'Level 1A',
       pharmGkbLevelDescription:
-        'PharmGKB Level 1A: Highest tier clinical annotation. Endorsed by CPIC guideline, FDA pharmacogenomic labeling, and extensive peer-reviewed evidence.',
+        'PharmGKB Level 1A clinical annotation supported by CPIC 2023 guidelines and multiple independent pharmacokinetic cohorts. Does NOT equate to an automatic formal contraindication.',
       pharmGkbAnnotationId: 'PA166104996',
-      primaryBiomarker: 'CYP2C19 *2 (c.681G>A) and *3 (c.636G>A)',
-      patientGenotypeObserved: 'CYP2C19 *2/*2',
-      patientPhenotypeObserved: 'Poor Metabolizer (PM)',
+      primaryBiomarker: 'CYP2C19 (verified clinical diplotype required; never assumed if untested or conflicting)',
       clinicalConsequence:
-        'CPIC recommends selecting an alternative antidepressant not predominantly metabolized by CYP2C19, or if escitalopram is clinically mandatory, considering a 50% initial dose reduction with mandatory therapeutic drug monitoring and baseline/follow-up ECG.',
+        'Altered systemic escitalopram exposure may increase dose-dependent adverse effects (IM/PM) or lower therapeutic efficacy (UM). Confirm patient-specific genotype from an authoritative CLIA/CAP report before adjusting therapy.',
       guidelineCitation:
-        'Hicks JK, Bishop JR, Sangkuhl K, et al. Clinical Pharmacogenetics Implementation Consortium (CPIC) Guideline for CYP2D6 and CYP2C19 Genotypes and Selective Serotonin Reuptake Inhibitors. Clin Pharmacol Ther. 2015;98(2):127-134.',
+        'Bousman CA, Stevenson JM, Ramsey LB, et al. Clin Pharmacol Ther. 2023;114(1):51-68; Jukic MM, et al. Am J Psychiatry. 2018;175(5):463-470; Milosavljevic F, et al. JAMA Psychiatry. 2021;78(3):270-280.',
       fdaBoxedWarningExcerpt:
-        'FDA Boxed Warning: Antidepressants increased the risk of suicidal thoughts and behaviors in pediatric and young adult patients in short-term studies. In CYP2C19 poor metabolizers, maximum recommended dose is capped at 10 mg/day due to QTc prolongation.',
+        'FDA Boxed Warning (Antidepressant Class): Antidepressants increased the risk of suicidal thoughts and behaviors in pediatric and young adult patients in short-term studies. Monitor closely for clinical worsening and emergence of suicidal thoughts and behaviors.',
       faersPrrSignal: {
         prrValue: 2.11,
         chiSquare: 28.4,
-        benchmarkStudy: 'Moore TJ, Glenmullen J, Furberg CD. Prescription Drugs Associated with Reports of Violence Towards Others. PLoS ONE 2010.',
+        benchmarkStudy: 'Moore TJ, Glenmullen J, Furberg CD. Prescription Drugs Associated with Reports of Violence Towards Others. PLoS ONE 2010 (2004–2009 FDA AERS retrospective dataset).',
         signalInterpretation:
-          'Epidemiological PRR of 2.11x exceeds the Evans disproportionality signal threshold (PRR ≥ 2.0 with χ² ≥ 4.0), corroborating heightened neuropsychiatric adverse reaction susceptibility.',
+          'Historical population-level spontaneous-reporting disproportionality benchmark only. NOT an incidence rate, does NOT prove causation, and NEVER alone establishes a formal contraindication or individual risk probability.',
       },
     },
     physicianAlternatives: [
@@ -85,19 +90,18 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         genericName: 'sertraline',
         brandName: 'Zoloft',
         therapeuticClass: 'Selective Serotonin Reuptake Inhibitor (SSRI)',
-        preferenceLevel: 'preferred',
-        preferenceBadge: 'FIRST-LINE PREFERRED ALTERNATIVE',
+        preferenceLevel: 'viable_alternative',
+        preferenceBadge: 'CLINICIAN DISCUSSION OPTION',
         pharmacologicalRationale:
-          'Sertraline features balanced multi-enzyme clearance (CYP2B6, CYP2C19, CYP3A4, CYP2D6), preventing single-pathway saturation in CYP2C19 poor metabolizers. Demonstrates the most favorable cardiovascular and QTc profile among SSRIs.',
+          'Sertraline undergoes multi-pathway metabolism (CYP2B6, CYP2C19, CYP2C9, CYP3A4, CYP2D6), though CYP2C19 still contributes and CPIC 2023 notes potential lower starting/maintenance dosing in CYP2C19 poor metabolizers. Review full patient genotype and prior SSRI tolerability before selecting.',
         cpicEvidenceLevel: 'Level A',
         dosageGuideline:
-          'Initiate at 25-50 mg daily. Titrate by 25-50 mg every 2-3 weeks based on clinical efficacy and tolerance (maximum 200 mg/day).',
+          'Per FDA labeling and CPIC 2023: clinician-determined initiation (typically 25–50 mg daily) with individualized titration based on response, tolerability, and verified genotype.',
         safetyProfile:
-          'Significantly lower incidence of QTc prolongation; Evans PRR within baseline parameters; lower reported rates of movement disorders.',
+          'Generally lower QTc prolongation potential than citalopram/escitalopram, though class SSRI precautions and prior SSRI adverse reaction history still apply.',
         clinicalMonitoringRequirements: [
-          'Routine clinical efficacy assessment at weeks 2, 4, and 8',
-          'Standard monitoring for early mild GI upset (usually resolves in 7-10 days)',
-          'No routine ECG required in the absence of pre-existing cardiovascular pathology',
+          'Evaluate symptom response and tolerability at 2, 4, and 8 weeks',
+          'Monitor for activation, akathisia, or GI side effects during titration',
         ],
         isSuggestedSubstitution: true,
       },
@@ -108,17 +112,17 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Pristiq',
         therapeuticClass: 'Serotonin-Norepinephrine Reuptake Inhibitor (SNRI)',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'ENZYME-INDEPENDENT ALTERNATIVE',
+        preferenceBadge: 'CYP2C19-INDEPENDENT OPTION',
         pharmacologicalRationale:
-          'Desvenlafaxine is the active metabolite of venlafaxine and bypasses CYP2C19 and CYP2D6 entirely. Primary clearance is via UGT-mediated glucuronidation (phase II) and renal excretion. Pharmacokinetics are completely unaffected by CYP2C19 polymorphisms.',
-        cpicEvidenceLevel: 'Level A',
+          'Desvenlafaxine is cleared predominantly via Phase II UGT glucuronidation and unchanged renal excretion, bypassing CYP2C19 and CYP2D6 polymorphic pathways.',
+        cpicEvidenceLevel: 'Guideline Supported',
         dosageGuideline:
-          '50 mg once daily with or without food. No initial dose titration required. Can be increased to 100 mg/day if clinically indicated.',
+          'Per FDA labeling: standard adult starting and therapeutic dose is 50 mg once daily (renal adjustment required in moderate-to-severe renal impairment).',
         safetyProfile:
-          'Zero interaction with CYP2C19 loss-of-function variants. Predictable linear plasma levels across all metabolizer phenotypes.',
+          'Minimal CYP2C19 pharmacokinetic dependence; monitor blood pressure and standard serotonergic/SNRI precautions.',
         clinicalMonitoringRequirements: [
-          'Baseline blood pressure check (rare mild dose-dependent diastolic elevation)',
-          'Periodic assessment of depressive symptom scale',
+          'Baseline and periodic blood pressure monitoring',
+          'Assess renal function and depressive/anxiety symptom scales',
         ],
         isSuggestedSubstitution: true,
       },
@@ -128,111 +132,87 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         genericName: 'bupropion',
         brandName: 'Wellbutrin XL',
         therapeuticClass: 'Norepinephrine-Dopamine Reuptake Inhibitor (NDRI)',
-        preferenceLevel: 'preferred',
-        preferenceBadge: 'NON-SEROTONERGIC ALTERNATIVE',
+        preferenceLevel: 'viable_alternative',
+        preferenceBadge: 'NON-SEROTONERGIC OPTION',
         pharmacologicalRationale:
-          'Completely avoids the serotonergic pathway, metabolized by CYP2B6 into active hydroxybupropion. Eliminates the risk of serotonin-induced bruxism, akathisia, sexual dysfunction, and weight gain. Ideal if patient experiences excessive fatigue or motor restlessness.',
+          'Non-serotonergic antidepressant metabolized by CYP2B6 (no CPIC genotype-based dosing rule). May be discussed when serotonergic intolerance or CYP2C19 sensitivity is a concern.',
         cpicEvidenceLevel: 'Standard of Care',
         dosageGuideline:
-          'Initiate at 150 mg XL once daily in the morning. May increase to 300 mg XL daily after 7-14 days based on response.',
+          'Per FDA labeling: clinician-directed initiation (e.g., 150 mg XL once daily in the morning) with screening for seizure risk factors.',
         safetyProfile:
-          'No QTc prolongation; no CYP2C19 metabolic burden; improves daytime energy and concentration.',
+          'Avoids serotonergic mechanisms; contraindicated in seizure disorders, current/prior bulimia or anorexia nervosa, or abrupt alcohol/sedative withdrawal.',
         clinicalMonitoringRequirements: [
-          'Contraindicated only if patient has a history of seizure disorder or active eating disorder',
-          'Blood pressure check at baseline and 4 weeks',
-        ],
-        isSuggestedSubstitution: false,
-      },
-      {
-        id: 'alt-duloxetine',
-        name: 'Duloxetine',
-        genericName: 'duloxetine',
-        brandName: 'Cymbalta',
-        therapeuticClass: 'Serotonin-Norepinephrine Reuptake Inhibitor (SNRI)',
-        preferenceLevel: 'viable_alternative',
-        preferenceBadge: 'VIABLE DUAL-ACTION OPTION',
-        pharmacologicalRationale:
-          'Metabolized primarily through CYP1A2 and CYP2D6 with minimal reliance on CYP2C19. Useful if patient presents with comorbid neuropathic pain, fibromyalgia, or generalized anxiety.',
-        cpicEvidenceLevel: 'Guideline Supported',
-        dosageGuideline:
-          'Initiate at 30 mg once daily for 1 week to minimize GI side effects, then advance to target maintenance of 60 mg daily.',
-        safetyProfile:
-          'Bypasses CYP2C19 defect. Low propensity for significant QTc prolongation at standard therapeutic doses.',
-        clinicalMonitoringRequirements: [
-          'Baseline hepatic function panel (avoid in severe hepatic impairment)',
-          'Blood pressure monitoring during dose titration',
+          'Screen for seizure history, eating disorders, and interacting medications',
+          'Monitor blood pressure, neuropsychiatric symptoms, and sleep',
         ],
         isSuggestedSubstitution: false,
       },
     ],
     suggestedActionForPhysician:
-      'Discontinue escitalopram with appropriate taper protocol to avoid discontinuation syndrome. Initiate Sertraline 25-50 mg daily or Desvenlafaxine 50 mg daily as a CYP2C19-independent therapeutic alternative. Document CYP2C19 *2/*2 phenotype in electronic health record (EHR) problem list to prevent future prescribing of CYP2C19 substrates.',
+      'Verify the patient’s authoritative CLIA/CAP CYP2C19 laboratory report, current escitalopram dose, concomitant CYP2C19 inhibitors, and any confirmed history of prior SSRI adverse reactions. Per CPIC 2023, consider slower titration/lower maintenance dosing (Intermediate Metabolizer) or an alternative antidepressant not primarily metabolized by CYP2C19 (Poor or Ultrarapid Metabolizer). Never discontinue abruptly without prescriber supervision.',
     monitoringProtocol: [
-      'Cross-tapering schedule: Reduce escitalopram from 10 mg to 5 mg for 4-7 days while introducing alternative at starting dose.',
-      'Monitor for resolution of bruxism, muscle tension, and inner motor restlessness (akathisia) within 7-14 days of escitalopram cessation.',
-      'Baseline and 4-week clinical response scoring using PHQ-9 and GAD-7.',
-      'No repeat ECG indicated if transitioning to sertraline or desvenlafaxine unless additional cardiac risk factors emerge.',
+      'Confirm exact CYP2C19 diplotype and phenotype from the primary molecular laboratory report.',
+      'Review concurrent medications for CYP2C19 inhibitors (e.g., omeprazole) or QTc-prolonging agents.',
+      'Monitor for early activation, akathisia, mood worsening, or dose-dependent adverse effects during initiation or dose adjustment.',
     ],
     ehrDocumentationTemplate:
-      'CLINICAL PHARMACOGENOMICS & DRUG SAFETY CONSULT NOTE:\nPatient evaluated for current medication regimen. Documented CYP2C19 *2/*2 (Poor Metabolizer) genotype with zero functional enzyme activity. Escitalopram is primarily dependent on CYP2C19 S-demethylation; impaired clearance confers marked AUC elevation, heightened QTc risk, and documented pharmacovigilance safety signals for neuropsychiatric adverse reactions (PRR 2.11x). In accordance with CPIC Level A guidelines, escitalopram is contraindicated and should be discontinued. Recommend transition to Sertraline (multi-pathway clearance) or Desvenlafaxine (phase II glucuronidation, CYP-independent).',
+      'CLINICAL PHARMACOGENOMICS DISCUSSION SUMMARY (TEMPLATE — VERIFY PATIENT DATA):\nReviewed Escitalopram therapy alongside verified CYP2C19 status [Insert verified genotype/phenotype from clinical lab report], concomitant medications, and prior adverse reaction history. Per CPIC 2023 SSRI Guidelines (Bousman et al., CPT 2023), discussed exposure implications, titration/dosing adjustments, or CYP2C19-independent alternatives with prescriber. Note: Pharmacogenomic guidance and population surveillance signals are evaluated in full clinical context and do not independently constitute a formal FDA contraindication.',
   },
 
   // =========================================================================
-  // 2. CLOPIDOGREL (Plavix) - CYP2C19 Poor Metabolizer Loss of Efficacy
+  // 2. CLOPIDOGREL (Plavix) — CYP2C19 Prodrug Bioactivation Reference
   // =========================================================================
   clopidogrel: {
-    id: 'contra-clopidogrel-cyp2c19-pm',
+    id: 'ref-clopidogrel-cyp2c19',
     medicationName: 'Clopidogrel',
     genericName: 'clopidogrel',
     brandName: 'Plavix',
     therapeuticClass: 'P2Y12 Platelet Inhibitor (Thienopyridine Antiplatelet)',
     category: 'gene_drug_metabolism',
-    severity: 'contraindicated_category_x',
-    severityBadge: 'CONTRAINDICATED • LOSS OF BIOACTIVATION (CPIC LEVEL A)',
+    severity: 'major_category_d',
+    severityBadge: 'ACTIONABLE PGX GUIDANCE · FDA BOXED WARNING & CPIC LEVEL A',
     headline:
-      'Critical Pharmacogenomic Contraindication: CYP2C19 Poor / Intermediate Metabolizer Prevents Prodrug Bioactivation (FDA Boxed Warning & CPIC Level A)',
+      'CYP2C19 Prodrug Bioactivation Reference: Reduced-Function Alleles Diminish Active Clopidogrel Metabolite Formation',
     clinicalSummary:
-      'Clopidogrel is an inactive prodrug requiring two sequential hepatic bioactivation steps governed primarily by CYP2C19. In CYP2C19 poor metabolizers (*2/*2, *2/*3), generation of the active thiol metabolite is suppressed by >70%, resulting in failure of ADP-induced platelet inhibition, stent thrombosis, recurrent ischemic stroke, and cardiovascular death.',
+      'Clopidogrel is an inactive prodrug requiring two-step hepatic CYP2C19 bioactivation to form its active thiol metabolite. In patients with verified CYP2C19 poor or intermediate metabolizer genotypes, active metabolite formation and P2Y12 platelet inhibition are diminished, increasing ischemic event risk—particularly in acute coronary syndrome (ACS) and percutaneous coronary intervention (PCI). Confirm genotype and clinical indication with cardiology before altering antiplatelet therapy.',
     interactionMechanism: {
-      title: 'CYP2C19-Dependent 2-Oxo-Clopidogrel Activation Failure',
+      title: 'CYP2C19-Dependent Prodrug Bioactivation Pathway',
       type: 'pharmacokinetic_cyp',
-      typeDisplay: 'Prodrug Activation Failure via Cytochrome P450 Defect',
+      typeDisplay: 'Prodrug Activation Reduction via CYP2C19',
       summary:
-        '85% of clopidogrel dose is deactivated by human carboxylesterase-1 (CES1) to inactive carboxylic acid. Only 15% undergoes hepatic CYP oxidation. CYP2C19 is required for both the first oxidation to 2-oxo-clopidogrel and the second cleavage to the active metabolite. In CYP2C19 PMs, active metabolite formation fails, leaving platelets uninhibited.',
-      enzymesInvolved: ['CYP2C19 (Primary Bioactivator - Defective)', 'CYP3A4', 'CYP2B6', 'CES1'],
+        'Approximately 85% of absorbed clopidogrel is hydrolyzed by esterases (CES1) to an inactive metabolite; the remaining fraction undergoes CYP-dependent oxidation—predominantly via CYP2C19—to form the active P2Y12 antagonist. Reduced CYP2C19 activity lowers active thiol metabolite levels rather than causing parent-drug accumulation toxicity.',
+      enzymesInvolved: ['CYP2C19 (Primary Bioactivator)', 'CYP3A4', 'CYP2B6', 'CES1'],
       transportersInvolved: ['P-glycoprotein (ABCB1)'],
       stepByStepCascade: [
-        'Ingested clopidogrel is largely hydrolyzed to inactive circulating metabolites.',
-        'The remaining active fraction requires CYP2C19 bioactivation in two rate-limiting steps.',
-        'Lacking active CYP2C19, active thiol metabolite blood concentrations are reduced by 70-85%.',
-        'P2Y12 platelet receptors remain unblocked, creating profound therapeutic resistance and acute stent thrombosis risk.',
+        'Oral clopidogrel is administered as an inactive prodrug requiring hepatic bioactivation.',
+        'CYP2C19 catalyzes rate-limiting oxidation steps to produce the active thiol metabolite.',
+        'In verified CYP2C19 intermediate or poor metabolizers, active metabolite formation and platelet inhibition are reduced.',
+        'Higher on-treatment platelet reactivity is associated with elevated risk of ischemic cardiovascular events, especially post-PCI/ACS.',
       ],
       affectedOrganSystems: [
-        'Cardiovascular System (Acute in-stent thrombosis, fatal re-infarction)',
-        'Cerebrovascular System (Recurrent ischemic stroke, transient ischemic attack)',
+        'Cardiovascular System (Reduced antiplatelet protection; stent thrombosis or ischemic events in ACS/PCI)',
+        'Cerebrovascular System (Ischemic stroke risk in high-risk vascular populations)',
       ],
       secondaryRiskFactors:
-        'Concomitant proton pump inhibitors that inhibit CYP2C19 (e.g., omeprazole, esomeprazole); diabetes mellitus; acute coronary syndrome undergoing percutaneous coronary intervention (PCI).',
+        'Concomitant strong/moderate CYP2C19 inhibitors (e.g., omeprazole, esomeprazole); recent coronary stenting/ACS; diabetes mellitus.',
     },
     clinicalEvidence: {
       cpicLevel: 'Level A',
       cpicLevelDescription:
-        'CPIC Level A: Strong recommendation. Evidence is conclusive that CYP2C19 poor metabolizers must not receive clopidogrel. Alternate antiplatelet therapy is strictly indicated.',
-      cpicGuidelineTitle: 'CPIC Guideline for Clopidogrel and CYP2C19 (Lee et al.)',
+        'CPIC 2022 Clopidogrel Guideline: Strong recommendation to avoid clopidogrel and use an alternative P2Y12 inhibitor (prasugrel or ticagrelor, if no contraindication) in CYP2C19 poor and intermediate metabolizers undergoing PCI/ACS.',
+      cpicGuidelineTitle: 'CPIC Guideline for CYP2C19 Genotype and Clopidogrel Therapy (Lee et al., 2022)',
       cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/guideline-for-clopidogrel-and-cyp2c19/',
       pharmGkbLevel: 'Level 1A',
       pharmGkbLevelDescription:
-        'PharmGKB Level 1A: Definitive evidence across hundreds of thousands of cardiac patients with FDA Boxed Warning endorsement.',
+        'PharmGKB Level 1A annotation aligned with CPIC 2022 guidelines and the FDA Plavix Boxed Warning.',
       pharmGkbAnnotationId: 'PA166104987',
-      primaryBiomarker: 'CYP2C19 *2 and *3 loss-of-function alleles',
-      patientGenotypeObserved: 'CYP2C19 *2/*2',
-      patientPhenotypeObserved: 'Poor Metabolizer (PM)',
+      primaryBiomarker: 'CYP2C19 loss-of-function alleles (verified clinical diplotype required)',
       clinicalConsequence:
-        'Significant excess risk of major adverse cardiovascular events (MACE), ischemic re-infarction, and stent thrombosis on standard clopidogrel therapy.',
+        'Diminished antiplatelet effectiveness and elevated risk of major adverse cardiovascular events in ACS/PCI patients with verified CYP2C19 poor or intermediate metabolism.',
       guidelineCitation:
-        'Lee CR, Luzum JA, Sangkuhl K, et al. Clinical Pharmacogenetics Implementation Consortium (CPIC) Guideline for CYP2C19 Genotype and Clopidogrel Therapy. Clin Pharmacol Ther. 2022;112(5):959-967.',
+        'Lee CR, Luzum JA, Sangkuhl K, et al. Clin Pharmacol Ther. 2022;112(5):959-967; Mega JL, et al. N Engl J Med. 2009;360(4):354-362.',
       fdaBoxedWarningExcerpt:
-        'FDA Boxed Warning: Diminished Antiplatelet Effect in Patients with Two Loss-of-Function CYP2C19 Alleles (*2, *3). Tests are available to identify a patient’s CYP2C19 genotype. Consider alternative P2Y12 platelet inhibitor therapy in patients identified as CYP2C19 poor metabolizers.',
+        'FDA Boxed Warning: Diminished Antiplatelet Effect in Patients with Two Loss-of-Function Alleles of the CYP2C19 Gene. Consider use of another platelet P2Y12 inhibitor in patients identified as CYP2C19 poor metabolizers.',
     },
     physicianAlternatives: [
       {
@@ -242,17 +222,17 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Effient',
         therapeuticClass: 'P2Y12 Platelet Inhibitor (Thienopyridine Antiplatelet)',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'CPIC LEVEL A PREFERRED ALTERNATIVE',
+        preferenceBadge: 'CPIC LEVEL A ALTERNATIVE (IF NO CONTRAINDICATION)',
         pharmacologicalRationale:
-          'Prasugrel is bioactivated primarily by CYP3A4 and CYP2B6 following rapid intestinal esterase hydrolysis. Its activation is completely unaffected by CYP2C19 loss-of-function variants, restoring complete platelet inhibition.',
+          'Prasugrel bioactivation relies primarily on esterases and CYP3A4/CYP2B6 and is not significantly impaired by CYP2C19 loss-of-function variants.',
         cpicEvidenceLevel: 'Level A',
         dosageGuideline:
-          '60 mg loading dose, followed by 10 mg orally once daily (reduce maintenance to 5 mg daily if body weight <60 kg or age ≥75 years).',
+          'Per FDA labeling: typically 60 mg loading dose followed by 10 mg daily (5 mg daily if weight <60 kg; generally not recommended in patients >=75 years).',
         safetyProfile:
-          'Restores antiplatelet protection. Contraindicated only in patients with prior history of transient ischemic attack (TIA) or stroke.',
+          'Contraindicated in patients with active pathological bleeding or prior history of TIA or stroke.',
         clinicalMonitoringRequirements: [
-          'Platelet count and complete blood count at baseline and follow-up',
-          'Vigilance for clinically overt signs of bleeding (epistaxis, hematuria, melena)',
+          'Screen for prior stroke/TIA and bleeding risk prior to initiation',
+          'Monitor hemoglobin/hematocrit and clinical signs of bleeding',
         ],
         isSuggestedSubstitution: true,
       },
@@ -261,91 +241,88 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         name: 'Ticagrelor',
         genericName: 'ticagrelor',
         brandName: 'Brilinta',
-        therapeuticClass: 'Direct-Acting Reversible P2Y12 Platelet Inhibitor (Cyclopentyltriazolopyrimidine)',
+        therapeuticClass: 'Direct-Acting Reversible P2Y12 Platelet Inhibitor',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'DIRECT-ACTING REVERSIBLE P2Y12 INHIBITOR',
+        preferenceBadge: 'DIRECT-ACTING P2Y12 ALTERNATIVE',
         pharmacologicalRationale:
-          'Ticagrelor is a direct-acting, reversible P2Y12 receptor antagonist that requires NO metabolic bioactivation to exert its full pharmacological antiplatelet effect. Completely independent of all CYP2C19 genetics.',
+          'Direct-acting, reversible P2Y12 inhibitor that does not require CYP2C19 metabolic bioactivation.',
         cpicEvidenceLevel: 'Level A',
         dosageGuideline:
-          '180 mg loading dose, followed by 90 mg orally twice daily (maintain co-aspirin dose at 81 mg daily, do not exceed 100 mg aspirin).',
+          'Per FDA labeling: 180 mg loading dose followed by 90 mg twice daily (with aspirin maintenance dose <=100 mg/day).',
         safetyProfile:
-          'Consistent, rapid, and reversible platelet inhibition. Avoid in severe hepatic impairment or active bleeding.',
+          'Contraindicated in active bleeding or history of intracranial hemorrhage; monitor for dyspnea and bradyarrhythmia.',
         clinicalMonitoringRequirements: [
-          'Monitor for self-limiting dyspnea (usually mild and transient in the first 3-5 days)',
-          'Serum uric acid and renal function check in susceptible patients',
+          'Verify concurrent aspirin dose does not exceed 100 mg/day',
+          'Monitor for bleeding and dyspnea',
         ],
         isSuggestedSubstitution: true,
       },
     ],
     suggestedActionForPhysician:
-      'Immediately transition patient from clopidogrel to either Prasugrel (10 mg daily; 5 mg if <60kg) or Ticagrelor (90 mg twice daily). Administer loading dose if transitioning in an acute post-PCI setting. Add CYP2C19 PM alert to pharmacy profile.',
+      'Review verified CYP2C19 status, cardiovascular indication (ACS/PCI vs non-PCI), bleeding risk, and stroke/TIA history. Do NOT discontinue clopidogrel abruptly without direct cardiology/prescriber supervision due to acute thrombosis risk.',
     monitoringProtocol: [
-      'Document switch in post-PCI cardiology summary.',
-      'Instruct patient to adhere strictly without interruption to prevent acute stent thrombosis.',
-      'Routine CBC with differential at 14 days post-switch.',
+      'Confirm authoritative CYP2C19 laboratory report and cardiovascular indication.',
+      'Ensure uninterrupted antiplatelet transition if prescriber switches P2Y12 therapy.',
+      'Review concurrent PPIs (avoid omeprazole/esomeprazole if clopidogrel is continued).',
     ],
     ehrDocumentationTemplate:
-      'CARDIOLOGY PHARMACOGENOMICS CONSULT NOTE:\nPatient identified with CYP2C19 *2/*2 Poor Metabolizer phenotype. Per FDA Black Box Warning and CPIC Level A guidelines, clopidogrel is clinically contraindicated due to failure of prodrug bioactivation and high stent thrombosis risk. Successfully converted patient to Ticagrelor 90 mg BID (or Prasugrel 10 mg daily). Patient counseled on compliance and bleeding precautions.',
+      'CARDIOLOGY PHARMACOGENOMICS DISCUSSION TEMPLATE (VERIFY PATIENT DATA):\nReviewed clopidogrel therapy in the context of CYP2C19 status [Insert verified CYP2C19 genotype/phenotype from clinical lab report] and clinical indication. Per CPIC 2022 (Lee et al., CPT 2022) and FDA Boxed Warning, evaluated alternative P2Y12 therapy (ticagrelor or prasugrel if no contraindication) with cardiology.',
   },
 
   // =========================================================================
-  // 3. WARFARIN (Coumadin) - CYP2C9 / VKORC1 High Sensitivity / Poor Clearance
+  // 3. WARFARIN (Coumadin) — CYP2C9 & VKORC1 Pharmacogenetic Dosing Reference
   // =========================================================================
   warfarin: {
-    id: 'contra-warfarin-cyp2c9-vkorc1',
+    id: 'ref-warfarin-cyp2c9-vkorc1',
     medicationName: 'Warfarin',
     genericName: 'warfarin',
     brandName: 'Coumadin',
     therapeuticClass: 'Vitamin K Antagonist (Oral Anticoagulant)',
     category: 'gene_drug_metabolism',
-    severity: 'contraindicated_category_x',
-    severityBadge: 'CONTRAINDICATED • EXTREME BLEEDING HAZARD (CPIC LEVEL A)',
+    severity: 'major_category_d',
+    severityBadge: 'ACTIONABLE PGX DOSING GUIDANCE · CPIC LEVEL A',
     headline:
-      'Critical Pharmacogenomic Contraindication: Impaired CYP2C9 Clearance (*2/*3) and VKORC1 (-1639G>A) High Sensitivity Triggers Catastrophic Hemorrhage Hazard',
+      'Warfarin Pharmacogenomic Reference: CYP2C9 & VKORC1 Variants Inform Lower Dose Requirements (CPIC 2017 Level A)',
     clinicalSummary:
-      'Warfarin is contraindicated at standard dosing schedules. S-warfarin (responsible for 70% of total anticoagulant activity) is cleared exclusively via CYP2C9. Patients carrying CYP2C9 *2/*3 and VKORC1 AA genotypes require up to 80-90% lower weekly doses and suffer a 4-fold higher risk of major bleeding and fatal intracranial hemorrhage during therapy initiation.',
+      'Warfarin is NOT automatically contraindicated based on CYP2C9 or VKORC1 variants, but verified reduced-function CYP2C9 alleles and/or VKORC1 -1639G>A sensitivity alleles significantly lower the dose required to achieve a target INR and increase early bleeding risk if unadjusted starting doses are used. Per CPIC 2017 (Johnson et al., CPT 2017), use a validated clinical + genetic dosing algorithm (e.g., IWPC or Gage) together with close INR monitoring, or discuss alternative anticoagulation if clinically appropriate.',
     interactionMechanism: {
-      title: 'S-Warfarin Hydroxylation Blockade & Vitamin K Cycle Supersensitivity',
+      title: 'S-Warfarin CYP2C9 Clearance & VKORC1 Target Sensitivity',
       type: 'pharmacokinetic_cyp',
-      typeDisplay: 'Impaired Phase I Oxidation Coupled with Target Supersensitivity',
+      typeDisplay: 'Combined Pharmacokinetic (CYP2C9) & Pharmacodynamic (VKORC1) Sensitivity',
       summary:
-        'CYP2C9 *2 and *3 variants drastically diminish intrinsic clearance of potent S-warfarin. Concurrently, the VKORC1 promoter -1639G>A polymorphism reduces target vitamin K epoxide reductase complex mRNA transcription. Small standard doses completely deplete functional clotting factors II, VII, IX, and X, skyrocketing the INR into supra-therapeutic ranges (>5.0).',
-      enzymesInvolved: ['CYP2C9 (Primary clearance of potent S-isomer)', 'VKORC1 (Target receptor)'],
+        'The more potent S-warfarin enantiomer is primarily cleared by CYP2C9, while VKORC1 encodes the vitamin K epoxide reductase target enzyme. Reduced-function CYP2C9 alleles slow S-warfarin clearance, and VKORC1 -1639A lowers baseline target enzyme expression, shifting the dose-response curve toward lower maintenance doses.',
+      enzymesInvolved: ['CYP2C9 (Primary S-Warfarin Clearance)', 'VKORC1 (Pharmacodynamic Target)'],
       transportersInvolved: [],
       stepByStepCascade: [
-        'CYP2C9 loss-of-function alleles prolong S-warfarin half-life from 30 hours to over 90 hours.',
-        'VKORC1 -1639A allele provides diminished baseline epoxide reductase, requiring minimal drug to shut down Vitamin K recycling.',
-        'Standard 5 mg loading or maintenance dosing rapidly leads to severe coagulopathy and INR spike.',
-        'Patient suffers high vulnerability to gastrointestinal, retroperitoneal, or intracranial hemorrhage.',
+        'Reduced-function CYP2C9 alleles prolong S-warfarin elimination half-life and increase steady-state exposure at a given dose.',
+        'VKORC1 -1639G>A sensitivity variants reduce target enzyme abundance, lowering the concentration required for anticoagulation.',
+        'Unadjusted standard initiation doses increase the likelihood of supratherapeutic INR and bleeding during early titration.',
+        'Algorithm-guided dosing (IWPC/Gage) paired with serial INR monitoring helps tailor safe maintenance therapy.',
       ],
       affectedOrganSystems: [
-        'Hematologic & Vascular System (Major life-threatening hemorrhage)',
-        'Gastrointestinal System (Spontaneous mucosal bleeding)',
-        'Cerebrovascular System (Hemorrhagic stroke)',
+        'Hematologic & Vascular System (Elevated INR and bleeding risk if unadjusted)',
+        'Gastrointestinal & Central Nervous Systems (Hemorrhage risk with supratherapeutic INR)',
       ],
       secondaryRiskFactors:
-        'Concomitant NSAIDs, antiplatelets, or SSRIs (additive bleeding); fluctuating dietary vitamin K intake; renal impairment.',
+        'Concurrent NSAIDs, antiplatelets, or SSRIs; antibiotics/amiodarone; variable dietary vitamin K; hepatic or renal impairment; advanced age.',
     },
     clinicalEvidence: {
       cpicLevel: 'Level A',
       cpicLevelDescription:
-        'CPIC Level A: Definitive clinical recommendation. Use pharmacogenetic algorithm (e.g., WarfarinDosing.org) or substitute with a Direct Oral Anticoagulant (DOAC).',
-      cpicGuidelineTitle: 'CPIC Guideline for Pharmacogenetics-Guided Warfarin Dosing (Johnson et al.)',
+        'CPIC 2017 Warfarin Guideline: Strong recommendation to use validated pharmacogenetic dosing algorithms (IWPC or Gage) incorporating verified CYP2C9, VKORC1, and clinical variables when genetic results are available.',
+      cpicGuidelineTitle: 'CPIC Guideline for Pharmacogenetics-Guided Warfarin Dosing: 2017 Update (Johnson et al.)',
       cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/guideline-for-warfarin-and-cyp2c9-and-vkorc1/',
       pharmGkbLevel: 'Level 1A',
       pharmGkbLevelDescription:
-        'PharmGKB Level 1A: Supreme clinical annotation with FDA PGx Table inclusion.',
+        'PharmGKB Level 1A annotation supported by CPIC 2017, IWPC validation cohorts, and FDA pharmacogenomics dosing tables.',
       pharmGkbAnnotationId: 'PA166104949',
-      primaryBiomarker: 'CYP2C9 *2, *3 and VKORC1 -1639G>A (rs9923231)',
-      patientGenotypeObserved: 'CYP2C9 *2/*3, VKORC1 A/A',
-      patientPhenotypeObserved: 'High Sensitivity / Poor Metabolizer',
+      primaryBiomarker: 'CYP2C9 and VKORC1 -1639G>A (rs9923231) (verified clinical lab results required)',
       clinicalConsequence:
-        'Extreme delay in reaching stable therapeutic INR, supra-therapeutic spikes, and life-threatening bleeding.',
+        'Lower stable maintenance dose requirement and higher risk of supratherapeutic INR if standard initiation dosing is used without adjustment.',
       guidelineCitation:
-        'Johnson JA, Caudle KE, Gong L, et al. Clinical Pharmacogenetics Implementation Consortium (CPIC) Guideline for Pharmacogenetics-Guided Warfarin Dosing: 2017 Update. Clin Pharmacol Ther. 2017;102(3):397-404.',
+        'Johnson JA, Caudle KE, Gong L, et al. Clin Pharmacol Ther. 2017;102(3):397-404; IWPC. N Engl J Med. 2009;360(8):753-764.',
       fdaBoxedWarningExcerpt:
-        'FDA Boxed Warning: Bleeding Risk. Warfarin can cause major or fatal bleeding. Perform regular INR monitoring. Consider lower initial doses for patients with CYP2C9 and VKORC1 variants.',
+        'FDA Boxed Warning: Bleeding Risk. Warfarin can cause major or fatal bleeding. Perform regular INR monitoring in all treated patients. Consider lower initial doses for patients with CYP2C9 and VKORC1 genetic variations.',
     },
     physicianAlternatives: [
       {
@@ -354,110 +331,87 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         genericName: 'apixaban',
         brandName: 'Eliquis',
         therapeuticClass: 'Direct Factor Xa Inhibitor (DOAC)',
-        preferenceLevel: 'preferred',
-        preferenceBadge: 'FIRST-LINE DOAC PREFERRED ALTERNATIVE',
-        pharmacologicalRationale:
-          'Direct Factor Xa inhibition completely independent of CYP2C9 and VKORC1 genetics. Fixed oral dosing with predictable pharmacokinetics, no required routine coagulation monitoring, and documented lower rate of major intracranial bleeding compared to warfarin (ARISTOTLE trial).',
-        cpicEvidenceLevel: 'Standard of Care',
-        dosageGuideline:
-          '5 mg orally twice daily (reduce to 2.5 mg twice daily if any 2 of: age ≥80 years, weight ≤60 kg, or serum creatinine ≥1.5 mg/dL).',
-        safetyProfile:
-          'Significantly superior safety profile, lower major hemorrhage rates, no routine INR checks.',
-        clinicalMonitoringRequirements: [
-          'Baseline serum creatinine / estimated glomerular filtration rate (eGFR)',
-          'Annual renal and liver function panel',
-        ],
-        isSuggestedSubstitution: true,
-      },
-      {
-        id: 'alt-rivaroxaban',
-        name: 'Rivaroxaban',
-        genericName: 'rivaroxaban',
-        brandName: 'Xarelto',
-        therapeuticClass: 'Direct Factor Xa Inhibitor (DOAC)',
         preferenceLevel: 'viable_alternative',
-        preferenceBadge: 'ONCE-DAILY DOAC ALTERNATIVE',
+        preferenceBadge: 'NON-WARFARIN OPTION (NON-VALVULAR INDICATIONS)',
         pharmacologicalRationale:
-          'Once-daily direct Factor Xa inhibitor bypassing vitamin K pathway and CYP2C9. Highly convenient once-daily regimen taken with the evening meal.',
+          'Direct Factor Xa inhibitor independent of CYP2C9 and VKORC1 genetics; not suitable for mechanical heart valves or moderate-to-severe mitral stenosis.',
         cpicEvidenceLevel: 'Standard of Care',
         dosageGuideline:
-          '20 mg orally once daily with food (15 mg once daily with food if CrCl 15-50 mL/min).',
+          'Per FDA labeling and indication: clinician-determined dosing adjusted for age, body weight, and renal function.',
         safetyProfile:
-          'Predictable anticoagulation without genetic polymorphism sensitivity.',
+          'Does not require routine INR monitoring; evaluate renal function and bleeding risks.',
         clinicalMonitoringRequirements: [
-          'Calculated creatinine clearance (CrCl) monitoring',
-          'Ensure administration with evening meal to ensure complete oral bioavailability',
+          'Baseline and periodic renal function (CrCl/eGFR) and hepatic panel',
+          'Confirm indication eligibility (not for mechanical prosthetic heart valves)',
         ],
         isSuggestedSubstitution: false,
       },
     ],
     suggestedActionForPhysician:
-      'Switch patient from warfarin to Apixaban (Eliquis) 5 mg twice daily (or adjust for age/weight/renal function). If patient must remain on warfarin for mechanical heart valve, calculate exact pharmacogenetic starting dose via CPIC algorithm (typically ≤1.5 to 2.0 mg/day) and perform daily INR monitoring until stable.',
+      'Confirm verified CYP2C9 and VKORC1 laboratory results, current INR trend, and clinical indication (e.g., atrial fibrillation, VTE, or mechanical heart valve). Apply a validated CPIC/IWPC dosing algorithm and serial INR monitoring, or discuss DOAC suitability where clinically appropriate.',
     monitoringProtocol: [
-      'Discontinue warfarin and initiate DOAC when INR falls below 2.0.',
-      'Baseline complete blood count and renal function panel.',
-      'Patient education on bleeding precautions and avoidance of over-the-counter NSAIDs.',
+      'Confirm authoritative CYP2C9 and VKORC1 results from the clinical laboratory report.',
+      'Perform frequent INR monitoring during initiation or dose changes.',
+      'Review interacting drugs (NSAIDs, antiplatelets, antibiotics) and dietary vitamin K consistency.',
     ],
     ehrDocumentationTemplate:
-      'HEMATOLOGY / ANTICOAGULATION CONSULT:\nPatient carries high-risk genetic variants for Warfarin clearance and sensitivity (CYP2C9 *2/*3 and VKORC1 A/A). In accordance with CPIC Level A guidelines, standard warfarin dosing carries prohibitive bleeding hazard. Recommended transition to Apixaban 5 mg BID (DOAC). Patient educated on DOAC adherence and safety precautions.',
+      'ANTICOAGULATION PHARMACOGENOMICS DISCUSSION TEMPLATE (VERIFY PATIENT DATA):\nReviewed warfarin dosing alongside verified CYP2C9/VKORC1 results [Insert verified genotypes/phenotypes from clinical lab report], current INR values, and interacting medications. Per CPIC 2017 (Johnson et al., CPT 2017), evaluated genotype-informed dosing algorithm and INR monitoring plan with prescriber.',
   },
 
   // =========================================================================
-  // 4. SIMVASTATIN (Zocor) - SLCO1B1 (521T>C) Severe Rhabdomyolysis Risk
+  // 4. SIMVASTATIN (Zocor) — SLCO1B1 Hepatic Uptake Transporter Reference
   // =========================================================================
   simvastatin: {
-    id: 'contra-simvastatin-slco1b1',
+    id: 'ref-simvastatin-slco1b1',
     medicationName: 'Simvastatin',
     genericName: 'simvastatin',
     brandName: 'Zocor',
-    therapeuticClass: 'HMG-CoA Reductase Inhibitor (Lipophilic Statin)',
+    therapeuticClass: 'HMG-CoA Reductase Inhibitor (Statin)',
     category: 'gene_drug_metabolism',
-    severity: 'contraindicated_category_x',
-    severityBadge: 'CONTRAINDICATED • SEVERE RHABDOMYOLYSIS RISK (CPIC LEVEL A)',
+    severity: 'major_category_d',
+    severityBadge: 'ACTIONABLE TRANSPORTER PGX GUIDANCE · CPIC 2022',
     headline:
-      'Critical Pharmacogenomic Contraindication: SLCO1B1 (521T>C) Transporter Defect Precludes Hepatic Extraction, Causing Systemic Accumulation and Rhabdomyolysis',
+      'SLCO1B1 Hepatic Uptake Transporter Reference: Decreased or Poor OATP1B1 Function Increases Simvastatin Myopathy Risk',
     clinicalSummary:
-      'Simvastatin is strictly contraindicated in patients carrying the SLCO1B1 521T>C (c.521CC or c.521TC) poor function allele. SLCO1B1 encodes the organic anion transporting polypeptide 1B1 (OATP1B1), which mediates hepatic uptake of statin acid. In defective transporters, simvastatin cannot enter hepatocytes, causing a 220% surge in systemic plasma concentrations and a 17-fold increased risk of severe myopathy, myoglobinuria, and acute renal failure.',
+      'SLCO1B1 encodes the hepatic uptake transporter OATP1B1 (not a CYP enzyme). Verified SLCO1B1 Decreased Function or Poor Function impairs hepatic uptake of active simvastatin acid, increasing systemic plasma exposure and the risk of statin-associated musculoskeletal symptoms (SAMS) and myopathy. Per CPIC 2022 (Cooper-DeHoff et al., CPT 2022), clinicians should consider an alternative statin (or limit simvastatin to <=20 mg/day for Decreased Function if clinically required). Note: FDA restriction on simvastatin 80 mg is an FDA Dosage Restriction / Safety Communication (Sections 2.2/5.1), NOT an FDA Boxed Warning.',
     interactionMechanism: {
-      title: 'OATP1B1 Hepatic Influx Deficit & Skeletal Muscle Myocyte Lysis',
+      title: 'OATP1B1 (SLCO1B1) Hepatic Uptake Reduction & Systemic Statin Acid Exposure',
       type: 'transporter_inhibition',
-      typeDisplay: 'Hepatic Transporter Defect with Skeletal Muscle Intoxication',
+      typeDisplay: 'Hepatic Uptake Transporter (OATP1B1) Variation',
       summary:
-        'Simvastatin acid relies heavily on SLCO1B1 (OATP1B1) for first-pass liver extraction. When OATP1B1 function is impaired, simvastatin distributes into peripheral skeletal muscle tissue, inhibiting mitochondrial coenzyme Q10 (ubiquinone) synthesis and inducing skeletal muscle cell necrosis, rhabdomyolysis, and acute tubular necrosis.',
-      enzymesInvolved: ['CYP3A4 (Hepatic metabolism)'],
-      transportersInvolved: ['SLCO1B1 / OATP1B1 (Primary Defect: Markedly Decreased Uptake)'],
+        'Active simvastatin acid depends on hepatic OATP1B1 (encoded by SLCO1B1) for liver entry. Reduced OATP1B1 function elevates systemic plasma simvastatin acid exposure, which increases dose-dependent skeletal muscle myopathy susceptibility, especially at doses >20 mg/day or with CYP3A4 inhibitors.',
+      enzymesInvolved: ['CYP3A4 (Hepatic Metabolism — Formal Section 4 Contraindication with Strong CYP3A4 Inhibitors)'],
+      transportersInvolved: ['SLCO1B1 / OATP1B1 (Hepatic Uptake Transporter)'],
       stepByStepCascade: [
-        'SLCO1B1 521T>C variant reduces hepatic membrane transporter expression and substrate affinity.',
-        'Simvastatin acid hepatic uptake is impaired by >60%, escaping first-pass hepatic extraction.',
-        'Circulating systemic plasma concentration increases by >200%.',
-        'Excess circulating lipophilic statin penetrates skeletal myocytes, disrupting cell membrane integrity and causing myoglobin release into systemic circulation.',
+        'Verified SLCO1B1 reduced-function alleles (e.g., *5 or *15) decrease hepatic OATP1B1 transporter activity.',
+        'Simvastatin acid hepatic extraction is reduced, raising systemic plasma concentrations.',
+        'Elevated skeletal muscle exposure increases dose-dependent risk of myalgia, myopathy, and rarely rhabdomyolysis.',
+        'Risk is amplified by higher simvastatin doses (40–80 mg) or co-prescribed CYP3A4 inhibitors.',
       ],
       affectedOrganSystems: [
-        'Musculoskeletal System (Severe myopathy, myalgia, rhabdomyolysis)',
-        'Renal System (Myoglobin-induced acute tubular necrosis, renal failure)',
+        'Musculoskeletal System (Myalgia, myopathy, elevated CK, rarely rhabdomyolysis)',
+        'Renal System (Secondary risk only if severe rhabdomyolysis develops)',
       ],
       secondaryRiskFactors:
-        'Concurrent CYP3A4 inhibitors (e.g., amiodarone, clarithromycin, ketoconazole), high doses (40-80 mg), age >65, hypothyroidism.',
+        'Strong CYP3A4 inhibitors (e.g., clarithromycin, itraconazole — formal FDA Section 4 contraindication), amiodarone/verapamil/diltiazem dose caps, doses >20 mg/day, older age, hypothyroidism, renal impairment.',
     },
     clinicalEvidence: {
       cpicLevel: 'Level A',
       cpicLevelDescription:
-        'CPIC Level A: Strong genetic recommendation. Avoid simvastatin 40 mg or 80 mg; select alternative statin with lower myopathy risk (Rosuvastatin or Pravastatin).',
-      cpicGuidelineTitle: 'CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 Genotypes and Statin-Associated Musculoskeletal Symptoms (Cooper-DeHoff et al.)',
+        'CPIC 2022 Statins Guideline: Strong recommendation to prescribe an alternative statin (or if simvastatin is warranted in Decreased Function, limit to <=20 mg/day) for verified SLCO1B1 Decreased or Poor Function.',
+      cpicGuidelineTitle: 'CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 Genotypes and Statin-Associated Musculoskeletal Symptoms (Cooper-DeHoff et al., 2022)',
       cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-statins/',
       pharmGkbLevel: 'Level 1A',
       pharmGkbLevelDescription:
-        'PharmGKB Level 1A: Highest clinical annotation level based on the SEARCH collaborative study and global PGx consortia.',
+        'PharmGKB Level 1A clinical annotation grounded in the SEARCH study and CPIC 2022 consensus guidelines.',
       pharmGkbAnnotationId: 'PA166105005',
-      primaryBiomarker: 'SLCO1B1 521T>C (rs4149056)',
-      patientGenotypeObserved: 'SLCO1B1 521 CC / TC',
-      patientPhenotypeObserved: 'Poor / Decreased Function Transporter',
+      primaryBiomarker: 'SLCO1B1 star-allele diplotype (verified clinical lab report required; raw single-SNP calls require phased confirmation)',
       clinicalConsequence:
-        'Odds ratio of 16.9 for statin-induced myopathy; profound elevation of serum creatine kinase (CK > 10x ULN).',
+        'Higher systemic simvastatin acid exposure and elevated risk of statin-associated myopathy, particularly at doses above 20 mg/day.',
       guidelineCitation:
-        'Cooper-DeHoff RM, Niemi M, Ramsey LB, et al. The Clinical Pharmacogenetics Implementation Consortium (CPIC) Guideline for SLCO1B1, ABCG2, and CYP2C9 and Statin-Associated Musculoskeletal Symptoms. Clin Pharmacol Ther. 2022;111(5):1007-1021.',
+        'Cooper-DeHoff RM, Niemi M, Ramsey LB, et al. Clin Pharmacol Ther. 2022;111(5):1007-1021; SEARCH Collaborative Group. N Engl J Med. 2008;359(8):789-799.',
       fdaBoxedWarningExcerpt:
-        'FDA Safety Warning: Restricting Simvastatin 80 mg due to High Risk of Muscle Injury. FDA warns healthcare providers that simvastatin 80 mg is associated with elevated risk of rhabdomyolysis.',
+        'FDA Prescribing Information — Dosage Restriction (Sections 2.2 & 5.1; NOT a Boxed Warning): Restrict initiation of simvastatin 80 mg/day due to elevated myopathy/rhabdomyolysis risk. Concurrent use with strong CYP3A4 inhibitors is a Section 4 Contraindication.',
     },
     physicianAlternatives: [
       {
@@ -467,17 +421,17 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Crestor',
         therapeuticClass: 'HMG-CoA Reductase Inhibitor (Hydrophilic Statin)',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'HIGH-POTENCY HYDROPHILIC ALTERNATIVE',
+        preferenceBadge: 'CPIC 2022 ALTERNATIVE OPTION',
         pharmacologicalRationale:
-          'Rosuvastatin is hydrophilic and significantly less reliant on SLCO1B1 for hepatic uptake compared to simvastatin. Does not rely on CYP3A4 for metabolism (cleared via CYP2C9 and BCRP). Delivers superior LDL-C reduction with an exceptionally low incidence of myopathy.',
+          'Hydrophilic statin with lower myopathy risk in SLCO1B1 variants than simvastatin (CPIC 2022 also notes ABCG2 status if tested for high doses).',
         cpicEvidenceLevel: 'Level A',
         dosageGuideline:
-          'Initiate at 5-10 mg orally once daily. Titrate to 20 mg daily as required to achieve target LDL-C.',
+          'Per CPIC 2022 & FDA labeling: clinician-directed starting dose (e.g., 5–20 mg daily depending on intensity goal and ABCG2/SLCO1B1 profile).',
         safetyProfile:
-          'Hydrophilic structure prevents passive diffusion into skeletal muscle tissue. Lowest myotoxicity profile among high-intensity statins.',
+          'Lower CYP3A4 interaction liability than simvastatin; monitor lipids and muscle symptoms.',
         clinicalMonitoringRequirements: [
-          'Baseline and 12-week lipid panel',
-          'Baseline serum ALT / hepatic enzymes',
+          'Baseline and follow-up fasting lipid panel',
+          'Evaluate unexplained muscle pain or weakness',
         ],
         isSuggestedSubstitution: true,
       },
@@ -488,53 +442,32 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Pravachol',
         therapeuticClass: 'HMG-CoA Reductase Inhibitor (Hydrophilic Statin)',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'LOW-RISK HYDROPHILIC ALTERNATIVE',
+        preferenceBadge: 'MODERATE-INTENSITY ALTERNATIVE',
         pharmacologicalRationale:
-          'Hydrophilic statin cleared via sulfation and renal excretion with zero CYP3A4 involvement. Demonstrates the absolute lowest rate of statin-associated muscle symptoms across large randomized clinical trials.',
+          'Hydrophilic statin without CYP3A4 metabolism and favorable musculoskeletal tolerability for moderate-intensity lipid lowering.',
         cpicEvidenceLevel: 'Level A',
         dosageGuideline:
-          '20-40 mg orally once daily in the evening. Can increase to 80 mg daily if required for moderate-intensity statin therapy.',
+          'Per CPIC 2022 & FDA labeling: clinician-directed dose (commonly 20–40 mg daily; consider <=40 mg in SLCO1B1 Poor Function).',
         safetyProfile:
-          'Exemplary musculoskeletal safety record; minimal drug-drug interaction potential.',
+          'Minimal CYP3A4 drug-drug interaction potential.',
         clinicalMonitoringRequirements: [
-          'Routine lipid panel at 6-12 weeks to assess percent LDL reduction',
+          'Follow-up lipid panel at 6–12 weeks',
         ],
         isSuggestedSubstitution: true,
       },
-      {
-        id: 'alt-ezetimibe',
-        name: 'Ezetimibe',
-        genericName: 'ezetimibe',
-        brandName: 'Zetia',
-        therapeuticClass: 'Cholesterol Absorption Inhibitor',
-        preferenceLevel: 'viable_alternative',
-        preferenceBadge: 'NON-STATIN LIPID LOWERING OPTION',
-        pharmacologicalRationale:
-          'Inhibits Niemann-Pick C1-Like 1 (NPC1L1) protein at the intestinal brush border. Possesses zero statin-associated myopathy mechanism and zero SLCO1B1 transport reliance. Can be combined with low-dose hydrophilic statin or used as monotherapy.',
-        cpicEvidenceLevel: 'Standard of Care',
-        dosageGuideline:
-          '10 mg orally once daily with or without food.',
-        safetyProfile:
-          'Completely free of myopathy and rhabdomyolysis hazards; well tolerated.',
-        clinicalMonitoringRequirements: [
-          'Follow-up lipid profile at 8-12 weeks',
-        ],
-        isSuggestedSubstitution: false,
-      },
     ],
     suggestedActionForPhysician:
-      'Discontinue simvastatin immediately. Substitute with Rosuvastatin 5-10 mg daily (for high-intensity lipid goals) or Pravastatin 20-40 mg daily (for moderate-intensity goals). If patient has experienced severe muscle cramping, check serum creatine kinase (CK) and urine myoglobin.',
+      'Confirm verified SLCO1B1 transporter diplotype/phenotype from the authoritative lab report, current simvastatin dose, and concurrent CYP3A4 inhibitors. Per CPIC 2022, discuss switching to an alternative statin or capping simvastatin dose as appropriate.',
     monitoringProtocol: [
-      'Serum CK measurement if patient reports muscle ache, tenderness, or weakness.',
-      'Repeat fasting lipid panel at 6 to 8 weeks post-substitution.',
-      'Record SLCO1B1 transporter deficiency in patient medical chart.',
+      'Check serum creatine kinase (CK) if patient reports unexplained muscle pain, tenderness, or weakness.',
+      'Re-check fasting lipid panel 6–12 weeks after any statin regimen change.',
     ],
     ehrDocumentationTemplate:
-      'PREVENTIVE CARDIOLOGY & LIPID CLINIC NOTE:\nPatient evaluated for statin therapy. Identified with SLCO1B1 521T>C (OATP1B1 transporter deficiency). Per CPIC Level A guidelines, simvastatin is contraindicated due to impaired hepatic clearance and elevated rhabdomyolysis hazard. Switched patient to Rosuvastatin 10 mg daily (hydrophilic, low myopathic propensity). Patient educated to report any unexplained muscle tenderness.',
+      'LIPID & PHARMACOGENOMICS DISCUSSION TEMPLATE (VERIFY PATIENT DATA):\nReviewed simvastatin therapy alongside verified SLCO1B1 transporter result [Insert verified SLCO1B1 diplotype/function from clinical lab report] and concomitant medications. Per CPIC 2022 Statin Guidelines (Cooper-DeHoff et al., CPT 2022), discussed alternative statin options or dose limits with prescriber.',
   },
 
   // =========================================================================
-  // 5. SILDENAFIL + NITROGLYCERIN (PDE-5 Inhibitor + Organic Nitrate)
+  // 5. SILDENAFIL + NITROGLYCERIN (Formal FDA Section 4 Contraindication)
   // =========================================================================
   sildenafil_nitroglycerin: {
     id: 'contra-sildenafil-nitroglycerin',
@@ -544,53 +477,52 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
     therapeuticClass: 'Phosphodiesterase-5 (PDE-5) Inhibitor + Organic Nitrate',
     category: 'drug_drug_collision',
     severity: 'contraindicated_category_x',
-    severityBadge: 'STRICT CONTRAINDICATION (CATEGORY X)',
+    severityBadge: 'FORMAL CONTRAINDICATION (FDA SECTION 4 / CATEGORY X)',
     collidingDrug: 'Nitroglycerin',
     collidingDrugBrand: 'Nitrostat / Nitro-Dur',
     headline:
-      'Category X Absolute Contraindication: Synergistic cGMP Accumulation Induces Fatal Refractory Hypotension and Coronary Hypoperfusion',
+      'Formal FDA Section 4 Contraindication: Synergistic cGMP Vasodilation Can Cause Life-Threatening Hypotension',
     clinicalSummary:
-      'Co-administration of sildenafil (or any PDE-5 inhibitor) with nitroglycerin or any organic nitrate is strictly contraindicated. Nitrates act as nitric oxide donors that stimulate soluble guanylyl cyclase to generate cyclic GMP (cGMP). Sildenafil blocks PDE-5, the specific enzyme responsible for cGMP breakdown. The resulting massive, unregulated spike in intracellular cGMP triggers uncontrolled systemic vascular relaxation, profound shock, myocardial infarction, and cardiovascular collapse.',
+      'Co-administration of sildenafil (or any PDE-5 inhibitor) with nitroglycerin or any organic nitrate is formally contraindicated in FDA Prescribing Information (Section 4). Nitrates stimulate cyclic GMP (cGMP) production while PDE-5 inhibitors prevent cGMP breakdown, risking profound, refractory hypotension, myocardial ischemia, and cardiovascular collapse.',
     interactionMechanism: {
-      title: 'Cyclic GMP Synergistic Amplification & Vasodilatory Shock',
+      title: 'Cyclic GMP Synergistic Amplification & Vasodilatory Hypotension',
       type: 'pharmacodynamic_synergism',
       typeDisplay: 'Pharmacodynamic Synergism via Nitric Oxide / cGMP Signaling',
       summary:
-        'Nitrates donate nitric oxide (NO) which activates soluble guanylyl cyclase, converting GTP to cGMP. Sildenafil selectively blocks PDE-5 degradation of cGMP. Together, intracellular cGMP levels increase exponentially, triggering massive calcium efflux from vascular smooth muscle cells and irreversible peripheral vasodilation with uncorrectable hypotension.',
-      enzymesInvolved: ['PDE-5 (Phosphodiesterase type 5 - Inhibited)', 'Soluble Guanylyl Cyclase (Stimulated)'],
+        'Organic nitrates donate nitric oxide (NO), activating soluble guanylyl cyclase to generate cGMP. Sildenafil inhibits PDE-5 degradation of cGMP, producing synergistic vascular smooth-muscle relaxation and dangerous drops in systemic blood pressure.',
+      enzymesInvolved: ['PDE-5 (Inhibited)', 'Soluble Guanylyl Cyclase (Stimulated)'],
       transportersInvolved: [],
       stepByStepCascade: [
-        'Nitroglycerin stimulates soluble guanylyl cyclase, generating abundant intracellular cGMP.',
-        'Sildenafil potently inhibits PDE-5, the sole catabolic pathway for cGMP in vascular smooth muscle.',
-        'Intracellular cGMP concentrations escalate out of physiological control.',
-        'Profound calcium dephosphorylation causes massive systemic arterial and venous dilation.',
-        'Preload and systemic vascular resistance collapse, precipitating acute refractory cardiogenic shock.',
+        'Nitroglycerin increases intracellular cGMP in vascular smooth muscle.',
+        'Sildenafil blocks PDE-5-mediated breakdown of cGMP.',
+        'Synergistic cGMP accumulation causes marked arterial and venous vasodilation.',
+        'Profound hypotension can compromise coronary and cerebral perfusion.',
       ],
       affectedOrganSystems: [
-        'Cardiovascular System (Severe refractory hypotension, myocardial infarction, asystole)',
-        'Cerebrovascular System (Critical cerebral hypoperfusion, ischemic syncope)',
+        'Cardiovascular System (Severe hypotension, myocardial ischemia)',
+        'Cerebrovascular System (Syncope, hypoperfusion)',
       ],
       secondaryRiskFactors:
-        'Left ventricular outflow tract obstruction (aortic stenosis), volume depletion, concurrent antihypertensive therapy.',
+        'Left ventricular outflow tract obstruction, volume depletion, concurrent antihypertensive therapy.',
     },
     clinicalEvidence: {
       cpicLevel: 'N/A (Clinical DDI)',
       cpicLevelDescription:
-        'Universal absolute contraindication recognized by ACC/AHA, ESC, and FDA Boxed Warnings.',
-      cpicGuidelineTitle: 'ACC/AHA Guideline for the Management of Stable Ischemic Heart Disease & FDA Black Box Contraindication',
+        'Formal FDA Section 4 Contraindication recognized by ACC/AHA and ESC cardiovascular guidelines.',
+      cpicGuidelineTitle: 'ACC/AHA Stable Ischemic Heart Disease Guideline & FDA Section 4 Contraindication',
       pharmGkbLevel: 'N/A',
       pharmGkbLevelDescription:
-        'Clinical pharmacodynamic contraindication established across global pharmacology consensus.',
+        'Established pharmacodynamic contraindication.',
       pharmGkbAnnotationId: 'FDA-LABEL-DDI-001',
-      primaryBiomarker: 'N/A (Pharmacodynamic Collision)',
+      primaryBiomarker: 'N/A (Pharmacodynamic Drug-Drug Contraindication)',
       clinicalConsequence:
-        'Life-threatening hypotensive crisis unresponsive to conventional fluid resuscitation or adrenergic agonists.',
+        'Severe, potentially life-threatening hypotension.',
       guidelineCitation:
-        'Fihn SD, Gardin JM, Abrams J, et al. 2012 ACCF/AHA/ACP/AATS/PCNA/SCAI/STS Guideline for the Diagnosis and Management of Patients With Stable Ischemic Heart Disease. Circulation. 2012;126(25):e354-e471.',
+        'Fihn SD, et al. Circulation. 2012;126(25):e354-e471; FDA Viagra (sildenafil) Prescribing Information, Section 4.',
       fdaBoxedWarningExcerpt:
-        'FDA Boxed Contraindication: Administration of Viagra with organic nitrates, either regularly or intermittently, in any form, is strictly contraindicated. Co-administration can cause serious, life-threatening hypotension.',
+        'FDA Section 4 Contraindication: Administration of sildenafil with organic nitrates, either regularly or intermittently, in any form, is contraindicated due to risk of serious, life-threatening hypotension.',
       accAhaOrClinicalConsensus:
-        'ACC/AHA Class III: Harm (Level of Evidence A). Do not administer nitrates within 24 hours of sildenafil or vardenafil, or within 48 hours of tadalafil.',
+        'ACC/AHA Class III: Harm (Level of Evidence A). Avoid nitrates within 24 hours of sildenafil/vardenafil or 48 hours of tadalafil.',
     },
     physicianAlternatives: [
       {
@@ -600,17 +532,17 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Norvasc',
         therapeuticClass: 'Dihydropyridine Calcium Channel Blocker',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'SAFE ANTI-ANGINAL ALTERNATIVE',
+        preferenceBadge: 'NON-NITRATE ANTI-ANGINAL OPTION',
         pharmacologicalRationale:
-          'Provides potent coronary vasodilation and anti-anginal efficacy without operating through the NO/cGMP cascade. Safely co-administered with PDE-5 inhibitors with appropriate blood pressure monitoring.',
+          'Provides coronary vasodilation without acting through the NO/cGMP pathway.',
         cpicEvidenceLevel: 'Standard of Care',
         dosageGuideline:
-          'Initiate at 5 mg once daily; may advance to 10 mg once daily for chronic stable angina control.',
+          'Per FDA labeling: 5–10 mg once daily for chronic stable angina as directed by cardiologist.',
         safetyProfile:
-          'Does not interact catastrophically with PDE-5 inhibitors; stable hemodynamic profile.',
+          'Avoids nitrate-PDE5 cGMP synergy; monitor blood pressure and peripheral edema.',
         clinicalMonitoringRequirements: [
-          'Blood pressure check at 2 weeks',
-          'Inspect for peripheral ankle edema',
+          'Blood pressure monitoring',
+          'Monitor for peripheral edema',
         ],
         isSuggestedSubstitution: true,
       },
@@ -621,107 +553,85 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Ranexa',
         therapeuticClass: 'Late Inward Sodium Channel Current (INa) Inhibitor',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'NITRATE-FREE ANTI-ANGINAL ALTERNATIVE',
+        preferenceBadge: 'NITRATE-FREE ANTI-ANGINAL OPTION',
         pharmacologicalRationale:
-          'Exerts anti-anginal effect by selectively inhibiting the late inward sodium channel (INa) in ischemic myocytes, reducing intracellular calcium overload without causing systemic vasodilation or interacting with PDE-5 inhibitors.',
+          'Reduces myocardial ischemia via late INa inhibition without NO/cGMP vasodilation.',
         cpicEvidenceLevel: 'Standard of Care',
         dosageGuideline:
-          '500 mg orally twice daily; may increase to 1000 mg twice daily based on clinical symptoms.',
+          'Per FDA labeling: 500–1000 mg orally twice daily (review CYP3A4 interactions and QTc).',
         safetyProfile:
-          'Zero cGMP vasodilatory interaction; safe alternative for patients requiring chronic anti-anginal therapy who use PDE-5 inhibitors.',
+          'Does not cause cGMP-mediated hypotension; review CYP3A4 and renal/hepatic contraindications.',
         clinicalMonitoringRequirements: [
-          'Baseline ECG (modest QTc prolongation of ~10 ms)',
-          'Renal function assessment',
+          'Baseline ECG and review of QT-prolonging or CYP3A4-interacting drugs',
+          'Renal function monitoring',
         ],
         isSuggestedSubstitution: true,
       },
-      {
-        id: 'alt-vacuum-erection-device',
-        name: 'Vacuum Erection Device / Non-Pharmacological Therapy (for ED)',
-        genericName: 'mechanical vacuum constriction device',
-        brandName: 'VED',
-        therapeuticClass: 'Non-Pharmacological Medical Device',
-        preferenceLevel: 'preferred',
-        preferenceBadge: 'ZERO DRUG INTERACTION RISK',
-        pharmacologicalRationale:
-          'Provides effective mechanical treatment for erectile dysfunction without systemic pharmacological absorption or vasodilatory drug interactions. Completely safe in patients requiring daily organic nitrates.',
-        cpicEvidenceLevel: 'Standard of Care',
-        dosageGuideline:
-          'Apply as directed prior to intercourse; constriction ring limited to 30 minutes duration.',
-        safetyProfile:
-          'Completely safe in cardiac patients on chronic nitrate therapy.',
-        clinicalMonitoringRequirements: [
-          'Proper patient device training and sizing',
-        ],
-        isSuggestedSubstitution: false,
-      },
     ],
     suggestedActionForPhysician:
-      'Immediately halt co-prescribing. If patient requires nitrate therapy for unstable coronary disease, strictly discontinue sildenafil and ensure patient understands never to ingest PDE-5 inhibitors within 24 hours of short-acting nitrates (48 hours for tadalafil). Consider Ranolazine or Amlodipine for angina control.',
+      'Confirm whether both agents are actively prescribed. Concurrent organic nitrate + PDE-5 inhibitor therapy is formally contraindicated and requires immediate prescriber reconciliation and emergency counseling.',
     monitoringProtocol: [
-      'Ensure patient carries emergency medical identification stating nitrate-PDE5 prohibition.',
-      'Counsel on calling 911 for chest pain rather than self-administering nitrates after PDE-5 inhibitor use.',
+      'Confirm active nitrate use and counsel patient on 24–48 hour separation requirements.',
+      'Counsel patient to notify emergency responders of any recent PDE-5 inhibitor use if chest pain occurs.',
     ],
     ehrDocumentationTemplate:
-      'CRITICAL CARDIAC DRUG SAFETY WARNING:\nCategory X contraindication identified between Sildenafil and Nitroglycerin. Synergistic cGMP accumulation causes fatal vasodilatory collapse and refractory shock. Prescription stopped. Patient counseled on emergency protocol: nitrates are contraindicated within 24h of sildenafil. Replaced with Ranolazine for anti-anginal prophylaxis.',
+      'DRUG-DRUG CONTRAINDICATION REVIEW TEMPLATE:\nIdentified formal FDA Section 4 contraindication between concurrent PDE-5 inhibitor (sildenafil) and organic nitrate (nitroglycerin) due to synergistic cGMP-mediated severe hypotension risk. Reviewed regimen reconciliation and emergency precautions with prescriber.',
   },
 
   // =========================================================================
-  // 6. LISINOPRIL + TRIAMTERENE / SPIRONOLACTONE (Dual K-Sparing Collision)
+  // 6. LISINOPRIL + TRIAMTERENE (Major Hyperkalemia DDI Warning)
   // =========================================================================
   lisinopril_triamterene: {
-    id: 'contra-lisinopril-triamterene',
+    id: 'ref-lisinopril-triamterene',
     medicationName: 'Lisinopril + Triamterene',
     genericName: 'lisinopril / triamterene',
     brandName: 'Prinivil / Dyazide',
     therapeuticClass: 'ACE Inhibitor + Potassium-Sparing Diuretic',
     category: 'drug_drug_collision',
     severity: 'major_category_d',
-    severityBadge: 'MAJOR CLINICAL COLLISION (CATEGORY D - SEVERE HYPERKALEMIA)',
+    severityBadge: 'MAJOR DDI WARNING · HYPERKALEMIA RISK',
     collidingDrug: 'Triamterene',
     collidingDrugBrand: 'Dyazide / Maxzide',
     headline:
-      'Major Drug-Drug Interaction: Additive Potassium Retention Induces Life-Threatening Hyperkalemia and Cardiac Conduction Block',
+      'Major Drug-Drug Interaction Warning: Additive Potassium Retention Elevates Hyperkalemia Risk',
     clinicalSummary:
-      'Co-administration of an ACE inhibitor (Lisinopril) with a potassium-sparing diuretic (Triamterene) creates compounding inhibition of renal potassium excretion. Lisinopril suppresses angiotensin II-mediated aldosterone secretion in the adrenal cortex, while Triamterene directly blocks epithelial sodium channels (ENaC) in the cortical collecting duct. The combined blockade eliminates renal potassium secretion, precipitating fatal hyperkalemia (K+ > 6.5 mEq/L) and ventricular asystole.',
+      'Co-administration of an ACE inhibitor (lisinopril) with a potassium-sparing diuretic (triamterene) produces additive reductions in renal potassium excretion and increases the risk of clinically significant hyperkalemia, particularly in patients with chronic kidney disease, diabetes, older age, or concurrent NSAID/potassium supplement use.',
     interactionMechanism: {
-      title: 'Dual Adrenal Aldosterone Suppression & ENaC Sodium Channel Blockade',
+      title: 'Additive Aldosterone Suppression & ENaC Blockade',
       type: 'additive_organ_toxicity',
-      typeDisplay: 'Pharmacodynamic Additive Electrolyte Toxicity',
+      typeDisplay: 'Pharmacodynamic Additive Electrolyte Interaction',
       summary:
-        'Lisinopril lowers systemic aldosterone by blocking angiotensin converting enzyme. Triamterene blocks apical epithelial sodium channels (ENaC) in renal principal cells, eliminating the lumen-negative electrical gradient required for potassium secretion. This dual assault causes profound potassium retention.',
-      enzymesInvolved: ['Angiotensin Converting Enzyme (ACE - Inhibited)'],
-      transportersInvolved: ['Renal Epithelial Sodium Channel (ENaC - Inhibited)'],
+        'ACE inhibitors lower angiotensin II-mediated aldosterone secretion while triamterene blocks cortical collecting duct ENaC channels, reducing potassium excretion in the urine.',
+      enzymesInvolved: ['Angiotensin Converting Enzyme (ACE)'],
+      transportersInvolved: ['Renal Epithelial Sodium Channel (ENaC)'],
       stepByStepCascade: [
-        'Lisinopril diminishes circulating aldosterone, down-regulating Na+/K+ ATPase pumps in renal principal cells.',
-        'Triamterene directly plugs the luminal ENaC channels, preventing sodium reabsorption.',
-        'Loss of the negative luminal charge eliminates the electrochemical driving force for potassium kaliuresis.',
-        'Serum potassium escalates rapidly, reaching toxic thresholds (>6.0 mEq/L).',
-        'Severe hyperkalemia causes peaked T waves, PR prolongation, widened QRS, ventricular fibrillation, and cardiac standstill.',
+        'Lisinopril reduces aldosterone-mediated renal potassium excretion.',
+        'Triamterene blocks distal tubular ENaC channels, further curbing potassium excretion.',
+        'Serum potassium may rise, especially if renal function is impaired.',
       ],
       affectedOrganSystems: [
-        'Renal System (Impaired potassium clearance, decreased GFR, acute azotemia)',
-        'Cardiovascular System (Fatal cardiac conduction block, ventricular arrhythmias)',
+        'Renal System (Impaired potassium excretion)',
+        'Cardiovascular System (Cardiac conduction changes if severe hyperkalemia develops)',
       ],
       secondaryRiskFactors:
-        'Chronic kidney disease (CKD stage 3b/4), diabetes mellitus, elderly age, concurrent NSAIDs or potassium supplements.',
+        'Chronic kidney disease, diabetes mellitus, advanced age, concurrent NSAIDs or potassium supplements.',
     },
     clinicalEvidence: {
       cpicLevel: 'N/A (Clinical DDI)',
       cpicLevelDescription:
-        'Recognized clinical safety collision documented across FDA package labels and AHA/ACC guidelines.',
-      cpicGuidelineTitle: 'ACC/AHA Guideline on the Management of High Blood Pressure & FDA Black Box Precautions',
+        'Established FDA labeling warning and ACC/AHA hypertension monitoring precaution.',
+      cpicGuidelineTitle: 'ACC/AHA Hypertension Guideline & FDA Labeling Warnings (Lisinopril / Triamterene)',
       pharmGkbLevel: 'N/A',
       pharmGkbLevelDescription:
-        'Major clinical drug-drug interaction with severe morbidity potential.',
+        'Major pharmacodynamic drug-drug interaction requiring clinician evaluation and electrolyte monitoring.',
       pharmGkbAnnotationId: 'FDA-LABEL-DDI-002',
       primaryBiomarker: 'Serum Potassium & Renal Function (eGFR)',
       clinicalConsequence:
-        'High incidence of severe hyperkalemia requiring emergency hemodialysis, calcium gluconate, and insulin/dextrose rescue.',
+        'Elevated risk of hyperkalemia requiring laboratory monitoring or diuretic substitution.',
       guidelineCitation:
-        'Whelton PK, Carey RM, Aronow WS, et al. 2017 ACC/AHA/AAPA/ABC/ACPM/AGS/APhA/ASH/ASPC/NMA/PCNA Guideline for the Prevention, Detection, Evaluation, and Management of High Blood Pressure in Adults. J Am Coll Cardiol. 2018;71(19):e127-e248.',
+        'Whelton PK, et al. J Am Coll Cardiol. 2018;71(19):e127-e248; FDA Prescribing Information for Lisinopril and Triamterene.',
       fdaBoxedWarningExcerpt:
-        'FDA Boxed Warning: Hyperkalemia. Triamterene can cause severe, sometimes fatal, hyperkalemia. Risk increases in patients with renal impairment, diabetes, the elderly, or those taking other potassium-conserving agents including ACE inhibitors.',
+        'FDA Boxed Warning (Triamterene): Hyperkalemia. Triamterene can cause severe, sometimes fatal, hyperkalemia. Risk increases in patients with renal impairment, diabetes, the elderly, or those taking ACE inhibitors.',
     },
     physicianAlternatives: [
       {
@@ -729,18 +639,18 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         name: 'Chlorthalidone',
         genericName: 'chlorthalidone',
         brandName: 'Hygroton',
-        therapeuticClass: 'Thiazide-Like Kaliuretic Diuretic',
+        therapeuticClass: 'Thiazide-Like Diuretic',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'FIRST-LINE ANTIHYPERTENSIVE ALTERNATIVE',
+        preferenceBadge: 'CLINICIAN DISCUSSION OPTION',
         pharmacologicalRationale:
-          'Promotes urinary sodium and potassium excretion in the distal convoluted tubule. Counterbalances the potassium-retaining effect of Lisinopril, maintaining neutral serum potassium balance while providing superior 24-hour ambulatory BP reduction (ALLHAT trial).',
+          'Promotes urinary sodium and potassium excretion, avoiding additive potassium retention with an ACE inhibitor.',
         cpicEvidenceLevel: 'Standard of Care',
         dosageGuideline:
-          'Initiate at 12.5-25 mg orally once daily in the morning.',
+          'Per clinical guidelines: 12.5–25 mg once daily in the morning with electrolyte monitoring.',
         safetyProfile:
-          'Kaliuretic action prevents hyperkalemia. Proven superior cardiovascular event reduction.',
+          'Monitor for hypokalemia, hyponatremia, and uric acid changes.',
         clinicalMonitoringRequirements: [
-          'Basic metabolic panel (BMP) at baseline, 2 weeks, and 12 weeks',
+          'Basic metabolic panel (BMP) at baseline and 2–4 weeks after initiation',
         ],
         isSuggestedSubstitution: true,
       },
@@ -751,33 +661,33 @@ export const COMPREHENSIVE_CONTRAINDICATIONS_DB: Record<
         brandName: 'Norvasc',
         therapeuticClass: 'Dihydropyridine Calcium Channel Blocker',
         preferenceLevel: 'preferred',
-        preferenceBadge: 'SYNERGISTIC NEUTRAL CCB ALTERNATIVE',
+        preferenceBadge: 'ELECTROLYTE-NEUTRAL OPTION',
         pharmacologicalRationale:
-          'Lowers systemic vascular resistance through smooth muscle L-type calcium channel inhibition. Exerts zero effect on renal potassium handling or tubular transport. Highly synergistic with Lisinopril for blood pressure control without hyperkalemia.',
+          'Lowers systemic vascular resistance without altering renal potassium handling.',
         cpicEvidenceLevel: 'Standard of Care',
         dosageGuideline:
-          '5-10 mg orally once daily.',
+          'Per FDA labeling: 5–10 mg once daily.',
         safetyProfile:
-          'Complete absence of electrolyte disturbance or hyperkalemia.',
+          'Does not cause hyperkalemia; monitor blood pressure and ankle edema.',
         clinicalMonitoringRequirements: [
-          'Monitor blood pressure and check for dependent ankle edema',
+          'Monitor blood pressure and check for peripheral edema',
         ],
         isSuggestedSubstitution: true,
       },
     ],
     suggestedActionForPhysician:
-      'Discontinue triamterene component. If a diuretic is clinically indicated for blood pressure or fluid management, switch to Chlorthalidone 12.5-25 mg daily or Hydrochlorothiazide 25 mg daily (which promote potassium excretion). Measure serum potassium and creatinine within 7-14 days.',
+      'Review recent serum potassium and eGFR, verify whether both agents are currently active, and discuss whether switching the potassium-sparing diuretic or increasing BMP monitoring is clinically appropriate.',
     monitoringProtocol: [
-      'Immediate serum potassium and creatinine check.',
-      'Repeat basic metabolic panel at 10-14 days following medication adjustment.',
+      'Check serum potassium and serum creatinine / eGFR.',
+      'Re-check basic metabolic panel within 1–2 weeks after any adjustment.',
     ],
     ehrDocumentationTemplate:
-      'NEPHROLOGY / HYPERTENSION CLINICAL CONSULT:\nIdentified high-risk combination of Lisinopril and Triamterene. Compounding aldosterone suppression and renal ENaC blockade creates severe hyperkalemia vulnerability. Triamterene discontinued. Substituted with Chlorthalidone 12.5 mg daily (or Amlodipine 5 mg). Scheduled BMP draw for K+ and creatinine in 10 days.',
+      'DRUG INTERACTION DISCUSSION TEMPLATE:\nReviewed concurrent ACE inhibitor (lisinopril) and potassium-sparing diuretic (triamterene) for additive hyperkalemia risk. Discussed BMP monitoring (potassium, creatinine/eGFR) and alternative antihypertensive options with prescriber.',
   },
 };
 
 /**
- * Helper to retrieve or dynamically synthesize a comprehensive contraindication detail
+ * Helper to retrieve or dynamically synthesize a neutral clinical reference monograph
  */
 export function getContraindicationDetail(
   drugKey: string,
@@ -808,12 +718,13 @@ export function getContraindicationDetail(
     }
   }
 
-  // 4. Dynamic synthesis fallback
+  // 4. Neutral clinical review fallback (never fabricates patient genotypes or CPIC levels)
   return synthesizeDynamicContraindicationDetail(drugKey, collidingKey);
 }
 
 /**
- * Dynamically synthesizes a high-fidelity clinical contraindication detail for any drug or pair
+ * Synthesizes a neutral, non-inflated clinical review card when no curated monograph exists.
+ * Never fabricates patient genotypes, CPIC levels, or unsupported contraindication claims.
  */
 export function synthesizeDynamicContraindicationDetail(
   drugName: string,
@@ -824,106 +735,81 @@ export function synthesizeDynamicContraindicationDetail(
   const isPair = !!cleanColliding;
 
   return {
-    id: `contra-${cleanDrug.toLowerCase().replace(/\s+/g, '-')}-${isPair ? cleanColliding?.toLowerCase().replace(/\s+/g, '-') : 'clinical'}`,
+    id: `ref-${cleanDrug.toLowerCase().replace(/\s+/g, '-')}-${isPair ? cleanColliding?.toLowerCase().replace(/\s+/g, '-') : 'clinical'}`,
     medicationName: cleanDrug,
     genericName: cleanDrug.toLowerCase(),
     brandName: '',
-    therapeuticClass: 'Clinical Pharmacotherapy Agent',
+    therapeuticClass: 'Prescription Medication (Verify Official Labeling)',
     category: isPair ? 'drug_drug_collision' : 'gene_drug_metabolism',
-    severity: isPair ? 'contraindicated_category_x' : 'metabolic_contraindication',
-    severityBadge: isPair ? 'STRICT CONTRAINDICATION (CATEGORY X)' : 'CLINICAL CONTRAINDICATION IDENTIFIED',
+    severity: 'major_category_d',
+    severityBadge: isPair ? 'CLINICAL INTERACTION REVIEW' : 'CLINICAL SAFETY REVIEW',
     collidingDrug: cleanColliding,
     collidingDrugBrand: '',
     headline: isPair
-      ? `Major Clinical Collision: ${cleanDrug} and ${cleanColliding} Trigger Critical Adverse Interaction Risk`
-      : `Clinical Precaution & Metabolism Contraindication Identified for ${cleanDrug}`,
+      ? `Clinical Interaction Review: Verify Concurrent Use of ${cleanDrug} and ${cleanColliding}`
+      : `Clinical Safety & Labeling Review for ${cleanDrug}`,
     clinicalSummary: isPair
-      ? `Co-prescribing of ${cleanDrug} and ${cleanColliding} triggers a high-priority contraindication warning. Simultaneous administration compromises clearance pathways or produces synergistic organ toxicity. Immediate therapeutic evaluation and replacement with a safe alternative is mandated.`
-      : `${cleanDrug} is flagged for heightened clinical vigilance. Patient enzyme profile, organ clearance parameters, or disproportionality surveillance indicate an unfavorable benefit-to-risk ratio at standard dosages.`,
+      ? `Concurrent use of ${cleanDrug} and ${cleanColliding} warrants prescriber and pharmacist review against official FDA Structured Product Labeling (DailyMed / Drugs@FDA) to determine whether dose adjustment, monitoring, or an alternative agent is appropriate.`
+      : `${cleanDrug} has been flagged for structured clinician review. Verify official FDA prescribing information, verified patient laboratory/genetic records, organ function, and prior adverse reaction history before making any treatment decision.`,
     interactionMechanism: {
       title: isPair
-        ? `Pharmacokinetic / Pharmacodynamic Collision between ${cleanDrug} and ${cleanColliding}`
-        : `Metabolic Clearance Impairment & Organ System Burden for ${cleanDrug}`,
+        ? `Potential Interaction Review: ${cleanDrug} + ${cleanColliding}`
+        : `Pharmacokinetic & Clinical Factor Review: ${cleanDrug}`,
       type: isPair ? 'pharmacodynamic_synergism' : 'pharmacokinetic_cyp',
-      typeDisplay: isPair ? 'Pharmacodynamic Collision & Synergistic Toxicity' : 'Metabolic Clearance Deficiency',
+      typeDisplay: isPair ? 'Drug-Drug Interaction Review' : 'Clinical & Pharmacokinetic Review',
       summary: isPair
-        ? `Concurrent use impairs hepatic enzyme clearance (CYP-mediated metabolism) or produces compounding pharmacodynamic stress on vital cardiovascular, renal, or central nervous system receptors.`
-        : `Primary clearance pathways are restricted, prolonging elimination half-life and elevating systemic steady-state concentrations.`,
-      enzymesInvolved: ['Hepatic CYP Enzymes', 'Renal Clearance Channels'],
-      transportersInvolved: ['P-glycoprotein', 'OATP Uptake Transporters'],
+        ? `Consult official FDA drug interaction labeling (Section 7) and clinical pharmacy references to confirm the specific pharmacokinetic or pharmacodynamic mechanism between ${cleanDrug} and ${cleanColliding}.`
+        : `Consult official FDA prescribing information (Sections 4, 5, 7, and 12.3) and verified CPIC guidelines where applicable.`,
+      enzymesInvolved: ['Refer to official FDA SPL Section 12.3'],
+      transportersInvolved: ['Refer to official FDA SPL Section 12.3'],
       stepByStepCascade: [
-        `Administration of ${cleanDrug} introduces active systemic pharmacologic load.`,
-        isPair
-          ? `Concurrent presence of ${cleanColliding} blocks clearance enzymes or amplifies receptor sensitivity.`
-          : `Patient metabolic phenotype or clinical vulnerability impedes standard hepatic/renal elimination.`,
-        `Plasma concentration rises above therapeutic window into the adverse toxicity threshold.`,
-        `Heightened risk of organ system decompensation, adverse drug events, or therapeutic failure.`,
+        `Confirm active dose, schedule, and indication for ${cleanDrug}${isPair ? ` and ${cleanColliding}` : ''}.`,
+        'Review verified CLIA/CAP pharmacogenomic results (if tested), renal/hepatic function, and prior adverse reactions.',
+        'Check official FDA prescribing information (DailyMed) for contraindications, dosage limits, or monitoring requirements.',
       ],
       affectedOrganSystems: [
-        'Cardiovascular System (Hemodynamic stability & rhythm)',
-        'Hepatorenal System (Metabolic clearance & filtration)',
-        'Central Nervous System (Neuropsychiatric equilibrium)',
+        'Organ-system monitoring should follow official FDA prescribing information for each active drug.',
       ],
-      secondaryRiskFactors: 'Advanced age, renal impairment, polypharmacy, and electrolyte imbalances.',
+      secondaryRiskFactors: 'Age, renal/hepatic impairment, polypharmacy, electrolyte abnormalities, and confirmed prior adverse reactions.',
     },
     clinicalEvidence: {
-      cpicLevel: 'Level A',
-      cpicLevelDescription: 'CPIC Level A: Genetic and pharmacotherapy guidance indicates prescribing action is recommended.',
-      cpicGuidelineTitle: 'Clinical Pharmacogenetics Implementation Consortium (CPIC) & FDA Clinical Guidelines',
+      cpicLevel: isPair ? 'N/A (Clinical DDI)' : 'Level C',
+      cpicLevelDescription:
+        'No curated drug-specific monograph in this detail viewer; verify authoritative FDA Structured Product Labeling and CPIC/ClinPGx directly.',
+      cpicGuidelineTitle: 'FDA Structured Product Labeling (DailyMed) & CPIC Guidelines Repository',
       cpicGuidelineUrl: 'https://cpicpgx.org/guidelines/',
-      pharmGkbLevel: 'Level 1A',
-      pharmGkbLevelDescription: 'PharmGKB Clinical Annotation: High-level evidence supported by published pharmacological consensus.',
-      pharmGkbAnnotationId: 'CPIC-PGX-CONSENSUS',
-      primaryBiomarker: 'Hepatic CYP / Renal Excretion Pathway',
-      patientGenotypeObserved: 'Documented Variant Profile',
-      patientPhenotypeObserved: 'Altered Pharmacokinetics',
-      clinicalConsequence: 'Dose-limiting adverse reactions or loss of therapeutic efficacy.',
-      guidelineCitation: 'CPIC Standards and Global Pharmacovigilance Consortia Prescribing Recommendations.',
-      fdaBoxedWarningExcerpt: 'Review official product labeling for black box warnings, contraindicated combinations, and renal/hepatic dosage adjustments.',
+      pharmGkbLevel: 'N/A',
+      pharmGkbLevelDescription: 'Verify drug-specific clinical annotations directly in ClinPGx / PharmGKB and FDA labeling.',
+      pharmGkbAnnotationId: 'VERIFY-OFFICIAL-SPL',
+      primaryBiomarker: 'Verify in official FDA labeling / CPIC table',
+      clinicalConsequence: 'Clinical relevance depends on verified patient-specific dose, comorbidities, and official labeling criteria.',
+      guidelineCitation: 'FDA Structured Product Labeling (DailyMed / Drugs@FDA) & CPIC Guidelines (https://cpicpgx.org/).',
+      fdaBoxedWarningExcerpt: 'Review official FDA product labeling for applicable Boxed Warnings, Section 4 Contraindications, and Warnings & Precautions.',
     },
     physicianAlternatives: [
       {
-        id: `alt-${cleanDrug.toLowerCase()}-1`,
-        name: `Therapeutic Alternative to ${cleanDrug}`,
-        genericName: 'alternative agent',
-        brandName: 'Class-Compatible Alternative',
-        therapeuticClass: 'Safer Therapeutic Substitute',
-        preferenceLevel: 'preferred',
-        preferenceBadge: 'FIRST-LINE PREFERRED ALTERNATIVE',
-        pharmacologicalRationale: `Select an alternative agent within the same therapeutic domain that utilizes an alternate, non-overlapping clearance pathway or lacks the colliding receptor mechanism.`,
-        cpicEvidenceLevel: 'Level A',
-        dosageGuideline: 'Initiate at lowest standard therapeutic dose and titrate based on objective clinical response.',
-        safetyProfile: 'Avoids enzyme competition and synergistic toxicities; proven safety in polypharmacy regimens.',
-        clinicalMonitoringRequirements: [
-          'Baseline organ function tests (CMP, CBC, or ECG as clinically appropriate)',
-          'Follow-up evaluation at 2 to 4 weeks post-initiation',
-        ],
-        isSuggestedSubstitution: true,
-      },
-      {
-        id: `alt-${cleanDrug.toLowerCase()}-2`,
-        name: `Non-Interacting Class Agent`,
-        genericName: 'second-line agent',
-        brandName: 'Alternative Option',
-        therapeuticClass: 'Bypass Agent',
-        preferenceLevel: 'viable_alternative',
-        preferenceBadge: 'VIABLE SECOND-LINE OPTION',
-        pharmacologicalRationale: `Provides comparable clinical efficacy while eliminating the specific drug-drug or gene-drug collision.`,
+        id: `alt-${cleanDrug.toLowerCase()}-review`,
+        name: `Clinician-Selected Alternative to ${cleanDrug}`,
+        genericName: 'clinician-selected alternative',
+        brandName: 'Verify With Prescriber',
+        therapeuticClass: 'Indication-Specific Alternative',
+        preferenceLevel: 'monitored_alternative',
+        preferenceBadge: 'DISCUSS WITH PRESCRIBER',
+        pharmacologicalRationale: `If modification is clinically warranted, the prescriber or clinical pharmacist can select an indication-appropriate agent that avoids the specific verified interaction or metabolic pathway.`,
         cpicEvidenceLevel: 'Standard of Care',
-        dosageGuideline: 'Follow standard adult titration protocol with regular clinical follow-up.',
-        safetyProfile: 'Minimal drug interaction potential; well-tolerated profile.',
+        dosageGuideline: 'Dosing and any cross-taper or washout schedule must be determined by the prescribing clinician.',
+        safetyProfile: 'Evaluate full allergy, prior adverse reaction, organ function, and drug-interaction profile before switching.',
         clinicalMonitoringRequirements: [
-          'Routine clinical tolerance and efficacy checks',
+          'Follow-up clinical review and laboratory/ECG monitoring per official prescribing information',
         ],
         isSuggestedSubstitution: false,
       },
     ],
-    suggestedActionForPhysician: `Evaluate the clinical necessity of ${cleanDrug}. Discontinue or transition to the recommended non-interacting therapeutic alternative with appropriate dosage adjustment. Verify absence of concurrent interacting over-the-counter supplements.`,
+    suggestedActionForPhysician: `Review ${cleanDrug}${isPair ? ' with ' + cleanColliding : ''} against official FDA prescribing information, verified patient laboratory/genetic results, and prior tolerability history. Do not start, stop, or adjust medications without prescriber direction.`,
     monitoringProtocol: [
-      `Review current medication list for duplicate or interacting mechanisms.`,
-      `Establish follow-up within 1-2 weeks of regimen adjustment.`,
-      `Document contraindication and clinical substitution rationale in patient chart.`,
+      'Confirm active medication list, exact doses, and OTC/supplement use.',
+      'Verify official FDA prescribing information and plan appropriate clinical follow-up.',
     ],
-    ehrDocumentationTemplate: `CLINICAL SAFETY ALERT & MEDICATION REVIEW NOTE:\nIdentified clinical contraindication for ${cleanDrug}${isPair ? ' in combination with ' + cleanColliding : ''}. Recommended transition to preferred alternative agent to bypass adverse metabolic and pharmacodynamic collision. Action discussed with clinical team and monitoring plan instituted.`,
+    ehrDocumentationTemplate: `MEDICATION SAFETY DISCUSSION TEMPLATE (VERIFY PATIENT DATA):\nReviewed ${cleanDrug}${isPair ? ' in combination with ' + cleanColliding : ''} against patient medication list, verified clinical records, and official FDA prescribing information. Discussed clinical applicability, monitoring plan, and potential alternatives with prescriber.`,
   };
 }

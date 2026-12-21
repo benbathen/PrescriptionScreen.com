@@ -567,15 +567,15 @@
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <!-- Left Column: What needs attention (2 cols) -->
           <div class="lg:col-span-2 space-y-5">
-            <!-- 5-Tier Explainable Evidence Overview (Identical to Paid Physician Discussion Packet) -->
+            <!-- Separated Medication Safety Classification Overview (Identical to Paid Physician Discussion Packet) -->
             @let tierReport = clinicalTierReport();
             @if (tierReport.medications.length > 0) {
               <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-3 border-b border-slate-200">
                   <div>
-                    <h2 class="text-xl font-bold text-slate-900 tracking-tight">Evidence-Based Medication Screening (5-Tier Model)</h2>
+                    <h2 class="text-xl font-bold text-slate-900 tracking-tight">Evidence-Based Medication Safety Classification</h2>
                     <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
-                      Independent evidence categories for clinician review. Multiple findings coexist per medication and are never blended into a false contraindication or individual risk probability.
+                      Formal regulatory contraindications are strictly separated from red <strong>HIGH-PRIORITY SAFETY ALERTS</strong> (converging patient-specific risks), actionable warnings, and statistical pharmacovigilance signals. Statistical associations are never misrepresented as contraindications or individual risk probabilities.
                     </p>
                   </div>
                   <span class="text-[11px] font-semibold text-slate-500 whitespace-nowrap shrink-0">
@@ -583,21 +583,28 @@
                   </span>
                 </div>
 
-                <!-- 5-Tier Legend & Counts Strip -->
-                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
-                  <div class="rounded-xl border border-red-200 bg-red-50/70 p-2.5 space-y-0.5">
+                <!-- 6-Tier Legend & Counts Strip -->
+                <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+                  <div class="rounded-xl border border-rose-300 bg-rose-50/80 p-2.5 space-y-0.5">
                     <div class="flex items-center justify-between">
-                      <span class="font-extrabold text-red-800 text-[11px]">RED</span>
-                      <span class="text-base font-extrabold text-red-900 tabular-nums">{{ tierReport.tierCounts.RED }}</span>
+                      <span class="font-extrabold text-rose-950 text-[11px]">RED</span>
+                      <span class="text-base font-extrabold text-rose-950 tabular-nums">{{ tierReport.tierCounts.RED }}</span>
                     </div>
-                    <div class="text-[10px] font-semibold text-red-800">Established Contraindication</div>
+                    <div class="text-[10px] font-semibold text-rose-900">Formal Contraindication</div>
+                  </div>
+                  <div class="rounded-xl border-2 border-red-400 bg-red-50/90 p-2.5 space-y-0.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-red-700 text-[10px] uppercase">High-Priority</span>
+                      <span class="text-base font-extrabold text-red-800 tabular-nums">{{ tierReport.tierCounts.HIGH_PRIORITY_ALERT }}</span>
+                    </div>
+                    <div class="text-[10px] font-semibold text-red-800">Safety Alert (Not Contra.)</div>
                   </div>
                   <div class="rounded-xl border border-orange-200 bg-orange-50/70 p-2.5 space-y-0.5">
                     <div class="flex items-center justify-between">
                       <span class="font-extrabold text-orange-800 text-[11px]">ORANGE</span>
                       <span class="text-base font-extrabold text-orange-950 tabular-nums">{{ tierReport.tierCounts.ORANGE }}</span>
                     </div>
-                    <div class="text-[10px] font-semibold text-orange-900">Actionable Warning</div>
+                    <div class="text-[10px] font-semibold text-orange-900">Actionable Warning / ADR</div>
                   </div>
                   <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-0.5">
                     <div class="flex items-center justify-between">
@@ -611,15 +618,101 @@
                       <span class="font-extrabold text-slate-700 text-[11px]">GRAY</span>
                       <span class="text-base font-extrabold text-slate-900 tabular-nums">{{ tierReport.tierCounts.GRAY }}</span>
                     </div>
-                    <div class="text-[10px] font-semibold text-slate-700">Missing / Uncertain</div>
+                    <div class="text-[10px] font-semibold text-slate-700">Missing / Conflicting</div>
                   </div>
-                  <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 space-y-0.5 col-span-2 sm:col-span-1">
+                  <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 space-y-0.5">
                     <div class="flex items-center justify-between">
                       <span class="font-extrabold text-emerald-800 text-[11px]">GREEN</span>
                       <span class="text-base font-extrabold text-emerald-950 tabular-nums">{{ tierReport.tierCounts.GREEN }}</span>
                     </div>
-                    <div class="text-[10px] font-semibold text-emerald-900">No Conflict (Not Safety Guarantee)</div>
+                    <div class="text-[10px] font-semibold text-emerald-900">No Conflict (Not Safety Guar.)</div>
                   </div>
+                </div>
+
+                <!-- Confirmed Prior Adverse Reaction History (Medical Records Integration) -->
+                <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5 text-xs">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                      <mat-icon class="text-base text-red-600">history_edu</mat-icon>
+                      <span>Prior Adverse Reaction History ({{ confirmedAdverseReactionsCount() }} confirmed in active screening)</span>
+                    </div>
+                    <span class="text-[11px] text-slate-500">Only confirmed reactions enter deterministic screening</span>
+                  </div>
+
+                  @if (patientAdverseReactions().length > 0) {
+                    <div class="space-y-1.5">
+                      @for (adr of patientAdverseReactions(); track adr.id) {
+                        <div class="p-2.5 bg-white rounded-lg border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <label class="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              [checked]="adr.confirmed"
+                              (change)="toggleAdverseReactionConfirmation(adr.id, $event)"
+                              class="mt-0.5 rounded border-slate-300 text-red-600 focus:ring-red-600" />
+                            <div class="min-w-0">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="font-bold text-slate-900">{{ adr.drugName }}</span>
+                                <span
+                                  class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                                  [class.bg-red-100]="adr.severity === 'serious'"
+                                  [class.text-red-800]="adr.severity === 'serious'"
+                                  [class.bg-amber-100]="adr.severity !== 'serious'"
+                                  [class.text-amber-900]="adr.severity !== 'serious'">
+                                  {{ adr.severity }}
+                                </span>
+                                @if (!adr.confirmed) {
+                                  <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                    Awaiting Confirmation
+                                  </span>
+                                }
+                              </div>
+                              <div class="text-[11px] text-slate-700 mt-0.5">{{ adr.reaction }}</div>
+                              @if (adr.sourceDocumentName) {
+                                <div class="text-[10px] text-slate-500 mt-0.5">Source: {{ adr.sourceDocumentName }}</div>
+                              }
+                            </div>
+                          </label>
+                          <button
+                            type="button"
+                            (click)="removeAdverseReactionRecord(adr.id)"
+                            class="text-slate-400 hover:text-red-600 p-1 rounded cursor-pointer self-end sm:self-center"
+                            aria-label="Remove adverse reaction record">
+                            <mat-icon class="text-sm">close</mat-icon>
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  }
+
+                  <form
+                    [formGroup]="adrEntryForm"
+                    (ngSubmit)="submitManualAdverseReaction()"
+                    class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+                    <input
+                      type="text"
+                      formControlName="suspectedDrug"
+                      placeholder="Medication or class (e.g. Escitalopram, SSRI)"
+                      class="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:ring-1 focus:ring-teal-600 focus:outline-hidden" />
+                    <input
+                      type="text"
+                      formControlName="reactionSummary"
+                      placeholder="Confirmed prior reaction (e.g. severe akathisia, agitation)"
+                      class="sm:col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:ring-1 focus:ring-teal-600 focus:outline-hidden" />
+                    <select
+                      formControlName="severity"
+                      class="sm:col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:ring-1 focus:ring-teal-600 focus:outline-hidden">
+                      <option value="serious">Serious</option>
+                      <option value="moderate">Moderate</option>
+                      <option value="mild">Mild</option>
+                    </select>
+                    <button
+                      type="submit"
+                      [disabled]="adrEntryForm.invalid"
+                      class="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white font-semibold text-xs inline-flex items-center justify-center gap-1 cursor-pointer">
+                      <mat-icon class="text-sm">add</mat-icon>
+                      <span>Confirm ADR</span>
+                    </button>
+                  </form>
                 </div>
 
                 <!-- Extracted Record Confirmation Prompt (when uploaded files exist) -->
@@ -646,10 +739,11 @@
                   <p>{{ tierReport.urgentSymptomNotice }}</p>
                 </div>
 
-                <!-- Per-Medication 5-Tier Rows with Expandable Explainable Findings -->
+                <!-- Per-Medication Safety Classification Rows with Expandable Explainable Findings -->
                 <div class="divide-y divide-slate-200">
                   @for (medTier of tierReport.medications; track medTier.drugName) {
                     @let badgeStyle = getTierBadgeClasses(medTier.highestTier);
+                    @let medRisk = getRiskScoreByName(medTier.drugName, medTier.activeIngredient);
                     @let isExpanded = expandedTierMedKey() === medTier.drugName;
                     <div class="py-3.5 first:pt-1 last:pb-0 space-y-2.5">
                       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -658,25 +752,36 @@
                             <span
                               class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider"
                               [class]="badgeStyle.badge">
-                              {{ medTier.highestTier }} &middot; {{ medTier.tierShortLabel }}
+                              @if (medTier.highestTier === 'HIGH_PRIORITY_ALERT') {
+                                <mat-icon class="text-[12px] w-3 h-3 leading-none">notification_important</mat-icon>
+                                <span>HIGH-PRIORITY SAFETY ALERT</span>
+                              } @else {
+                                <span>{{ medTier.highestTier }} &middot; {{ medTier.tierShortLabel }}</span>
+                              }
                             </span>
                             <span class="text-base font-bold text-slate-900">{{ medTier.drugName }}</span>
                             @if (medTier.activeIngredient && medTier.activeIngredient.toLowerCase() !== medTier.drugName.toLowerCase()) {
                               <span class="text-xs font-mono text-slate-500">{{ medTier.activeIngredient }}</span>
                             }
+                            @if (medRisk.hasMultipleSeriousRisks) {
+                              <app-multiple-risks-badge />
+                            }
                           </div>
                           <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
                             @if (medTier.coexistingTierCounts.RED > 0) {
-                              <span class="font-bold text-red-700">{{ medTier.coexistingTierCounts.RED }} Contraindication</span>
+                              <span class="font-bold text-rose-900">{{ medTier.coexistingTierCounts.RED }} Formal Contraindication</span>
+                            }
+                            @if (medTier.coexistingTierCounts.HIGH_PRIORITY_ALERT > 0) {
+                              <span class="font-bold text-red-700">High-Priority Safety Alert ({{ medTier.contributingAlertFactors.length }} converging factors &mdash; Not formal contraindication)</span>
                             }
                             @if (medTier.coexistingTierCounts.ORANGE > 0) {
-                              <span class="font-semibold text-orange-800">{{ medTier.coexistingTierCounts.ORANGE }} Actionable / Label</span>
+                              <span class="font-semibold text-orange-800">{{ medTier.coexistingTierCounts.ORANGE }} Actionable / Label / ADR</span>
                             }
                             @if (medTier.coexistingTierCounts.YELLOW > 0) {
                               <span class="font-medium text-amber-800">{{ medTier.coexistingTierCounts.YELLOW }} Surveillance / PK (Not Contraind.)</span>
                             }
                             @if (medTier.coexistingTierCounts.GRAY > 0) {
-                              <span class="font-medium text-slate-600">{{ medTier.coexistingTierCounts.GRAY }} Missing / Uncertain</span>
+                              <span class="font-medium text-slate-600">{{ medTier.coexistingTierCounts.GRAY }} Missing / Conflicting</span>
                             }
                             @if (medTier.highestTier === 'GREEN') {
                               <span class="font-medium text-emerald-800">No supported conflict in coverage &mdash; NOT a guarantee of safety</span>
@@ -695,7 +800,7 @@
                         </div>
                       </div>
 
-                      <!-- Expanded Structured Explainable Findings (Requirement #13) -->
+                      <!-- Expanded Structured Explainable Findings -->
                       @if (isExpanded) {
                         <div class="space-y-2.5 pl-2 sm:pl-3 border-l-2" [class]="badgeStyle.border">
                           @for (f of medTier.findings; track f.id) {
@@ -721,6 +826,21 @@
                               <div class="text-[11px] text-slate-600 space-y-1 pt-1 border-t border-black/5">
                                 <div><strong class="text-slate-800">Source &amp; Version:</strong> {{ f.sourceAndVersion }}</div>
                                 <div><strong class="text-slate-800">Limitations:</strong> {{ f.limitations }}</div>
+                                @if (f.independentResearchCitations && f.independentResearchCitations.length > 0) {
+                                  <div class="pt-1.5 space-y-1">
+                                    <strong class="text-slate-800">Independent Clinical Research &amp; Pharmacokinetic Evidence:</strong>
+                                    @for (cit of f.independentResearchCitations; track cit.citation) {
+                                      <div class="rounded-lg bg-white/80 border border-slate-200 p-2 space-y-0.5 text-[11px]">
+                                        <div class="font-semibold text-slate-900">{{ cit.citation }} <span class="font-normal text-slate-600">({{ cit.studyType }})</span></div>
+                                        @if (cit.pmidOrDoi) {
+                                          <div class="font-mono text-[10px] text-slate-500">{{ cit.pmidOrDoi }}</div>
+                                        }
+                                        <div class="text-slate-800"><strong>Key Finding:</strong> {{ cit.keyFinding }}</div>
+                                        <div class="text-slate-600"><strong>Limitations:</strong> {{ cit.limitations }}</div>
+                                      </div>
+                                    }
+                                  </div>
+                                }
                                 @if (f.clinicianQuestions.length > 0) {
                                   <div>
                                     <strong class="text-slate-800">Questions for Clinician:</strong>
@@ -904,31 +1024,38 @@
               @let flag = getDnaFindingRedFlag(finding);
               @let risk = getRiskScoreByName(finding.medicineName, finding.genericName);
               @let riskTone = getRiskToneClasses(risk.tone);
-              @let isContraindicatedCard = risk.isDualMetabolicAdrContraindicated || flag.isContraindicated;
-              @let isHighRed = isContraindicatedCard || (flag.isRedFlag && risk.score >= 7);
+              @let isContraindicatedCard = flag.isContraindicated;
+              @let isHighPriorityAlertCard = !isContraindicatedCard && flag.isHighPrioritySafetyAlert;
+              @let isHighRed = isContraindicatedCard || isHighPriorityAlertCard || (flag.isRedFlag && risk.score >= 7);
               @let isWarnOnly = flag.isRedFlag && !isHighRed;
               <div
                 class="rounded-2xl p-5 sm:p-6 space-y-4 transition-all bg-white"
-                [class.border-2]="flag.isRedFlag || isContraindicatedCard"
+                [class.border-2]="flag.isRedFlag || isContraindicatedCard || isHighPriorityAlertCard"
                 [class.border-amber-500]="isWarnOnly"
-                [class.ring-2]="flag.isRedFlag || isContraindicatedCard"
+                [class.ring-2]="flag.isRedFlag || isContraindicatedCard || isHighPriorityAlertCard"
                 [class.ring-amber-100]="isWarnOnly"
-                [class.shadow-md]="flag.isRedFlag || isContraindicatedCard"
+                [class.shadow-md]="flag.isRedFlag || isContraindicatedCard || isHighPriorityAlertCard"
                 [class.shadow-amber-50]="isWarnOnly"
                 [class.border-red-600]="isHighRed"
                 [class.ring-red-100]="isHighRed"
                 [class.shadow-red-50]="isHighRed"
-                [class.border]="!flag.isRedFlag && !isContraindicatedCard"
-                [class.border-slate-200]="!flag.isRedFlag && !isContraindicatedCard"
-                [class.shadow-xs]="!flag.isRedFlag && !isContraindicatedCard">
+                [class.border]="!flag.isRedFlag && !isContraindicatedCard && !isHighPriorityAlertCard"
+                [class.border-slate-200]="!flag.isRedFlag && !isContraindicatedCard && !isHighPriorityAlertCard"
+                [class.shadow-xs]="!flag.isRedFlag && !isContraindicatedCard && !isHighPriorityAlertCard">
                 
                 <!-- Header Metadata & Numeric Risk Score -->
                 <div class="flex items-center justify-between flex-wrap gap-3">
                   <div class="flex items-center gap-2 flex-wrap text-xs font-semibold text-slate-600">
                     @if (isContraindicatedCard) {
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-2xs">
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-900 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-2xs">
                         <mat-icon class="text-[12px] w-3 h-3 leading-none">block</mat-icon>
-                        Contraindicated
+                        Formal Contraindication
+                      </span>
+                      <span aria-hidden="true" class="text-slate-300">&middot;</span>
+                    } @else if (isHighPriorityAlertCard) {
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-2xs">
+                        <mat-icon class="text-[12px] w-3 h-3 leading-none">notification_important</mat-icon>
+                        High-Priority Safety Alert
                       </span>
                       <span aria-hidden="true" class="text-slate-300">&middot;</span>
                     }
@@ -939,7 +1066,7 @@
                     <span>{{ finding.badgeLabel }}</span>
                     @if (flag.hasHighPrrRor) {
                       <span aria-hidden="true" class="text-slate-300">&middot;</span>
-                      <span [class.text-amber-800]="isWarnOnly" [class.text-rose-800]="!isWarnOnly">Elevated Side-Effect Rate</span>
+                      <span [class.text-amber-800]="isWarnOnly" [class.text-rose-800]="!isWarnOnly">Statistical Surveillance Signal</span>
                     }
                     <span aria-hidden="true" class="text-slate-300">&middot;</span>
                     <span class="font-mono text-slate-500">{{ finding['geneRoleLabel'] || 'Gene' }}: {{ finding.gene }}</span>
@@ -958,11 +1085,18 @@
 
                 <!-- Medicine Name & Plain Headline -->
                 <div>
-                  <h3 class="text-xl font-bold flex items-center flex-wrap gap-2" [class.text-red-900]="isContraindicatedCard" [class.text-slate-900]="!isContraindicatedCard">
+                  <h3 class="text-xl font-bold flex items-center flex-wrap gap-2" [class.text-red-900]="isContraindicatedCard || isHighPriorityAlertCard" [class.text-slate-900]="!isContraindicatedCard && !isHighPriorityAlertCard">
                     <span>{{ finding.medicineName }}</span>
+                    @if (risk.hasMultipleSeriousRisks) {
+                      <app-multiple-risks-badge />
+                    }
                     @if (isContraindicatedCard) {
+                      <span class="text-[11px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-rose-100 text-rose-900 border border-rose-300">
+                        Formal Contraindication
+                      </span>
+                    } @else if (isHighPriorityAlertCard) {
                       <span class="text-[11px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded bg-red-100 text-red-800 border border-red-300">
-                        Contraindicated
+                        High-Priority Safety Alert
                       </span>
                     }
                   </h3>
@@ -992,16 +1126,17 @@
                     <div class="space-y-1.5 flex-1">
                       <div class="flex items-center justify-between flex-wrap gap-1.5">
                         <div class="font-bold flex items-center gap-1.5" [class.text-amber-950]="isWarnOnly" [class.text-red-900]="isHighRed">
-                          <span>{{ isWarnOnly ? ('Safety warning — risk score ' + risk.score + '/10:') : (flag.isDualMetabolicAdrContraindicated ? 'Contraindicated — Blocked/Reduced Metabolic Pathway + High ADR Signal:' : 'Why this medication is red flagged:') }}</span>
+                          <span>{{ isContraindicatedCard ? 'Formal Contraindication:' : isHighPriorityAlertCard ? 'HIGH-PRIORITY SAFETY ALERT (Converging Patient-Specific Risks — Not Formal Contraindication):' : isWarnOnly ? ('Safety warning — risk score ' + risk.score + '/10:') : 'Actionable pharmacogenomic finding:' }}</span>
                         </div>
                         <span
                           class="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded"
                           [class.bg-amber-200/80]="isWarnOnly"
                           [class.text-amber-950]="isWarnOnly"
-                          [class.bg-red-600]="isContraindicatedCard"
-                          [class.text-white]="isContraindicatedCard"
-                          [class.bg-red-200/80]="isHighRed && !isContraindicatedCard"
-                          [class.text-red-900]="isHighRed && !isContraindicatedCard">
+                          [class.bg-rose-900]="isContraindicatedCard"
+                          [class.bg-red-600]="isHighPriorityAlertCard"
+                          [class.text-white]="isContraindicatedCard || isHighPriorityAlertCard"
+                          [class.bg-red-200/80]="isHighRed && !isContraindicatedCard && !isHighPriorityAlertCard"
+                          [class.text-red-900]="isHighRed && !isContraindicatedCard && !isHighPriorityAlertCard">
                           {{ flag.categoryBadge }}
                         </span>
                       </div>
@@ -1150,8 +1285,11 @@
 
                 <!-- Medicine Names & Headline -->
                 <div>
-                  <h3 class="text-xl font-bold text-slate-900">
-                    {{ inter.medicineNames }}
+                  <h3 class="text-xl font-bold text-slate-900 flex items-center flex-wrap gap-2">
+                    <span>{{ inter.medicineNames }}</span>
+                    @if (interRisk.hasMultipleSeriousRisks) {
+                      <app-multiple-risks-badge />
+                    }
                   </h3>
                   <p class="text-sm text-slate-600 mt-1">
                     {{ inter.simpleHeadline }}
@@ -1276,8 +1414,11 @@
                 </div>
 
                 <div>
-                  <h3 class="text-xl font-bold text-slate-900">
-                    {{ prrFinding.medicineName }}
+                  <h3 class="text-xl font-bold text-slate-900 flex items-center flex-wrap gap-2">
+                    <span>{{ prrFinding.medicineName }}</span>
+                    @if (prrRisk.hasMultipleSeriousRisks) {
+                      <app-multiple-risks-badge />
+                    }
                   </h3>
                   <p class="text-sm text-slate-600 mt-1">
                     Serious side effects are reported at a disproportionately higher rate for this medication than the baseline average across other prescription drugs.
@@ -1626,7 +1767,12 @@
                         <div
                           class="flex items-center justify-between gap-2 text-xs py-1 border-b border-slate-100 last:border-b-0"
                           [title]="med.name + ' — Risk Score ' + medRisk.score + '/10 (' + medRisk.tier + ')'">
-                          <span class="font-medium text-slate-800 truncate">{{ med.name }}</span>
+                          <div class="flex items-center flex-wrap gap-1.5 min-w-0">
+                            <span class="font-medium text-slate-800 truncate">{{ med.name }}</span>
+                            @if (medRisk.hasMultipleSeriousRisks) {
+                              <app-multiple-risks-badge [compact]="true" />
+                            }
+                          </div>
                           <span class="font-bold tabular-nums whitespace-nowrap shrink-0" [class]="medTone.scoreText">
                             {{ medRisk.score }}/10 <span class="font-normal text-slate-400">&middot;</span> {{ medRisk.tier }}
                           </span>
@@ -3018,22 +3164,28 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               @for (cmed of contraindicatedMedications(); track cmed.medication.id) {
                 @let cWarnOnly = isMedicationWarningOnly(cmed.medication, cmed.contraindicationStatus);
+                @let cRisk = getMedicationRiskAssessment(cmed.medication);
                 <div
                   class="bg-white border-2 rounded-lg p-3 shadow-xs space-y-1.5"
                   [class.border-amber-500]="cWarnOnly"
                   [class.border-red-600]="!cWarnOnly">
-                  <div class="flex items-center justify-between gap-1.5">
-                    <span
-                      class="font-black text-xs border-2 px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs"
-                      [class.text-amber-950]="cWarnOnly"
-                      [class.border-amber-400]="cWarnOnly"
-                      [class.bg-amber-100]="cWarnOnly"
-                      [class.text-red-950]="!cWarnOnly"
-                      [class.border-red-500]="!cWarnOnly"
-                      [class.bg-red-100]="!cWarnOnly">
-                      <mat-icon class="text-xs" [class.text-amber-600]="cWarnOnly" [class.text-red-600]="!cWarnOnly">{{ cWarnOnly ? 'warning' : 'flag' }}</mat-icon>
-                      {{ cmed.medication.name }}
-                    </span>
+                  <div class="flex items-center justify-between flex-wrap gap-1.5">
+                    <div class="flex items-center flex-wrap gap-1.5">
+                      <span
+                        class="font-black text-xs border-2 px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs"
+                        [class.text-amber-950]="cWarnOnly"
+                        [class.border-amber-400]="cWarnOnly"
+                        [class.bg-amber-100]="cWarnOnly"
+                        [class.text-red-950]="!cWarnOnly"
+                        [class.border-red-500]="!cWarnOnly"
+                        [class.bg-red-100]="!cWarnOnly">
+                        <mat-icon class="text-xs" [class.text-amber-600]="cWarnOnly" [class.text-red-600]="!cWarnOnly">{{ cWarnOnly ? 'warning' : 'flag' }}</mat-icon>
+                        {{ cmed.medication.name }}
+                      </span>
+                      @if (cRisk.hasMultipleSeriousRisks) {
+                        <app-multiple-risks-badge [compact]="true" />
+                      }
+                    </div>
                     <span
                       class="text-[10px] font-bold px-1.5 py-0.5 rounded border font-mono"
                       [class.text-amber-900]="cWarnOnly"
@@ -7706,6 +7858,7 @@
                       @let isContra = isMedicationContraindicated(med);
                       @let isWarnOnly = isContra && isMedicationWarningOnly(med);
                       @let isHighRed = isContra && !isWarnOnly;
+                      @let modalMedRisk = getMedicationRiskAssessment(med);
                       <div
                         class="flex flex-wrap items-center justify-between p-2.5 rounded-lg text-xs transition-colors"
                         [class.border-2]="isContra"
@@ -7717,7 +7870,7 @@
                         [class.bg-white]="!isContra"
                         [class.border]="!isContra"
                         [class.border-slate-200]="!isContra">
-                        <div class="flex items-center space-x-2">
+                        <div class="flex items-center flex-wrap gap-2">
                           @if (isWarnOnly) {
                             <span class="border-2 border-amber-500 bg-amber-100 text-amber-950 font-black text-xs px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs">
                               <mat-icon class="text-xs text-amber-600">warning</mat-icon>
@@ -7732,6 +7885,9 @@
                             </span>
                           } @else {
                             <span class="font-bold text-slate-900">{{ med.name }}</span>
+                          }
+                          @if (modalMedRisk.hasMultipleSeriousRisks) {
+                            <app-multiple-risks-badge [compact]="true" />
                           }
                           <span class="text-slate-500 text-[11px]" [class.text-amber-900]="isWarnOnly" [class.text-red-800]="isHighRed">({{ med.genericName }})</span>
                         </div>
@@ -8567,6 +8723,37 @@
               </div>
             }
           </div>
+
+          <!-- Candidate Extracted Prior Adverse Reactions -->
+          @if (ocrReview.adverseReactions.length > 0) {
+            <div class="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                  <mat-icon class="text-base text-red-600">history_edu</mat-icon>
+                  <span>Extracted Prior Adverse Reactions ({{ pendingOcrSelectedAdrCount() }} of {{ ocrReview.adverseReactions.length }} confirmed)</span>
+                </div>
+                <span class="text-[11px] text-slate-600">Selected items will be confirmed for safety screening</span>
+              </div>
+              <div class="space-y-2">
+                @for (adr of ocrReview.adverseReactions; track adr.id) {
+                  <label class="p-2.5 bg-white rounded-lg border border-red-200 flex items-start gap-2.5 cursor-pointer hover:border-red-400">
+                    <input
+                      type="checkbox"
+                      [checked]="ocrReview.selectedAdrIndices[$index]"
+                      (change)="toggleOcrAdrSelection($index)"
+                      class="mt-0.5 rounded border-slate-300 text-red-600 focus:ring-red-600" />
+                    <div class="flex-1 min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <span class="font-bold text-slate-900">{{ adr.drugName }}</span>
+                        <span class="px-1.5 py-0.5 rounded bg-red-100 text-red-800 text-[10px] font-bold uppercase">{{ adr.severity }}</span>
+                      </div>
+                      <div class="text-[11px] text-slate-700 mt-0.5">{{ adr.reaction }}</div>
+                    </div>
+                  </label>
+                }
+              </div>
+            </div>
+          }
 
           <!-- Raw OCR Text Inspection & Re-Parse Editor -->
           <div class="rounded-xl border border-slate-200 bg-white overflow-hidden">

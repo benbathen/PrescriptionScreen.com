@@ -118,6 +118,22 @@ export interface PriorTreatment {
   [key: string]: any;
 }
 
+export type AdverseReactionSeverity = 'serious' | 'moderate' | 'mild';
+
+export interface ConfirmedAdverseReactionRecord {
+  id: string;
+  drugName: string;
+  genericName: string;
+  drugClass?: string;
+  reaction: string;
+  severity: AdverseReactionSeverity;
+  confirmed: boolean;
+  sourceDocumentName?: string;
+  exactSupportingText?: string;
+  dateDocumented?: string;
+  notes?: string;
+}
+
 export interface LaboratoryReportedFinding {
   id?: string;
   testName?: string;
@@ -181,6 +197,7 @@ export interface ParsedPatientDocumentResult {
   medicalHistory?: string;
   allergies?: string;
   priorTreatments?: PriorTreatment[];
+  adverseReactionHistory?: ConfirmedAdverseReactionRecord[];
   medications?: UserConfirmedMedication[];
   currentMedications?: UserConfirmedMedication[];
   genomicFindings?: GenomicVariant[];
@@ -253,6 +270,7 @@ export interface EvidenceSummaryPacket {
   pharmacovigilanceSurveillanceRows?: any[];
   trackedAllergies?: PatientDrugAllergy[];
   allergyConflicts?: AllergyConflictWarning[];
+  confirmedAdverseReactions?: ConfirmedAdverseReactionRecord[];
   [key: string]: any;
 }
 

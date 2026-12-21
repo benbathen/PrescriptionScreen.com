@@ -123,6 +123,14 @@ export interface SecondaryGeneFinding {
   note: string;
 }
 
+export interface ClinicalResearchCitation {
+  citation: string;
+  studyType: string;
+  keyFinding: string;
+  limitations: string;
+  pmidOrDoi?: string;
+}
+
 export interface ClinicalPgxEvaluation {
   medicationName: string;
   genericKey: string;
@@ -153,6 +161,7 @@ export interface ClinicalPgxEvaluation {
   secondaryGenes?: SecondaryGeneFinding[];
   clinicalContextNotes?: string[];
   limitations?: string;
+  independentResearchCitations?: ClinicalResearchCitation[];
   evidenceCategory?:
     | 'cpic_guideline'
     | 'fda_labeling'
@@ -389,12 +398,33 @@ export function normalizeDrugGenericKey(nameOrGeneric: string, genericName?: str
   return cleanGen || cleanName;
 }
 
-const MISSING_TOKEN_RE = /^(?:|unknown|n\/a|na|none|not\s*tested|untested|nottested|unspecified|unspecified\s*genotype|not\s*evaluated|notevaluated|pending|and|gene|reference|cyp)$/i;
+const MISSING_TOKEN_RE = /^(?:|unknown|n\/a|na|none|not\s*tested|untested|nottested|unspecified|unspecified\s*genotype|not\s*evaluated|notevaluated|not\s*reported|not\s*available|not\s*applicable|not\s*performed|pending|in\s*progress|and|gene|reference|cyp|[-–—]+)$/i;
+
+/**
+ * Matches clinical laboratory report deferral / placeholder tokens commonly printed in
+ * summary tables (e.g., Quest Diagnostics "See Below", OneOme "See Report", "Refer to Comment",
+ * "See Note", "See Interpretation", "See Attached", "See Page 2").
+ *
+ * These tokens carry NO clinical genotype or phenotype assertion and must NEVER be treated
+ * as unrecognized conflicting alleles/phenotypes or override real results from another section/report.
+ */
+const LAB_PLACEHOLDER_DEFERRAL_RE = /^(?:see\s+(?:below|above|report|attached|attachment|comment|comments|note|notes|text|summary|detail|details|interpretation|result|results|narrative|addendum|table|section|page\s*\d+)|refer\s+to\s+(?:below|report|comment|comments|note|notes|text|interpretation|attached|attachment|narrative|summary)|please\s+see\s+(?:below|report|comment|note|interpretation)|see|below|comment|comments|reported\s+below|attached|to\s+follow|pending\s+review)$/i;
+
+export function isPlaceholderOrDeferredLabValue(val?: string | null): boolean {
+  const cleaned = (val || '')
+    .trim()
+    .replace(/^[*•:()[\]\s-]+|[*•:()[\]\s.-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return true;
+  return MISSING_TOKEN_RE.test(cleaned) || LAB_PLACEHOLDER_DEFERRAL_RE.test(cleaned);
+}
 
 function isMissingValue(val?: string | null): boolean {
   const trimmed = (val || '').trim();
   if (!trimmed) return true;
-  return MISSING_TOKEN_RE.test(trimmed.replace(/\s+/g, ' '));
+  const normalized = trimmed.replace(/\s+/g, ' ');
+  return MISSING_TOKEN_RE.test(normalized) || isPlaceholderOrDeferredLabValue(normalized);
 }
 
 function parseReportedEnzymePhenotype(raw: string): CanonicalPhenotype | undefined {
@@ -1515,6 +1545,120 @@ function buildClinicalContextNotes(
   return notes;
 }
 
+export const INDEPENDENT_CLINICAL_RESEARCH_CITATIONS: Record<string, ClinicalResearchCitation[]> = {
+  escitalopram: [
+    {
+      citation: 'Jukic MM, Haslemo T, Molden E, Ingelman-Sundberg M. Impact of CYP2C19 Genotype on Escitalopram Exposure and Therapeutic Failure: A Retrospective Study Based on 2,087 Patients. Am J Psychiatry. 2018;175(5):463-470.',
+      studyType: 'Retrospective Clinical Pharmacokinetic Cohort (n = 2,087)',
+      keyFinding:
+        'CYP2C19 intermediate metabolizers (including *1/*2 and *1/*3) demonstrated ~1.6-fold higher dose-adjusted escitalopram serum concentrations, and CYP2C19 poor metabolizers ~3.3-fold higher concentrations, compared with normal metabolizers, with elevated treatment-switching rates in extreme metabolizer groups.',
+      limitations:
+        'Retrospective therapeutic drug monitoring cohort; reflects population-level exposure shifts and switching rates rather than an individual patient risk probability or formal contraindication.',
+      pmidOrDoi: 'PMID: 29325448',
+    },
+    {
+      citation: 'Milosavljevic F, Bukvic N, Pavlovic Z, et al. Association of CYP2C19 and CYP2D6 Poor and Intermediate Metabolizer Status With Antidepressant and Antipsychotic Exposure: A Systematic Review and Meta-Analysis. JAMA Psychiatry. 2021;78(3):270-280.',
+      studyType: 'Systematic Review & Pharmacokinetic Meta-Analysis (94 studies)',
+      keyFinding:
+        'Confirmed statistically significant increases in escitalopram systemic exposure across both CYP2C19 poor and intermediate metabolizer cohorts compared with normal metabolizers.',
+      limitations:
+        'Meta-analysis quantifies steady-state pharmacokinetic exposure ratios; individual clinical tolerability also depends on dose, age, concomitant CYP inhibitors, hepatic function, and prior adverse reaction history.',
+      pmidOrDoi: 'PMID: 33237321',
+    },
+    {
+      citation: 'Bousman CA, Stevenson JM, Ramsey LB, et al. Clinical Pharmacogenetics Implementation Consortium (CPIC) Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants. Clin Pharmacol Ther. 2023;114(1):51-68.',
+      studyType: 'Peer-Reviewed Clinical Practice Guideline (CPIC 2023)',
+      keyFinding:
+        'Provides Moderate-strength dosing caution for CYP2C19 intermediate metabolizers (slower titration / lower maintenance dose) and Strong-strength dosing reduction or alternative SSRI recommendation for poor and ultrarapid metabolizers.',
+      limitations:
+        'Recommendations apply only when genotype is confirmed by a validated clinical assay and must be integrated with prescriber clinical judgment.',
+      pmidOrDoi: 'PMID: 37032427',
+    },
+  ],
+  citalopram: [
+    {
+      citation: 'Bousman CA, Stevenson JM, Ramsey LB, et al. CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants. Clin Pharmacol Ther. 2023;114(1):51-68.',
+      studyType: 'Peer-Reviewed Clinical Practice Guideline (CPIC 2023)',
+      keyFinding:
+        'CYP2C19 poor metabolism raises citalopram plasma exposure and QTc prolongation susceptibility; FDA labeling caps citalopram at 20 mg/day in CYP2C19 poor metabolizers.',
+      limitations:
+        'Does not predict individual arrhythmia risk; ECG and electrolyte assessment depend on patient-specific cardiac risk factors.',
+      pmidOrDoi: 'PMID: 37032427',
+    },
+  ],
+  clopidogrel: [
+    {
+      citation: 'Mega JL, Close SL, Wiviott SD, et al. Cytochrome P-450 Polymorphisms and Response to Clopidogrel. N Engl J Med. 2009;360(4):354-362.',
+      studyType: 'Genetic Substudy of Randomized Clinical Trial (TRITON-TIMI 38)',
+      keyFinding:
+        'Carriers of a reduced-function CYP2C19 allele (*2, *3) had ~32.4% lower plasma exposure to the active clopidogrel thiol metabolite and higher rates of major adverse cardiovascular events after ACS/PCI.',
+      limitations:
+        'Evidence is strongest in acute coronary syndrome and PCI populations; applicability in lower-risk non-PCI indications is less definitive.',
+      pmidOrDoi: 'PMID: 19106084',
+    },
+  ],
+  simvastatin: [
+    {
+      citation: 'SEARCH Collaborative Group, Link E, Parish S, et al. SLCO1B1 Variants and Statin-Induced Myopathy — A Genomewide Study. N Engl J Med. 2008;359(8):789-799.',
+      studyType: 'Genome-Wide Association & Replication Study (SEARCH / HPS)',
+      keyFinding:
+        'The SLCO1B1 c.521T>C (*5/*15) decreased-function variant strongly increases systemic simvastatin acid concentrations and statin-associated myopathy risk, particularly at higher doses (40–80 mg/day).',
+      limitations:
+        'Original odds ratios were derived largely in high-dose (80 mg/day) simvastatin cohorts; absolute myopathy risk at <=20 mg/day is substantially lower and modulated by age, renal function, and CYP3A4 inhibitors.',
+      pmidOrDoi: 'PMID: 18650507',
+    },
+  ],
+  warfarin: [
+    {
+      citation: 'International Warfarin Pharmacogenetics Consortium (IWPC). Estimation of the Warfarin Dose with Clinical and Pharmacogenetic Data. N Engl J Med. 2009;360(8):753-764.',
+      studyType: 'International Multi-Cohort Algorithm Derivation & Validation (n = 5,052)',
+      keyFinding:
+        'Combining CYP2C9 and VKORC1 genotypes with clinical variables improves prediction of stable warfarin maintenance dose, especially at the low and high dose extremes.',
+      limitations:
+        'Genotype-guided dosing complements—and never replaces—serial INR monitoring and dietary/drug interaction review.',
+      pmidOrDoi: 'PMID: 19228618',
+    },
+  ],
+  codeine: [
+    {
+      citation: 'Crews KR, Monte AA, Huddart R, et al. CPIC Guideline for CYP2D6, OPRM1, and COMT Genotypes and Select Opioid Therapy. Clin Pharmacol Ther. 2021;110(4):888-896.',
+      studyType: 'Peer-Reviewed Clinical Practice Guideline (CPIC 2021)',
+      keyFinding:
+        'CYP2D6 ultrarapid metabolizers experience accelerated O-demethylation of codeine to morphine with documented life-threatening respiratory depression; poor metabolizers experience minimal morphine formation and reduced analgesia.',
+      limitations:
+        'CYP2D6 copy-number variations require phased clinical testing; unphased duplication calls must be treated as indeterminate.',
+      pmidOrDoi: 'PMID: 33387367',
+    },
+  ],
+  fluoxetine: [
+    {
+      citation: 'Bousman CA, Stevenson JM, Ramsey LB, et al. CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants. Clin Pharmacol Ther. 2023;114(1):51-68.',
+      studyType: 'Peer-Reviewed Clinical Practice Guideline (CPIC 2023 · Level C)',
+      keyFinding:
+        'Although CYP2D6 alters parent fluoxetine clearance, the active metabolite norfluoxetine maintains pharmacologic activity and long half-life; CPIC assigns Level C (no genotype-based dosing recommendation).',
+      limitations:
+        'Lack of a CPIC dosing rule does not exclude clinical drug-drug interactions (fluoxetine is a strong CYP2D6 inhibitor) or non-genetic adverse effects.',
+      pmidOrDoi: 'PMID: 37032427',
+    },
+  ],
+  bupropion: [
+    {
+      citation: 'Benowitz NL, Zhu AZ, Tyndale RF, Dempsey D, Jacob P 3rd. Influence of CYP2B6 Genetic Variants on Plasma and Urine Concentrations of Bupropion and Metabolites at Steady State. Pharmacogenet Genomics. 2013;23(3):135-141.',
+      studyType: 'Clinical Steady-State Pharmacokinetic Study',
+      keyFinding:
+        'Reduced-function CYP2B6 alleles (*6) decrease conversion of bupropion to hydroxybupropion at steady state, altering parent-to-metabolite ratios.',
+      limitations:
+        'Pharmacokinetic association only; neither CPIC nor FDA labeling currently establishes a genotype-guided bupropion dosing or avoidance recommendation.',
+      pmidOrDoi: 'PMID: 23318508',
+    },
+  ],
+};
+
+export function getIndependentClinicalResearchCitations(genericKey: string): ClinicalResearchCitation[] {
+  const key = (genericKey || '').toLowerCase().trim();
+  return INDEPENDENT_CLINICAL_RESEARCH_CITATIONS[key] ? [...INDEPENDENT_CLINICAL_RESEARCH_CITATIONS[key]] : [];
+}
+
 export function evaluateDrugSpecificPgx(
   medicationName: string,
   genericName: string | undefined,
@@ -1537,12 +1681,19 @@ export function evaluateDrugSpecificPgx(
   const geneRole = getGeneFunctionalRole(primaryGene);
   const status = geneStatuses[primaryGene];
   const contextNotes = buildClinicalContextNotes(genericKey, clinicalContext);
+  const drugResearchCitations = getIndependentClinicalResearchCitations(genericKey);
   const withContext = (ev: ClinicalPgxEvaluation): ClinicalPgxEvaluation => ({
     ...ev,
     clinicalContextNotes: contextNotes.length > 0 ? contextNotes : ev.clinicalContextNotes,
+    independentResearchCitations:
+      ev.independentResearchCitations && ev.independentResearchCitations.length > 0
+        ? ev.independentResearchCitations
+        : drugResearchCitations.length > 0
+          ? drugResearchCitations
+          : undefined,
     limitations:
       ev.limitations ||
-      'Genotype-based screening covers specific curated alleles only; unassayed rare variants, organ function, co-medications, and adherence also govern clinical response.',
+      'Genotype-based screening covers specific curated alleles only; unassayed rare variants, organ function, co-medications, and adherence also govern clinical response. Population pharmacokinetic ratios do not predict individual adverse-event probabilities.',
   });
 
   // Collect secondary gene statuses when multi-gene guidance applies
@@ -1685,7 +1836,7 @@ export function evaluateDrugSpecificPgx(
   // =========================================================================
   if (genericKey === 'escitalopram') {
     if (pheno === 'Ultrarapid Metabolizer') {
-      return {
+      return withContext({
         medicationName,
         genericKey,
         gene: 'CYP2C19',
@@ -1713,11 +1864,12 @@ export function evaluateDrugSpecificPgx(
         guidelineVersion,
         guidelineUrl,
         fdaLabelReference,
-      };
+        evidenceCategory: 'cpic_guideline',
+      });
     }
 
     if (pheno === 'Rapid Metabolizer') {
-      return {
+      return withContext({
         medicationName,
         genericKey,
         gene: 'CYP2C19',
@@ -1745,11 +1897,12 @@ export function evaluateDrugSpecificPgx(
         guidelineVersion,
         guidelineUrl,
         fdaLabelReference,
-      };
+        evidenceCategory: 'cpic_guideline',
+      });
     }
 
     if (pheno === 'Poor Metabolizer') {
-      return {
+      return withContext({
         medicationName,
         genericKey,
         gene: 'CYP2C19',
@@ -1777,11 +1930,12 @@ export function evaluateDrugSpecificPgx(
         guidelineVersion,
         guidelineUrl,
         fdaLabelReference,
-      };
+        evidenceCategory: 'cpic_guideline',
+      });
     }
 
     if (pheno === 'Intermediate Metabolizer') {
-      return {
+      return withContext({
         medicationName,
         genericKey,
         gene: 'CYP2C19',
@@ -1797,22 +1951,23 @@ export function evaluateDrugSpecificPgx(
         pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
         badgeLabel: 'CYP2C19 Intermediate Metabolizer · Cautious Titration',
         headline: 'CYP2C19 intermediate metabolism modestly increases escitalopram exposure.',
-        mechanismSummary: `Escitalopram is an active parent drug primarily metabolized by CYP2C19. CYP2C19 Intermediate Metabolizer status${genoDisplay} modestly decreases clearance, leading to slightly higher plasma concentrations.`,
+        mechanismSummary: `Escitalopram is an active parent drug primarily metabolized by CYP2C19. CYP2C19 Intermediate Metabolizer status${genoDisplay} modestly decreases clearance, leading to higher steady-state plasma concentrations in published clinical pharmacokinetic cohorts (Jukic et al., Am J Psychiatry 2018; Milosavljevic et al., JAMA Psychiatry 2021).`,
         clinicalImplications:
-          'Slightly increased exposure may raise sensitivity to dose-dependent adverse effects during dose escalation.',
+          'Modestly increased systemic exposure may raise sensitivity to dose-dependent adverse effects during dose escalation, particularly when combined with interacting medications, prior SSRI intolerance, or other clinical risk factors. This is an actionable dosing precaution rather than a formal contraindication.',
         prescribingGuidance:
           'Per CPIC 2023 SSRI Guideline (Moderate recommendation): initiate therapy with the recommended starting dose; consider a slower titration schedule and lower maintenance dose than normal metabolizers.',
         patientQuestion:
-          'Should we use a slower titration or lower maintenance dose of escitalopram based on my CYP2C19 intermediate metabolizer status?',
+          'Should we use a slower titration, lower maintenance dose, or alternative antidepressant based on my CYP2C19 intermediate metabolizer status?',
         cpicLevel: 'CPIC Level A · Moderate Recommendation',
         guidelineCitation,
         guidelineVersion,
         guidelineUrl,
         fdaLabelReference,
-      };
+        evidenceCategory: 'cpic_guideline',
+      });
     }
 
-    return {
+    return withContext({
       medicationName,
       genericKey,
       gene: 'CYP2C19',
@@ -1837,7 +1992,8 @@ export function evaluateDrugSpecificPgx(
       guidelineVersion,
       guidelineUrl,
       fdaLabelReference,
-    };
+      evidenceCategory: 'cpic_guideline',
+    });
   }
 
   // =========================================================================
