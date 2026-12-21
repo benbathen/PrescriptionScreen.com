@@ -57,64 +57,65 @@ describe('PdfExtractorService', () => {
     expect(result.errorMessage).toContain('cancelled');
   });
 
-  it('processes documents through Gemini Multimodal OCR pipeline with HIPAA sanitization and AES encryption', async () => {
-    const sampleClinicalText = `
-PATIENT: John Doe (DOB: 01/15/1975, SSN: 123-45-6789)
-CLINICAL ASSESSMENT & TARGETED SEQUENCING:
-Current Medication: Escitalopram 10 mg daily
-Observed Alleles: CYP2C19 *2/*2 (Poor Metabolizer)
-`;
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('/api/ocr/document')) {
-        return new Response(
-          JSON.stringify({
-            fullText: sampleClinicalText,
-            pageCount: 1,
-            ocrEngine: 'Gemini 3.8 Flash Multimodal OCR',
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-      return new Response('{}');
-    });
-
-    const testFile = new File(['mock pdf content'], 'Clinical_Report.pdf', {
+  it('blocks external cloud OCR by default and never transmits files over the network without explicit opt-in', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const testFile = new File(['mock scanned pdf bytes'], 'Patient_John_Doe_Labs.pdf', {
       type: 'application/pdf',
     });
 
-    const progressCalls: string[] = [];
-    const ocrResult = await service.runOcrOnDocument(
-      testFile,
-      'application/pdf',
-      (_page, _total, msg) => progressCalls.push(msg)
+    await expect(service.runOcrOnDocument(testFile, 'application/pdf')).rejects.toThrow(
+      /External cloud OCR is disabled/i
     );
-
-    expect(ocrResult).toBeTruthy();
-    expect(ocrResult?.ocrEngine).toBe('Gemini 3.8 Flash Multimodal OCR');
-    expect(ocrResult?.fullText).toContain('CYP2C19 *2/*2');
-    expect(progressCalls.length).toBeGreaterThan(0);
-
+    expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
   });
 
-  it('handles OCR server error response cleanly', async () => {
+  it('does NOT auto-upload scanned or blank PDFs to external cloud OCR during extractPdf()', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const mockPdfDoc = {
+      numPages: 1,
+      getPage: vi.fn().mockResolvedValue({
+        getTextContent: vi.fn().mockResolvedValue({ items: [] }),
+        cleanup: vi.fn(),
+      }),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.spyOn(service as any, 'getPdfJs').mockResolvedValue({
+      getDocument: vi.fn().mockReturnValue({ promise: Promise.resolve(mockPdfDoc) }),
+    });
+
+    const scannedFile = new File(['scanned image pdf'], 'Scanned_PGx_Report.pdf', {
+      type: 'application/pdf',
+    });
+
+    const result = await service.extractPdf(scannedFile);
+    expect(result.status).toBe('needs_review');
+    expect(result.ocrApplied).toBe(false);
+    expect(result.unreadablePageNumbers).toEqual([1]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('supports explicit non-production opt-in OCR when both consent flags are explicitly granted and handles server errors cleanly', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (url.includes('/api/ocr/document')) {
-        return new Response(JSON.stringify({ error: 'OCR processing quota exceeded' }), {
-          status: 429,
+        return new Response(JSON.stringify({ error: 'External cloud OCR is disabled to protect your privacy.' }), {
+          status: 403,
           headers: { 'Content-Type': 'application/json' },
         });
       }
       return new Response('{}');
     });
 
-    const testFile = new File(['bad pdf'], 'Quota_Error.pdf', { type: 'application/pdf' });
+    const testFile = new File(['bad pdf'], 'OptIn_Error.pdf', { type: 'application/pdf' });
 
-    await expect(service.runOcrOnDocument(testFile)).rejects.toThrow(
-      'OCR processing quota exceeded'
-    );
+    await expect(
+      service.runOcrOnDocument(testFile, 'application/pdf', undefined, {
+        explicitUserConsent: true,
+        allowNonProductionCloudOcr: true,
+      })
+    ).rejects.toThrow(/disabled to protect your privacy/i);
 
     fetchSpy.mockRestore();
   });

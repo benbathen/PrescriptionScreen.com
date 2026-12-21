@@ -321,12 +321,12 @@ export class PdfExtractorService {
         if (isScannedOrBlank) {
           unreadablePageNumbers.push(pageNum);
           reviewReasons.push(
-            `Page ${pageNum}: No selectable digital text layer detected (scanned page). Automated OCR queued.`
+            `Page ${pageNum}: No selectable digital text layer detected (scanned or image-only page). External cloud OCR is disabled by default to keep your records in your browser—please enter medications or lab results manually, paste text, or upload a digital selectable-text PDF.`
           );
         } else if (isSuspiciousLowText) {
           unreadablePageNumbers.push(pageNum);
           reviewReasons.push(
-            `Page ${pageNum}: Low digital text density (${charCount} characters). Automated OCR queued.`
+            `Page ${pageNum}: Very low selectable digital text density (${charCount} characters). External cloud OCR is disabled by default to protect privacy—please verify extracted details or enter items manually.`
           );
         }
 
@@ -375,83 +375,30 @@ export class PdfExtractorService {
       // cleanup ignore
     }
 
-    let combinedText = pages
+    const combinedText = pages
       .map((p) => `--- PAGE ${p.pageNumber} ---\n${p.text}`)
       .join('\n\n')
       .trim();
 
-    let ocrApplied = false;
-    let ocrEngine: string | undefined = undefined;
-
-    // AUTOMATIC OCR: Trigger only when the PDF appears genuinely scanned/image-only
-    // (most pages unreadable, or virtually no selectable text extracted), so digital PDFs
-    // with clean PDF.js text layers (e.g., OneOme reports, EHR exports) are never needlessly overwritten.
+    // PRIVACY SAFEGUARD (Phase 2):
+    // NEVER automatically upload medical records, genetic files, or original images to external cloud AI/OCR.
+    // Digital selectable-text PDFs are parsed 100% locally in the browser using PDF.js.
+    // When pages are scanned/image-only, surface clear guidance for manual entry instead of transmitting PHI.
     const totalExtractedChars = pages.reduce((sum, p) => sum + (p.characterCount ?? p.text?.length ?? 0), 0);
     const readablePagesCount = pages.filter((p) => !p.isScannedOrBlank && !p.isSuspiciousLowText).length;
     const readablePageRatio = pages.length > 0 ? readablePagesCount / pages.length : 0;
-    const isPgxOrLabDocument = /(dna|cyp|oneome|genesight|pharmacogenom|genom|pgx|rightmed|eikelenboom|labcorp|quest|lab|panel|metabol)/i.test(file.name);
-    const hasDefinitiveGenetics = /(?:cyp2d6|cyp2c19|cyp2c9|cyp2b6|cyp3a4|cyp3a5|slco1b1|dpyd|tpmt)\s*[:\s|,-]*(?:\*[0-9]+|poor|intermediate|normal|ultrarapid|rapid)/i.test(combinedText);
-
     const isMostlyImageOnly = pages.length > 0 && readablePageRatio < 0.5;
-    const needsOcr =
-      isMostlyImageOnly ||
-      (totalPages > 0 && totalExtractedChars < 200) ||
-      (isPgxOrLabDocument && totalExtractedChars < 600 && !hasDefinitiveGenetics);
 
-    if (needsOcr && !cancellationToken?.isCancelled) {
-      try {
-        const countToOcr = unreadablePageNumbers.length > 0 ? unreadablePageNumbers.length : totalPages;
-        onProgress?.(
-          1,
-          totalPages,
-          isPgxOrLabDocument
-            ? `Transcribing Pharmacogenomics Report via Gemini 4 Flash Multimodal OCR (${file.name})...`
-            : `Running Optical Character Recognition (OCR) on ${countToOcr} scanned page(s) via Gemini 4 Flash...`
-        );
-
-        const ocrRes = await this.runOcrOnDocument(file, file.type || 'application/pdf', onProgress);
-        if (
-          ocrRes &&
-          ocrRes.fullText &&
-          ocrRes.fullText.trim().length > 0 &&
-          (isMostlyImageOnly || ocrRes.fullText.trim().length > totalExtractedChars)
-        ) {
-          ocrApplied = true;
-          ocrEngine = ocrRes.ocrEngine;
-          combinedText = ocrRes.fullText.trim();
-
-          // Split OCR output by page markers (--- PAGE X ---)
-          const pageBlocks = ocrRes.fullText.split(/---\s*PAGE\s*\d+\s*---/i).filter((b) => b.trim().length > 0);
-
-          pages.forEach((p, idx) => {
-            const pageText = (pageBlocks[idx] || (pageBlocks.length === 1 ? pageBlocks[0] : '')).trim();
-            if (pageText) {
-              p.text = pageText;
-              p.characterCount = pageText.length;
-              p.wordCount = pageText.split(/\s+/).filter(Boolean).length;
-              p.hasText = true;
-              p.isScannedOrBlank = false;
-              p.isSuspiciousLowText = false;
-              p.ocrApplied = true;
-              p.lines = pageText.split('\n').filter(Boolean);
-            }
-          });
-
-          // Clear unreadable pages list since OCR successfully recovered the content
-          unreadablePageNumbers.length = 0;
-          reviewReasons.length = 0;
-          reviewReasons.push(
-            `✓ Multimodal AI OCR Successfully Applied: Transcribed ${ocrRes.characterCount} characters across ${ocrRes.pageCount || totalPages} page(s) using ${ocrRes.ocrEngine}.`
-          );
-        }
-      } catch (ocrErr: unknown) {
-        const ocrErrMsg = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
-        console.warn('[PdfExtractorService] OCR processing note:', ocrErrMsg);
-        reviewReasons.push(`OCR Note: ${ocrErrMsg}`);
-      }
+    if ((isMostlyImageOnly || (totalPages > 0 && totalExtractedChars < 50)) && reviewReasons.length === 0) {
+      reviewReasons.push(
+        'This PDF appears to contain scanned images without an embedded digital text layer. External cloud OCR is disabled by default so your documents never leave your browser—please enter medications or genetic results manually, paste text, or upload a digital text-based PDF.'
+      );
     }
 
-    const needsReview = unreadablePageNumbers.length > 0 || totalPages > this.MAX_PAGES_PER_DOCUMENT;
+    const needsReview =
+      unreadablePageNumbers.length > 0 ||
+      isMostlyImageOnly ||
+      totalPages > this.MAX_PAGES_PER_DOCUMENT;
 
     return {
       fileName,
@@ -464,53 +411,61 @@ export class PdfExtractorService {
       unreadablePageNumbers,
       extractedAt: new Date().toISOString(),
       jobId,
-      ocrApplied,
-      ocrEngine,
+      ocrApplied: false,
+      ocrEngine: undefined,
     };
   }
 
   /**
-   * Performs Optical Character Recognition (OCR) on an imported PDF or image file
-   * using the server-side Multimodal Gemini 3.8 Flash OCR engine.
+   * External cloud OCR is DISABLED by default and unavailable in production to prevent
+   * unintended transmission of medical records, genetic files, or images to third-party AI services.
+   *
+   * Calling this method without explicit pre-transmission user consent AND explicit non-production
+   * enablement throws a clear privacy error without making any network request.
    */
   async runOcrOnDocument(
     file: File,
     mimeType = 'application/pdf',
-    onProgress?: ExtractionProgressCallback
+    onProgress?: ExtractionProgressCallback,
+    options?: {
+      explicitUserConsent?: boolean;
+      allowNonProductionCloudOcr?: boolean;
+    }
   ): Promise<{ fullText: string; pageCount: number; ocrEngine: string; characterCount: number } | null> {
     if (!isPlatformBrowser(this.platformId)) return null;
 
-    onProgress?.(1, 1, `Encoding ${file.name} for Optical Character Recognition (OCR)...`);
+    if (!options?.explicitUserConsent || !options?.allowNonProductionCloudOcr) {
+      throw new Error(
+        'External cloud OCR is disabled by default so medical records and genetic files stay in your browser. Please upload a selectable-text PDF, CSV, or TXT file, or enter your medications and genetic results manually.'
+      );
+    }
+
+    const ALLOWED_OCR_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp']);
+    const effectiveMime = (mimeType || file.type || 'application/pdf').toLowerCase().trim();
+    if (!ALLOWED_OCR_MIMES.has(effectiveMime)) {
+      throw new Error(`Unsupported file type (${effectiveMime}) for OCR.`);
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      throw new Error('File exceeds the 10 MB limit for optional non-production OCR.');
+    }
+
+    onProgress?.(1, 1, `Preparing consented non-production OCR request...`);
 
     const base64Data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => {
-        const res = reader.result as string;
-        resolve(res);
-      };
+      reader.onload = () => resolve(reader.result as string);
       reader.onerror = (e) => reject(e);
       reader.readAsDataURL(file);
     });
 
     const checksum = await this.encryption.computeSha256(base64Data);
-
     this.auditLog.recordEvent(
       'DOCUMENT_UPLOADED',
-      `Document "${file.name}" (${(file.size / 1024).toFixed(1)} KB) queued for processing.`,
-      'info',
-      `MIME: ${mimeType || file.type || 'application/pdf'}, Size: ${file.size} bytes`,
+      `User explicitly consented to non-production OCR processing (${(file.size / 1024).toFixed(1)} KB).`,
+      'notice',
+      `MIME: ${effectiveMime}, Size: ${file.size} bytes`,
       checksum
     );
-
-    this.auditLog.recordEvent(
-      'GEMINI_TRANSMITTED',
-      `Transmitting document "${file.name}" to Google Gemini 4 Flash via secure TLS backend proxy.`,
-      'info',
-      'Engine: Gemini 4 Flash Multimodal OCR (no direct patient credentials attached)',
-      checksum
-    );
-
-    onProgress?.(1, 1, `Securing & processing ${file.name} with Gemini 4 Flash OCR...`);
 
     const response = await fetch(getApiUrl('/api/ocr/document'), {
       method: 'POST',
@@ -519,45 +474,32 @@ export class PdfExtractorService {
       },
       body: JSON.stringify({
         fileBase64: base64Data,
-        mimeType: mimeType || file.type || 'application/pdf',
-        fileName: file.name,
+        mimeType: effectiveMime,
+        explicitConsentConfirmed: true,
       }),
     });
 
     if (!response.ok) {
       const err = await response.json().catch(() => ({}));
-      throw new Error(err.error || err.details || `OCR server returned HTTP ${response.status}`);
+      throw new Error(err.error || `OCR service unavailable (HTTP ${response.status})`);
     }
 
     const data = await response.json();
     const rawOcrText = data.fullText || '';
-
-    // Apply HIPAA Safe Harbor § 164.514(b)(2) de-identification and pseudonymization
     const sanitizeResult = this.hipaa.sanitizeClinicalText(rawOcrText);
-
-    if (sanitizeResult.identifiersScrubbedCount > 0) {
-      this.auditLog.recordEvent(
-        'SAFE_HARBOR_DEIDENTIFIED',
-        `Masked ${sanitizeResult.identifiersScrubbedCount} direct patient identifier(s) from document OCR.`,
-        'notice',
-        `Categories masked: ${sanitizeResult.detectedCategories.join(', ')}`
-      );
-    }
-
-    // Encrypt extracted text with ephemeral AES-GCM-256 session key
     const encryptedTextPayload = await this.encryption.encryptText(sanitizeResult.sanitizedText);
     this.auditLog.recordEvent(
       'DATA_ENCRYPTED',
-      `Encrypted extracted clinical records in memory with AES-256-GCM.`,
+      `Encrypted extracted text in local browser memory with AES-256-GCM.`,
       'info',
-      `Cipher: AES-GCM-256, TagLength: 128, Checksum: ${(encryptedTextPayload.checksumSha256 || '').slice(0, 16)}...`,
+      `Cipher: AES-GCM-256, Checksum: ${(encryptedTextPayload.checksumSha256 || '').slice(0, 16)}...`,
       encryptedTextPayload.checksumSha256
     );
 
     return {
       fullText: sanitizeResult.sanitizedText,
       pageCount: data.pageCount || 1,
-      ocrEngine: data.ocrEngine || 'Gemini 4 Flash Multimodal OCR',
+      ocrEngine: data.ocrEngine || 'Non-Production Consented OCR',
       characterCount: sanitizeResult.sanitizedText.length,
     };
   }

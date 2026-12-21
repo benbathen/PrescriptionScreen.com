@@ -20,13 +20,15 @@ import { escitalopramPbpkEvidenceSummary } from './pbpk-exposure';
 export type GeneFunctionalRole =
   | 'metabolic_enzyme'
   | 'hepatic_uptake_transporter'
-  | 'pharmacodynamic_target';
+  | 'pharmacodynamic_target'
+  | 'hla_immune_risk';
 
 export type DrugPharmacologyRole =
   | 'active_parent_drug'
   | 'prodrug'
   | 'active_parent_with_active_metabolite'
-  | 'transporter_substrate';
+  | 'transporter_substrate'
+  | 'immune_hypersensitivity';
 
 export type CanonicalPhenotype =
   | 'Normal Metabolizer'
@@ -41,6 +43,8 @@ export type CanonicalPhenotype =
   | 'Normal Sensitivity'
   | 'Intermediate Sensitivity'
   | 'High Sensitivity'
+  | 'HLA Positive / Carrier'
+  | 'HLA Negative / Non-Carrier'
   | 'Not Tested'
   | 'Indeterminate / Conflicting';
 
@@ -49,6 +53,7 @@ export type ClinicalActionTier =
   | 'avoid_or_alternative'
   | 'dose_adjustment_or_alternative'
   | 'caution_monitor'
+  | 'informational_pk_only'
   | 'standard_use'
   | 'untested'
   | 'conflicting_results';
@@ -61,6 +66,7 @@ export type PharmacokineticDirection =
   | 'reduced_hepatic_uptake_increased_exposure'
   | 'altered_parent_metabolite_ratio'
   | 'increased_pharmacodynamic_sensitivity'
+  | 'immune_mediated_hypersensitivity'
   | 'normal_expected_exposure'
   | 'unknown_or_conflicting';
 
@@ -76,12 +82,45 @@ export interface ResolvedGeneStatus {
   geneRole: GeneFunctionalRole;
   phenotype: CanonicalPhenotype;
   genotype: string;
+  /** Independently preserved laboratory-reported genotype string (never invented). */
+  reportedGenotype?: string;
+  /** Independently preserved laboratory-reported phenotype string (never overwritten). */
+  reportedPhenotype?: string;
+  /** Authoritative allele definition table version used for translation. */
+  alleleTableVersion?: string;
   isTested: boolean;
   isActionableVariant: boolean;
   hasConflict: boolean;
   conflictSummary?: string;
-  observations: { phenotype: CanonicalPhenotype; genotype: string; source: string }[];
+  uncertaintyReason?: string;
+  observations: {
+    phenotype: CanonicalPhenotype;
+    genotype: string;
+    reportedPhenotype?: string;
+    reportedGenotype?: string;
+    source: string;
+  }[];
   source: string;
+}
+
+export interface ClinicalContextVariables {
+  dose?: string;
+  route?: string;
+  medicationStatus?: 'current' | 'historical' | 'prn' | 'unknown';
+  indication?: string;
+  patientAge?: number;
+  hepaticImpairment?: boolean;
+  renalImpairment?: boolean;
+  allergies?: string;
+  priorAdverseReactions?: string;
+}
+
+export interface SecondaryGeneFinding {
+  gene: string;
+  geneRole: GeneFunctionalRole;
+  phenotype: CanonicalPhenotype;
+  genotype: string;
+  note: string;
 }
 
 export interface ClinicalPgxEvaluation {
@@ -95,7 +134,7 @@ export interface ClinicalPgxEvaluation {
   isTested: boolean;
   hasConflict: boolean;
   isActionable: boolean;
-  /** True ONLY when FDA labeling / CPIC explicitly designates a contraindication (e.g., codeine + CYP2D6 UM, fluorouracil + DPYD PM). */
+  /** True ONLY when FDA labeling / CPIC explicitly designates a contraindication (e.g., codeine + CYP2D6 UM, fluorouracil + DPYD PM, abacavir + HLA-B*57:01). */
   isAbsoluteContraindication: boolean;
   clinicalActionTier: ClinicalActionTier;
   pharmacokineticDirection: PharmacokineticDirection;
@@ -111,7 +150,46 @@ export interface ClinicalPgxEvaluation {
   guidelineUrl: string;
   fdaLabelReference: string;
   conflictDetails?: string;
+  secondaryGenes?: SecondaryGeneFinding[];
+  clinicalContextNotes?: string[];
+  limitations?: string;
+  evidenceCategory?:
+    | 'cpic_guideline'
+    | 'fda_labeling'
+    | 'pharmacokinetic_research_only'
+    | 'untested_or_conflicting';
 }
+
+export interface PhenoconversionAdvisory {
+  id: string;
+  substrateDrug: string;
+  perpetratorDrug: string;
+  enzyme: string;
+  mechanism: 'strong_inhibition' | 'moderate_inhibition' | 'potent_induction';
+  inheritedGenotype: string;
+  inheritedPhenotype: CanonicalPhenotype;
+  advisoryTitle: string;
+  explanation: string;
+  clinicalGuidance: string;
+  evidenceSource: string;
+}
+
+export const PGX_ALLELE_TABLE_METADATA = {
+  version: 'CPIC/ClinPGx & PharmVar v6.x Aligned Tables (2024–2025 Audit)',
+  sources: {
+    CYP2C19: 'CPIC CYP2C19 Allele Definition & Functionality Table (PharmVar v6.x; CPIC 2022/2023)',
+    CYP2D6: 'CPIC/DPWG CYP2D6 Consensus Activity Score Table (Caudle et al., Clin Transl Sci 2020; PharmVar v6.x)',
+    SLCO1B1: 'CPIC 2022 Statins SLCO1B1 Allele Functionality Table (Cooper-DeHoff et al., CPT 2022; PharmVar v6.x)',
+    ABCG2: 'CPIC 2022 Statins ABCG2 rs2231142 Functionality Table (Cooper-DeHoff et al., CPT 2022)',
+    CYP2C9: 'CPIC CYP2C9 Allele Functionality Table (CPIC 2017/2020; PharmVar v6.x)',
+    CYP2B6: 'CPIC CYP2B6 Allele Functionality Table (CPIC 2019/2023; PharmVar v6.x)',
+    VKORC1: 'CPIC 2017 Warfarin VKORC1 rs9923231 (-1639G>A) Table (Johnson et al., CPT 2017)',
+    DPYD: 'CPIC 2018/2020 Fluoropyrimidines DPYD Activity Score Table (Amstutz et al., CPT 2018)',
+    TPMT: 'CPIC 2018 Thiopurines TPMT Allele Functionality Table (Relling et al., CPT 2019)',
+    NUDT15: 'CPIC 2018 Thiopurines NUDT15 Allele Functionality Table (Relling et al., CPT 2019)',
+    HLA: 'CPIC HLA-B*57:01 (Abacavir 2014), HLA-B*15:02 & HLA-A*31:01 (Carbamazepine 2017) Guidelines',
+  },
+} as const;
 
 export const BRAND_TO_GENERIC_MAP: Record<string, string> = {
   lexapro: 'escitalopram',
@@ -155,11 +233,15 @@ export const BRAND_TO_GENERIC_MAP: Record<string, string> = {
   'acetaminophen-codeine': 'codeine',
   xeloda: 'capecitabine',
   ziagen: 'abacavir',
+  triumeq: 'abacavir',
+  epzicom: 'abacavir',
   tegretol: 'carbamazepine',
+  carbatrol: 'carbamazepine',
   haldol: 'haloperidol',
   keppra: 'levetiracetam',
   dilantin: 'phenytoin',
   imuran: 'azathioprine',
+  purinethol: 'mercaptopurine',
   singulair: 'montelukast',
   norvasc: 'amlodipine',
   advil: 'ibuprofen',
@@ -178,6 +260,8 @@ export const BRAND_TO_GENERIC_MAP: Record<string, string> = {
   cialis: 'tadalafil',
   nitrostat: 'nitroglycerin',
   imdur: 'isosorbide_mononitrate',
+  lopressor: 'metoprolol',
+  'toprol-xl': 'metoprolol',
 };
 
 export const MONITORED_PHARMACOGENES: readonly string[] = [
@@ -189,10 +273,13 @@ export const MONITORED_PHARMACOGENES: readonly string[] = [
   'CYP3A5',
   'CYP1A2',
   'SLCO1B1',
+  'ABCG2',
   'VKORC1',
   'DPYD',
   'TPMT',
   'NUDT15',
+  'HLA-B',
+  'HLA-A',
 ];
 
 export function getGeneFunctionalRole(gene: string): GeneFunctionalRole {
@@ -203,16 +290,24 @@ export function getGeneFunctionalRole(gene: string): GeneFunctionalRole {
   if (g.includes('VKORC1')) {
     return 'pharmacodynamic_target';
   }
+  if (g.startsWith('HLA')) {
+    return 'hla_immune_risk';
+  }
   return 'metabolic_enzyme';
 }
 
 export function getGeneFunctionalRoleLabel(gene: string): string {
+  const g = (gene || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const role = getGeneFunctionalRole(gene);
   if (role === 'hepatic_uptake_transporter') {
+    if (g.includes('ABCG2')) return 'Efflux Transporter (BCRP / ABCG2)';
     return 'Hepatic Uptake Transporter (OATP1B1)';
   }
   if (role === 'pharmacodynamic_target') {
     return 'Pharmacodynamic Target';
+  }
+  if (role === 'hla_immune_risk') {
+    return 'HLA Immune Hypersensitivity Marker';
   }
   return 'Metabolic Enzyme';
 }
@@ -249,6 +344,7 @@ export function normalizeDrugGenericKey(nameOrGeneric: string, genericName?: str
     'fluorouracil',
     'azathioprine',
     'mercaptopurine',
+    'abacavir',
     'ibuprofen',
     'naproxen',
     'celecoxib',
@@ -280,6 +376,7 @@ export function normalizeDrugGenericKey(nameOrGeneric: string, genericName?: str
     'haloperidol',
     'atomoxetine',
     'nortriptyline',
+    'metoprolol',
   ];
 
   for (const gen of knownGenerics) {
@@ -292,6 +389,495 @@ export function normalizeDrugGenericKey(nameOrGeneric: string, genericName?: str
   return cleanGen || cleanName;
 }
 
+const MISSING_TOKEN_RE = /^(?:|unknown|n\/a|na|none|not\s*tested|untested|nottested|unspecified|unspecified\s*genotype|not\s*evaluated|notevaluated|pending|and|gene|reference|cyp)$/i;
+
+function isMissingValue(val?: string | null): boolean {
+  const trimmed = (val || '').trim();
+  if (!trimmed) return true;
+  return MISSING_TOKEN_RE.test(trimmed.replace(/\s+/g, ' '));
+}
+
+function parseReportedEnzymePhenotype(raw: string): CanonicalPhenotype | undefined {
+  const p = raw.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!p || isMissingValue(p)) return undefined;
+  const exact: Record<string, CanonicalPhenotype> = {
+    'normal metabolizer': 'Normal Metabolizer',
+    normal: 'Normal Metabolizer',
+    'extensive metabolizer': 'Normal Metabolizer',
+    extensive: 'Normal Metabolizer',
+    'extensive / normal': 'Normal Metabolizer',
+    'normal / extensive': 'Normal Metabolizer',
+    'wild-type': 'Normal Metabolizer',
+    'wild type': 'Normal Metabolizer',
+    nm: 'Normal Metabolizer',
+    em: 'Normal Metabolizer',
+    'intermediate metabolizer': 'Intermediate Metabolizer',
+    intermediate: 'Intermediate Metabolizer',
+    im: 'Intermediate Metabolizer',
+    'decreased activity': 'Intermediate Metabolizer',
+    'reduced activity': 'Intermediate Metabolizer',
+    'poor metabolizer': 'Poor Metabolizer',
+    poor: 'Poor Metabolizer',
+    pm: 'Poor Metabolizer',
+    'no function': 'Poor Metabolizer',
+    'no-function': 'Poor Metabolizer',
+    deficient: 'Poor Metabolizer',
+    deficiency: 'Poor Metabolizer',
+    'rapid metabolizer': 'Rapid Metabolizer',
+    rapid: 'Rapid Metabolizer',
+    rm: 'Rapid Metabolizer',
+    'increased activity': 'Rapid Metabolizer',
+    'ultrarapid metabolizer': 'Ultrarapid Metabolizer',
+    'ultra-rapid metabolizer': 'Ultrarapid Metabolizer',
+    'ultra rapid metabolizer': 'Ultrarapid Metabolizer',
+    ultrarapid: 'Ultrarapid Metabolizer',
+    um: 'Ultrarapid Metabolizer',
+    indeterminate: 'Indeterminate / Conflicting',
+    'indeterminate / conflicting': 'Indeterminate / Conflicting',
+  };
+  if (Object.prototype.hasOwnProperty.call(exact, p)) return exact[p];
+  // Support laboratory report descriptive phrases (e.g., "Reported by laboratory as CYP2C19 Poor Metabolizer (*2/*2)")
+  if (/\b(?:ultra[\s-]?rapid)\b/.test(p)) return 'Ultrarapid Metabolizer';
+  if (/\b(?:poor\s+to\s+intermediate|intermediate\s+to\s+poor)\b/.test(p)) return 'Intermediate Metabolizer';
+  if (/\b(?:poor\s+metabolizer|complete\s+dpd\s+deficiency|poor\s+activity)\b/.test(p)) return 'Poor Metabolizer';
+  if (/\b(?:intermediate\s+metabolizer|decreased\s+activity|reduced\s+activity)\b/.test(p)) return 'Intermediate Metabolizer';
+  if (/\b(?:rapid\s+metabolizer|increased\s+activity)\b/.test(p)) return 'Rapid Metabolizer';
+  if (/\b(?:normal\s+metabolizer|extensive\s+metabolizer)\b/.test(p)) return 'Normal Metabolizer';
+  return undefined;
+}
+
+function parseReportedTransporterPhenotype(raw: string): CanonicalPhenotype | undefined {
+  const p = raw.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!p || isMissingValue(p)) return undefined;
+  const exact: Record<string, CanonicalPhenotype> = {
+    'normal function': 'Normal Function',
+    'normal transporter function': 'Normal Function',
+    'normal metabolizer': 'Normal Function',
+    normal: 'Normal Function',
+    nf: 'Normal Function',
+    'decreased function': 'Decreased Function',
+    'decreased transporter function': 'Decreased Function',
+    'reduced function': 'Decreased Function',
+    'intermediate function': 'Decreased Function',
+    'intermediate metabolizer': 'Decreased Function',
+    decreased: 'Decreased Function',
+    df: 'Decreased Function',
+    'poor function': 'Poor Function',
+    'poor transporter function': 'Poor Function',
+    'low function': 'Poor Function',
+    'no function': 'Poor Function',
+    'poor metabolizer': 'Poor Function',
+    poor: 'Poor Function',
+    pf: 'Poor Function',
+    'increased function': 'Increased Function',
+    'increased transporter function': 'Increased Function',
+    increased: 'Increased Function',
+    indeterminate: 'Indeterminate / Conflicting',
+    'indeterminate / conflicting': 'Indeterminate / Conflicting',
+  };
+  if (Object.prototype.hasOwnProperty.call(exact, p)) return exact[p];
+  if (/\b(?:poor\s+function|poor\s+transporter|poor\s+metabolizer|low\s+function)\b/.test(p)) return 'Poor Function';
+  if (/\b(?:decreased\s+function|reduced\s+function|intermediate\s+function|intermediate\s+metabolizer)\b/.test(p)) return 'Decreased Function';
+  if (/\b(?:increased\s+function|increased\s+transporter)\b/.test(p)) return 'Increased Function';
+  if (/\b(?:normal\s+function|normal\s+transporter|normal\s+metabolizer)\b/.test(p)) return 'Normal Function';
+  return undefined;
+}
+
+function parseReportedVkorc1Phenotype(raw: string): CanonicalPhenotype | undefined {
+  const p = raw.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (!p || isMissingValue(p)) return undefined;
+  if (/\bhigh\s+sensitivity\b|\bhigh\b|\bsensitive\b/.test(p)) return 'High Sensitivity';
+  if (/\bintermediate\s+sensitivity\b|\bmoderate\s+sensitivity\b|\bintermediate\b/.test(p)) return 'Intermediate Sensitivity';
+  if (/\bnormal\s+sensitivity\b|\bnormal\b|\blow\s+sensitivity\b/.test(p)) return 'Normal Sensitivity';
+  return undefined;
+}
+
+/**
+ * CYP2D6 CPIC/DPWG Consensus Activity Score allele table (Caudle et al., 2020; PharmVar v6.x).
+ * Returns activity score per single copy, or undefined if allele is unsupported/unrecognized.
+ */
+const CYP2D6_ALLELE_AS: Record<string, number> = {
+  '*1': 1.0,
+  '*2': 1.0,
+  '*33': 1.0,
+  '*35': 1.0,
+  '*9': 0.5,
+  '*17': 0.5,
+  '*29': 0.5,
+  '*41': 0.5,
+  '*59': 0.5,
+  '*10': 0.25,
+  '*36+*10': 0.25,
+  '*3': 0.0,
+  '*4': 0.0,
+  '*4+*68': 0.0,
+  '*68+*4': 0.0,
+  '*5': 0.0,
+  '*6': 0.0,
+  '*7': 0.0,
+  '*8': 0.0,
+  '*11': 0.0,
+  '*12': 0.0,
+  '*14': 0.0,
+  '*15': 0.0,
+  '*19': 0.0,
+  '*20': 0.0,
+  '*21': 0.0,
+  '*36': 0.0,
+  '*38': 0.0,
+  '*40': 0.0,
+  '*42': 0.0,
+  '*44': 0.0,
+  '*56': 0.0,
+};
+
+function classifyCyp2d6Diplotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const compact = trimmed.toLowerCase().replace(/\s+/g, '');
+
+  // Detect unphased / ambiguous copy-number notation (e.g., "*1/*4 xN", "*1/*4 duplication", "dup", "cnv>=3")
+  if (/\s+(?:xn|x2|x3|dup|duplication|cnv)\b/i.test(trimmed) || /(?:duplication|dup|cnv|>=|\?)/i.test(compact)) {
+    const baseParts = compact
+      .replace(/(?:duplication|dup|cnv.*|xn|x\d+)$/i, '')
+      .split('/');
+    // Only homozygous identical alleles with unphased duplication are unambiguous (e.g. *1/*1 duplication -> UM; *4/*4 dup -> PM)
+    if (baseParts.length === 2 && baseParts[0] === baseParts[1] && baseParts[0] in CYP2D6_ALLELE_AS) {
+      const asSingle = CYP2D6_ALLELE_AS[baseParts[0]];
+      if (asSingle === 0) return { phenotype: 'Poor Metabolizer' };
+      if (asSingle >= 1.0) return { phenotype: 'Ultrarapid Metabolizer' };
+    }
+    return {
+      uncertaintyReason: `Ambiguous CYP2D6 copy-number or structural variation ("${trimmed}"): duplicated allele phase or exact copy count is not established; clinical laboratory confirmation is required.`,
+    };
+  }
+
+  const parts = compact.split('/');
+  if (parts.length !== 2) {
+    return {
+      uncertaintyReason: `Unsupported or incomplete CYP2D6 genotype format ("${trimmed}"); cannot infer star alleles from raw SNP or partial data.`,
+    };
+  }
+
+  let minAs = 0;
+  let maxAs = 0;
+  for (const rawAllele of parts) {
+    // Match optional copy suffix on phased allele: *1x2, *1x3, *1xN
+    const m = rawAllele.match(/^(\*[0-9a-z+]+?)(?:x(n|[2-9]))?$/i);
+    if (!m) {
+      return {
+        uncertaintyReason: `Unrecognized CYP2D6 allele token "${rawAllele}" in "${trimmed}".`,
+      };
+    }
+    const baseAllele = m[1].toLowerCase();
+    const copyToken = m[2]?.toLowerCase();
+    if (!(baseAllele in CYP2D6_ALLELE_AS)) {
+      return {
+        uncertaintyReason: `CYP2D6 allele "${baseAllele}" is not in the verified CPIC/PharmVar activity-score table.`,
+      };
+    }
+    const unitAs = CYP2D6_ALLELE_AS[baseAllele];
+    if (!copyToken) {
+      minAs += unitAs;
+      maxAs += unitAs;
+    } else if (copyToken === 'n') {
+      // xN means >= 2 copies of this specific allele
+      minAs += unitAs * 2;
+      maxAs += unitAs * 4;
+    } else {
+      const copies = Number(copyToken);
+      minAs += unitAs * copies;
+      maxAs += unitAs * copies;
+    }
+  }
+
+  const asToPhenotype = (as: number): CanonicalPhenotype => {
+    if (as === 0) return 'Poor Metabolizer';
+    if (as > 0 && as <= 1.0) return 'Intermediate Metabolizer';
+    if (as > 1.0 && as <= 2.25) return 'Normal Metabolizer';
+    return 'Ultrarapid Metabolizer';
+  };
+
+  const minPheno = asToPhenotype(minAs);
+  const maxPheno = asToPhenotype(maxAs);
+
+  // If unknown copy count xN spans two phenotypes (e.g., *4/*1xN: N=2 -> AS 2.0 NM vs N>=3 -> AS >=3.0 UM), fail closed!
+  if (minPheno !== maxPheno) {
+    return {
+      uncertaintyReason: `CYP2D6 copy-number ambiguity ("${trimmed}"): exact copy number N determines whether activity score is ${minPheno} (AS ${minAs}) or ${maxPheno} (AS >= ${maxAs}).`,
+    };
+  }
+
+  return { phenotype: minPheno };
+}
+
+function classifySlco1b1Diplotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const compact = trimmed.toLowerCase().replace(/\s+/g, '');
+  const parts = compact.split('/');
+
+  // Require verified star-allele diplotype; do NOT infer star alleles from raw single-SNP letters (e.g. T/C, C/C)
+  if (parts.length !== 2 || !parts.every((a) => a.startsWith('*'))) {
+    return {
+      uncertaintyReason: `SLCO1B1 genotype "${trimmed}" is not a verified PharmVar star-allele diplotype (cannot infer star alleles from insufficient raw SNP data alone).`,
+    };
+  }
+
+  const normalAlleles = new Set(['*1', '*1a', '*1b', '*37']);
+  const increasedAlleles = new Set(['*14', '*20']);
+  const noFunctionAlleles = new Set(['*2', '*3', '*5', '*6', '*9', '*15', '*17', '*23', '*31', '*46']);
+
+  let noFuncCount = 0;
+  let incCount = 0;
+  for (const allele of parts) {
+    if (noFunctionAlleles.has(allele)) {
+      noFuncCount += 1;
+    } else if (increasedAlleles.has(allele)) {
+      incCount += 1;
+    } else if (!normalAlleles.has(allele)) {
+      return {
+        uncertaintyReason: `SLCO1B1 allele "${allele}" is not in the verified CPIC 2022 / PharmVar functionality table.`,
+      };
+    }
+  }
+
+  // CPIC 2022 Statins SLCO1B1 translation:
+  // 2 no-function alleles (*5/*5, *5/*15, *15/*15) => Poor Function
+  // 1 no-function + 1 normal/increased (*1/*5, *1/*15, *14/*5) => Decreased Function
+  // 0 no-function + >=1 increased (*1/*14, *14/*14) => Increased Function
+  // 2 normal (*1/*1, *1A/*1A, *1B/*1B, *37/*37) => Normal Function
+  if (noFuncCount === 2) return { phenotype: 'Poor Function' };
+  if (noFuncCount === 1) return { phenotype: 'Decreased Function' };
+  if (incCount >= 1) return { phenotype: 'Increased Function' };
+  return { phenotype: 'Normal Function' };
+}
+
+function classifyAbcg2Diplotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const compact = trimmed.toLowerCase().replace(/\s+/g, '');
+  if (compact === 'g/g' || compact === 'c/c' || compact === '*1/*1' || compact === 'rs2231142g/g') {
+    return { phenotype: 'Normal Function' };
+  }
+  if (compact === 'g/t' || compact === 't/g' || compact === 'c/a' || compact === 'a/c') {
+    return { phenotype: 'Decreased Function' };
+  }
+  if (compact === 't/t' || compact === 'a/a') {
+    return { phenotype: 'Poor Function' };
+  }
+  return {
+    uncertaintyReason: `Unsupported ABCG2 genotype "${trimmed}"; verified rs2231142 genotype required.`,
+  };
+}
+
+function classifyCyp2c9Diplotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const parts = trimmed.toLowerCase().replace(/\s+/g, '').split('/');
+  const asTable: Record<string, number> = {
+    '*1': 1.0,
+    '*2': 0.5,
+    '*5': 0.5,
+    '*8': 0.5,
+    '*11': 0.5,
+    '*3': 0.0,
+    '*6': 0.0,
+    '*13': 0.0,
+  };
+  if (parts.length !== 2 || !parts.every((a) => a in asTable)) {
+    return {
+      uncertaintyReason: `Unsupported CYP2C9 diplotype "${trimmed}" in verified CPIC/PharmVar allele table.`,
+    };
+  }
+  const as = asTable[parts[0]] + asTable[parts[1]];
+  if (as >= 2.0) return { phenotype: 'Normal Metabolizer' };
+  if (as >= 1.0) return { phenotype: 'Intermediate Metabolizer' };
+  return { phenotype: 'Poor Metabolizer' };
+}
+
+function classifyCyp2b6Diplotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const parts = trimmed.toLowerCase().replace(/\s+/g, '').split('/');
+  const normal = new Set(['*1', '*2', '*5']);
+  const increased = new Set(['*4', '*22']);
+  const decreased = new Set(['*6', '*9']);
+  const noFunc = new Set(['*18']);
+  if (parts.length !== 2) {
+    return { uncertaintyReason: `Unsupported CYP2B6 diplotype "${trimmed}".` };
+  }
+  let inc = 0;
+  let decOrNo = 0;
+  let norm = 0;
+  for (const a of parts) {
+    if (normal.has(a)) norm += 1;
+    else if (increased.has(a)) inc += 1;
+    else if (decreased.has(a) || noFunc.has(a)) decOrNo += 1;
+    else return { uncertaintyReason: `Unrecognized CYP2B6 allele "${a}" in "${trimmed}".` };
+  }
+  if (decOrNo === 2) return { phenotype: 'Poor Metabolizer' };
+  if (decOrNo === 1 && norm === 1) return { phenotype: 'Intermediate Metabolizer' };
+  if (inc === 2) return { phenotype: 'Ultrarapid Metabolizer' };
+  if (inc === 1 && norm === 1) return { phenotype: 'Rapid Metabolizer' };
+  if (norm === 2) return { phenotype: 'Normal Metabolizer' };
+  // 1 increased + 1 decreased/no-function: CPIC assigns Normal Metabolizer for *4/*6 and *4/*9; indeterminate for rare combinations
+  if (inc === 1 && decOrNo === 1) return { phenotype: 'Normal Metabolizer' };
+  return { uncertaintyReason: `Unresolved CYP2B6 diplotype "${trimmed}".` };
+}
+
+function classifyDpydDiplotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const compact = trimmed.toLowerCase().replace(/\s+/g, '');
+  const parts = compact.split('/');
+  const asTable: Record<string, number> = {
+    '*1': 1.0,
+    'c.85t>c': 1.0,
+    'c.2846a>t': 0.5,
+    'hapb3': 0.5,
+    'c.1129-5923c>g': 0.5,
+    'c.1236g>a': 0.5,
+    '*2a': 0.0,
+    'c.1905+1g>a': 0.0,
+    '*13': 0.0,
+    'c.1679t>g': 0.0,
+  };
+  if (parts.length !== 2 || !parts.every((a) => a in asTable)) {
+    return { uncertaintyReason: `Unsupported DPYD diplotype "${trimmed}" in verified CPIC DPYD table.` };
+  }
+  const as = asTable[parts[0]] + asTable[parts[1]];
+  if (as >= 2.0) return { phenotype: 'Normal Metabolizer' };
+  if (as >= 1.0) return { phenotype: 'Intermediate Metabolizer' };
+  return { phenotype: 'Poor Metabolizer' };
+}
+
+function classifyTpmtOrNudt15Diplotype(gene: 'TPMT' | 'NUDT15', rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const parts = trimmed.toLowerCase().replace(/\s+/g, '').split('/');
+  const normal = new Set(['*1']);
+  const noFunc =
+    gene === 'TPMT'
+      ? new Set(['*2', '*3a', '*3b', '*3c', '*4'])
+      : new Set(['*2', '*3']);
+  if (parts.length !== 2 || !parts.every((a) => normal.has(a) || noFunc.has(a))) {
+    return { uncertaintyReason: `Unsupported ${gene} diplotype "${trimmed}" in verified CPIC Thiopurine table.` };
+  }
+  const loss = parts.filter((a) => noFunc.has(a)).length;
+  if (loss === 2) return { phenotype: 'Poor Metabolizer' };
+  if (loss === 1) return { phenotype: 'Intermediate Metabolizer' };
+  return { phenotype: 'Normal Metabolizer' };
+}
+
+function classifyVkorc1Genotype(rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const compact = trimmed.toLowerCase().replace(/rs9923231|-1639/g, '').replace(/\s+/g, '');
+  if (compact === 'a/a' || compact === 'aa' || compact === 't/t' || compact === 'tt') {
+    return { phenotype: 'High Sensitivity' };
+  }
+  if (compact === 'g/a' || compact === 'a/g' || compact === 'ga' || compact === 'ag' || compact === 'c/t' || compact === 't/c') {
+    return { phenotype: 'Intermediate Sensitivity' };
+  }
+  if (compact === 'g/g' || compact === 'gg' || compact === 'c/c' || compact === 'cc') {
+    return { phenotype: 'Normal Sensitivity' };
+  }
+  return { uncertaintyReason: `Unsupported VKORC1 genotype "${trimmed}".` };
+}
+
+function classifyOtherCypDiplotype(gene: string, rawGenotype: string): {
+  phenotype?: CanonicalPhenotype;
+  uncertaintyReason?: string;
+} {
+  const trimmed = rawGenotype.trim();
+  const parts = trimmed.toLowerCase().replace(/\s+/g, '').split('/');
+  if (parts.length !== 2) {
+    return { uncertaintyReason: `Unsupported ${gene} genotype format "${trimmed}".` };
+  }
+  if (gene === 'CYP3A4') {
+    const valid = new Set(['*1', '*1a', '*22']);
+    if (!parts.every((a) => valid.has(a))) {
+      return { uncertaintyReason: `Unsupported CYP3A4 diplotype "${trimmed}".` };
+    }
+    const reduced = parts.filter((a) => a === '*22').length;
+    return { phenotype: reduced === 2 ? 'Poor Metabolizer' : reduced === 1 ? 'Intermediate Metabolizer' : 'Normal Metabolizer' };
+  }
+  if (gene === 'CYP3A5') {
+    const normal = new Set(['*1']);
+    const noFunc = new Set(['*3', '*6', '*7']);
+    if (!parts.every((a) => normal.has(a) || noFunc.has(a))) {
+      return { uncertaintyReason: `Unsupported CYP3A5 diplotype "${trimmed}".` };
+    }
+    const loss = parts.filter((a) => noFunc.has(a)).length;
+    return { phenotype: loss === 2 ? 'Poor Metabolizer' : loss === 1 ? 'Intermediate Metabolizer' : 'Normal Metabolizer' };
+  }
+  if (gene === 'CYP1A2') {
+    const valid = new Set(['*1', '*1a', '*1f']);
+    if (!parts.every((a) => valid.has(a))) {
+      return { uncertaintyReason: `Unsupported CYP1A2 diplotype "${trimmed}".` };
+    }
+    const inc = parts.filter((a) => a === '*1f').length;
+    return { phenotype: inc >= 1 ? 'Rapid Metabolizer' : 'Normal Metabolizer' };
+  }
+  return { uncertaintyReason: `No verified allele translation table configured for gene "${gene}".` };
+}
+
+function classifyHlaObservation(
+  rawPhenotype?: string | null,
+  rawGenotype?: string | null
+): {
+  phenotype: CanonicalPhenotype;
+  genotype: string;
+  isActionableVariant: boolean;
+  uncertaintyReason?: string;
+} {
+  const p = (rawPhenotype || '').toLowerCase().trim();
+  const g = (rawGenotype || '').trim();
+  const combined = `${p} ${g.toLowerCase()}`;
+
+  const isNegative = /\b(?:negative|absent|non[\s-]?carrier|not\s+detected|0\s+copies)\b/.test(combined);
+  const isPositive = /\b(?:positive|carrier|present|detected|heterozygous|homozygous)\b/.test(combined) ||
+    (!isNegative && /\bhla-[ab]\*(?:15:02|57:01|31:01)\b/i.test(g) && !/negative|absent/i.test(p));
+
+  if (isPositive && isNegative) {
+    return {
+      phenotype: 'Indeterminate / Conflicting',
+      genotype: g,
+      isActionableVariant: false,
+      uncertaintyReason: 'Conflicting HLA positive/negative indicators in reported result.',
+    };
+  }
+  if (isPositive) {
+    return { phenotype: 'HLA Positive / Carrier', genotype: g, isActionableVariant: true };
+  }
+  if (isNegative) {
+    return { phenotype: 'HLA Negative / Non-Carrier', genotype: g, isActionableVariant: false };
+  }
+  return {
+    phenotype: 'Indeterminate / Conflicting',
+    genotype: g,
+    isActionableVariant: false,
+    uncertaintyReason: `Unable to determine HLA carrier status from "${rawPhenotype || ''} ${g}".`,
+  };
+}
+
 export function resolveCanonicalGenePhenotype(
   gene: string,
   rawPhenotype?: string | null,
@@ -299,20 +885,20 @@ export function resolveCanonicalGenePhenotype(
 ): {
   phenotype: CanonicalPhenotype;
   genotype: string;
+  reportedGenotype?: string;
+  reportedPhenotype?: string;
+  alleleTableVersion?: string;
+  uncertaintyReason?: string;
   isTested: boolean;
   isActionableVariant: boolean;
   geneRole: GeneFunctionalRole;
 } {
   const cleanGene = (gene || '').toUpperCase().replace(/\s+/g, '');
   const geneRole = getGeneFunctionalRole(cleanGene);
-  const p = (rawPhenotype || '').toLowerCase().trim();
-  const g = (rawGenotype || '').toLowerCase().replace(/\s+/g, '');
+  const genotypeMissing = isMissingValue(rawGenotype);
+  const phenotypeMissing = isMissingValue(rawPhenotype);
 
-  const isBlankOrUntested =
-    (!p || p === 'not tested' || p === 'untested' || p === 'unknown' || p === 'n/a') &&
-    (!g || g === 'nottested' || g === 'untested' || g === 'unknown' || g === 'n/a');
-
-  if (isBlankOrUntested) {
+  if (genotypeMissing && phenotypeMissing) {
     return {
       phenotype: 'Not Tested',
       genotype: '',
@@ -322,325 +908,216 @@ export function resolveCanonicalGenePhenotype(
     };
   }
 
-  // CYP2C19: exact supported diplotypes only; no substring inference, invented
-  // genotypes or automatic Normal Metabolizer for an unknown allele.
-  if (cleanGene === 'CYP2C19') {
-    const phenotypes: Record<string, CanonicalPhenotype> = {
-      'normal metabolizer': 'Normal Metabolizer', normal: 'Normal Metabolizer',
-      'extensive metabolizer': 'Normal Metabolizer', extensive: 'Normal Metabolizer',
-      nm: 'Normal Metabolizer', em: 'Normal Metabolizer',
-      'intermediate metabolizer': 'Intermediate Metabolizer', intermediate: 'Intermediate Metabolizer', im: 'Intermediate Metabolizer',
-      'poor metabolizer': 'Poor Metabolizer', poor: 'Poor Metabolizer', pm: 'Poor Metabolizer',
-      'rapid metabolizer': 'Rapid Metabolizer', rapid: 'Rapid Metabolizer', rm: 'Rapid Metabolizer',
-      'ultrarapid metabolizer': 'Ultrarapid Metabolizer', ultrarapid: 'Ultrarapid Metabolizer', um: 'Ultrarapid Metabolizer',
-      'ultra-rapid metabolizer': 'Ultrarapid Metabolizer',
+  const preservedGenotype = genotypeMissing ? '' : (rawGenotype || '').trim();
+  const preservedPhenotype = phenotypeMissing ? undefined : (rawPhenotype || '').trim();
+
+  // ---- 0. HLA Immune Hypersensitivity Markers (HLA-B*57:01, HLA-B*15:02, HLA-A*31:01) ----
+  if (geneRole === 'hla_immune_risk') {
+    const hla = classifyHlaObservation(rawPhenotype, rawGenotype);
+    return {
+      phenotype: hla.phenotype,
+      genotype: preservedGenotype,
+      reportedGenotype: preservedGenotype || undefined,
+      reportedPhenotype: preservedPhenotype,
+      alleleTableVersion: PGX_ALLELE_TABLE_METADATA.sources.HLA,
+      uncertaintyReason: hla.uncertaintyReason,
+      isTested: true,
+      isActionableVariant: hla.isActionableVariant,
+      geneRole,
     };
-    const reported = Object.prototype.hasOwnProperty.call(phenotypes, p) ? phenotypes[p] : undefined;
-    const genotypeMissing = !g || /^(unknown|n\/a|untested|nottested|unspecified|unspecifiedgenotype|notevaluated)$/.test(g);
-    const phenotypeMissing = !p || /^(unknown|n\/a|not tested|untested|unspecified)$/.test(p);
+  }
+
+  // ---- 1. CYP2C19: exact supported diplotypes only; no invented genotypes ----
+  if (cleanGene === 'CYP2C19') {
+    const g = (rawGenotype || '').toLowerCase().replace(/\s+/g, '');
+    const reported = preservedPhenotype ? parseReportedEnzymePhenotype(preservedPhenotype) : undefined;
     const alleles = g.split('/');
-    const noFunction = new Set(['*2', '*3', '*4', '*5', '*6', '*7', '*8']);
+    const normalAlleles = new Set(['*1', '*38']);
+    const noFunction = new Set(['*2', '*3', '*4', '*5', '*6', '*7', '*8', '*35']);
     let inferred: CanonicalPhenotype | undefined;
-    if (alleles.length === 2 && alleles.every(a => a === '*1' || a === '*17' || noFunction.has(a))) {
-      const loss = alleles.filter(a => noFunction.has(a)).length;
-      const increased = alleles.filter(a => a === '*17').length;
-      inferred = loss === 2 ? 'Poor Metabolizer' : loss === 1 ? 'Intermediate Metabolizer'
-        : increased === 2 ? 'Ultrarapid Metabolizer' : increased === 1 ? 'Rapid Metabolizer' : 'Normal Metabolizer';
+    let uncertaintyReason: string | undefined;
+    if (!genotypeMissing) {
+      if (alleles.length === 2 && alleles.every((a) => normalAlleles.has(a) || a === '*17' || noFunction.has(a))) {
+        const loss = alleles.filter((a) => noFunction.has(a)).length;
+        const increased = alleles.filter((a) => a === '*17').length;
+        inferred =
+          loss === 2
+            ? 'Poor Metabolizer'
+            : loss === 1
+              ? 'Intermediate Metabolizer'
+              : increased === 2
+                ? 'Ultrarapid Metabolizer'
+                : increased === 1
+                  ? 'Rapid Metabolizer'
+                  : 'Normal Metabolizer';
+      } else {
+        uncertaintyReason = `Unsupported or unrecognized CYP2C19 genotype "${preservedGenotype}" in verified CPIC/PharmVar allele table.`;
+      }
     }
+
+    if (reported && inferred && reported !== inferred) {
+      uncertaintyReason = `Reported CYP2C19 phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with genotype "${preservedGenotype}" (${inferred}).`;
+    } else if (!phenotypeMissing && !reported) {
+      uncertaintyReason = `Unrecognized CYP2C19 reported phenotype "${preservedPhenotype}".`;
+    }
+
     const phenotype: CanonicalPhenotype =
-      (!genotypeMissing && !inferred) || (!phenotypeMissing && !reported) ||
+      (!genotypeMissing && !inferred) ||
+      (!phenotypeMissing && !reported) ||
       (reported && inferred && reported !== inferred)
+        ? 'Indeterminate / Conflicting'
+        : inferred || reported || 'Indeterminate / Conflicting';
+
+    return {
+      phenotype,
+      genotype: preservedGenotype,
+      reportedGenotype: preservedGenotype || undefined,
+      reportedPhenotype: preservedPhenotype,
+      alleleTableVersion: PGX_ALLELE_TABLE_METADATA.sources.CYP2C19,
+      uncertaintyReason,
+      isTested: true,
+      isActionableVariant: phenotype !== 'Normal Metabolizer' && phenotype !== 'Indeterminate / Conflicting',
+      geneRole,
+    };
+  }
+
+  // ---- 2. Transporters: SLCO1B1 (OATP1B1) and ABCG2 (BCRP) ----
+  if (geneRole === 'hepatic_uptake_transporter') {
+    const isAbcg2 = cleanGene.includes('ABCG2');
+    const reported = preservedPhenotype ? parseReportedTransporterPhenotype(preservedPhenotype) : undefined;
+    const genoRes = !genotypeMissing
+      ? isAbcg2
+        ? classifyAbcg2Diplotype(preservedGenotype)
+        : classifySlco1b1Diplotype(preservedGenotype)
+      : {};
+    const inferred = genoRes.phenotype;
+    let uncertaintyReason = genoRes.uncertaintyReason;
+
+    if (reported && inferred && reported !== inferred) {
+      uncertaintyReason = `Reported ${cleanGene} phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with genotype "${preservedGenotype}" (${inferred}).`;
+    } else if (!phenotypeMissing && !reported) {
+      uncertaintyReason = `Unrecognized ${cleanGene} reported phenotype "${preservedPhenotype}".`;
+    }
+
+    const phenotype: CanonicalPhenotype =
+      (!genotypeMissing && !inferred) ||
+      (!phenotypeMissing && !reported) ||
+      (reported && inferred && reported !== inferred)
+        ? 'Indeterminate / Conflicting'
+        : inferred || reported || 'Indeterminate / Conflicting';
+
+    return {
+      phenotype,
+      genotype: preservedGenotype, // NEVER invent a diplotype!
+      reportedGenotype: preservedGenotype || undefined,
+      reportedPhenotype: preservedPhenotype,
+      alleleTableVersion: isAbcg2
+        ? PGX_ALLELE_TABLE_METADATA.sources.ABCG2
+        : PGX_ALLELE_TABLE_METADATA.sources.SLCO1B1,
+      uncertaintyReason,
+      isTested: true,
+      isActionableVariant: phenotype === 'Poor Function' || phenotype === 'Decreased Function',
+      geneRole,
+    };
+  }
+
+  // ---- 3. VKORC1 (Pharmacodynamic Target) ----
+  if (geneRole === 'pharmacodynamic_target') {
+    const reported = preservedPhenotype ? parseReportedVkorc1Phenotype(preservedPhenotype) : undefined;
+    const genoRes = !genotypeMissing ? classifyVkorc1Genotype(preservedGenotype) : {};
+    const inferred = genoRes.phenotype;
+    let uncertaintyReason = genoRes.uncertaintyReason;
+
+    if (reported && inferred && reported !== inferred) {
+      uncertaintyReason = `Reported VKORC1 phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with genotype "${preservedGenotype}" (${inferred}).`;
+    } else if (!phenotypeMissing && !reported) {
+      uncertaintyReason = `Unrecognized VKORC1 reported phenotype "${preservedPhenotype}".`;
+    }
+
+    const phenotype: CanonicalPhenotype =
+      (!genotypeMissing && !inferred) ||
+      (!phenotypeMissing && !reported) ||
+      (reported && inferred && reported !== inferred)
+        ? 'Indeterminate / Conflicting'
+        : inferred || reported || 'Indeterminate / Conflicting';
+
+    return {
+      phenotype,
+      genotype: preservedGenotype, // NEVER invent A/A, G/A, or G/G!
+      reportedGenotype: preservedGenotype || undefined,
+      reportedPhenotype: preservedPhenotype,
+      alleleTableVersion: PGX_ALLELE_TABLE_METADATA.sources.VKORC1,
+      uncertaintyReason,
+      isTested: true,
+      isActionableVariant: phenotype === 'High Sensitivity' || phenotype === 'Intermediate Sensitivity',
+      geneRole,
+    };
+  }
+
+  // ---- 4. Metabolic Enzymes (CYP2D6, CYP2C9, CYP2B6, DPYD, TPMT, NUDT15, CYP3A4, CYP3A5, CYP1A2) ----
+  const reported = preservedPhenotype ? parseReportedEnzymePhenotype(preservedPhenotype) : undefined;
+  let genoRes: { phenotype?: CanonicalPhenotype; uncertaintyReason?: string } = {};
+  let alleleTableVersion: string = PGX_ALLELE_TABLE_METADATA.version;
+
+  if (!genotypeMissing) {
+    if (cleanGene === 'CYP2D6') {
+      genoRes = classifyCyp2d6Diplotype(preservedGenotype);
+      alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.CYP2D6;
+    } else if (cleanGene === 'CYP2C9') {
+      genoRes = classifyCyp2c9Diplotype(preservedGenotype);
+      alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.CYP2C9;
+    } else if (cleanGene === 'CYP2B6') {
+      genoRes = classifyCyp2b6Diplotype(preservedGenotype);
+      alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.CYP2B6;
+    } else if (cleanGene === 'DPYD') {
+      genoRes = classifyDpydDiplotype(preservedGenotype);
+      alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.DPYD;
+    } else if (cleanGene === 'TPMT' || cleanGene === 'NUDT15') {
+      genoRes = classifyTpmtOrNudt15Diplotype(cleanGene, preservedGenotype);
+      alleleTableVersion =
+        cleanGene === 'TPMT'
+          ? PGX_ALLELE_TABLE_METADATA.sources.TPMT
+          : PGX_ALLELE_TABLE_METADATA.sources.NUDT15;
+    } else {
+      genoRes = classifyOtherCypDiplotype(cleanGene, preservedGenotype);
+    }
+  } else {
+    if (cleanGene === 'CYP2D6') alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.CYP2D6;
+    else if (cleanGene === 'CYP2C9') alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.CYP2C9;
+    else if (cleanGene === 'CYP2B6') alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.CYP2B6;
+    else if (cleanGene === 'DPYD') alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.DPYD;
+    else if (cleanGene === 'TPMT') alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.TPMT;
+    else if (cleanGene === 'NUDT15') alleleTableVersion = PGX_ALLELE_TABLE_METADATA.sources.NUDT15;
+  }
+
+  const inferred = genoRes.phenotype;
+  let uncertaintyReason = genoRes.uncertaintyReason;
+
+  if (reported && inferred && reported !== inferred) {
+    uncertaintyReason = `Reported ${cleanGene} phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with diplotype "${preservedGenotype}" (${inferred}).`;
+  } else if (!phenotypeMissing && !reported) {
+    uncertaintyReason = `Unrecognized ${cleanGene} reported phenotype "${preservedPhenotype}".`;
+  }
+
+  const phenotype: CanonicalPhenotype =
+    (!genotypeMissing && !inferred) ||
+    (!phenotypeMissing && !reported) ||
+    (reported && inferred && reported !== inferred)
       ? 'Indeterminate / Conflicting'
       : inferred || reported || 'Indeterminate / Conflicting';
-    return {
-      phenotype, genotype: genotypeMissing ? '' : (rawGenotype || '').trim(),
-      isTested: true, isActionableVariant: phenotype !== 'Normal Metabolizer' && phenotype !== 'Indeterminate / Conflicting',
-      geneRole,
-    };
-  }
-
-  // ---- 1. SLCO1B1 (Hepatic Uptake Transporter OATP1B1) ----
-  if (geneRole === 'hepatic_uptake_transporter') {
-    let phenotype: CanonicalPhenotype = 'Normal Function';
-    let isActionableVariant = false;
-
-    const isPoorGeno =
-      g.includes('*5/*5') ||
-      g.includes('*5/*15') ||
-      g.includes('*15/*5') ||
-      g.includes('*15/*15') ||
-      g.includes('*5/*17') ||
-      g.includes('*17/*5') ||
-      g.includes('*15/*17') ||
-      g.includes('*17/*15') ||
-      g.includes('*17/*17') ||
-      g === 'c/c' ||
-      g.includes('521c/c') ||
-      g.includes('c.521c/c');
-
-    const isDecreasedGeno =
-      !isPoorGeno &&
-      (g.includes('*1/*5') ||
-        g.includes('*5/*1') ||
-        g.includes('*1/*15') ||
-        g.includes('*15/*1') ||
-        g.includes('*1/*17') ||
-        g.includes('*17/*1') ||
-        g.includes('*1a/*5') ||
-        g.includes('*1b/*5') ||
-        g === 't/c' ||
-        g === 'c/t' ||
-        g.includes('521t>c') ||
-        g.includes('521t/c'));
-
-    const isIncreasedGeno = g.includes('*14/*14') || g.includes('*1/*14') || g.includes('*14/*1');
-    const isNormalGeno =
-      g.includes('*1/*1') || g.includes('*1a/*1a') || g.includes('*1b/*1b') || g === 't/t';
-
-    if (p.includes('poor') || p.includes('low function') || p.includes('no function') || p.includes('deficient')) {
-      phenotype = 'Poor Function';
-      isActionableVariant = true;
-    } else if (p.includes('decreased') || p.includes('reduced') || p.includes('intermediate')) {
-      phenotype = 'Decreased Function';
-      isActionableVariant = true;
-    } else if (p.includes('increased')) {
-      phenotype = 'Increased Function';
-      isActionableVariant = false;
-    } else if (p.includes('normal') || p.includes('extensive') || p.includes('wild')) {
-      phenotype = 'Normal Function';
-      isActionableVariant = false;
-    } else if (isPoorGeno) {
-      phenotype = 'Poor Function';
-      isActionableVariant = true;
-    } else if (isDecreasedGeno) {
-      phenotype = 'Decreased Function';
-      isActionableVariant = true;
-    } else if (isIncreasedGeno) {
-      phenotype = 'Increased Function';
-      isActionableVariant = false;
-    } else if (isNormalGeno) {
-      phenotype = 'Normal Function';
-      isActionableVariant = false;
-    }
-
-    const cleanGeno =
-      rawGenotype && rawGenotype.trim().length >= 2 && !/unspecified|unknown/i.test(rawGenotype)
-        ? rawGenotype.trim()
-        : phenotype === 'Poor Function'
-          ? '*5/*5'
-          : phenotype === 'Decreased Function'
-            ? '*1/*5'
-            : '*1/*1';
-
-    return {
-      phenotype,
-      genotype: cleanGeno,
-      isTested: true,
-      isActionableVariant,
-      geneRole,
-    };
-  }
-
-  // ---- 2. VKORC1 (Pharmacodynamic Target) ----
-  if (geneRole === 'pharmacodynamic_target') {
-    let phenotype: CanonicalPhenotype = 'Normal Sensitivity';
-    let isActionableVariant = false;
-    if (p.includes('high') || g.includes('a/a') || g === 'aa') {
-      phenotype = 'High Sensitivity';
-      isActionableVariant = true;
-    } else if (p.includes('intermediate') || p.includes('moderate') || g.includes('g/a') || g.includes('a/g')) {
-      phenotype = 'Intermediate Sensitivity';
-      isActionableVariant = true;
-    } else {
-      phenotype = 'Normal Sensitivity';
-      isActionableVariant = false;
-    }
-    return {
-      phenotype,
-      genotype:
-        (rawGenotype || '').trim() ||
-        (phenotype === 'High Sensitivity' ? 'A/A' : phenotype === 'Intermediate Sensitivity' ? 'G/A' : 'G/G'),
-      isTested: true,
-      isActionableVariant,
-      geneRole,
-    };
-  }
-
-  // ---- 3. Metabolic Enzymes ----
-  let phenotype: CanonicalPhenotype = 'Normal Metabolizer';
-  let isActionableVariant = false;
-
-  if (p.includes('ultrarapid') || p.includes('ultra-rapid') || p.includes('ultra rapid') || p === 'um') {
-    phenotype = 'Ultrarapid Metabolizer';
-    isActionableVariant = true;
-  } else if (
-    p.includes('poor') ||
-    p.includes('deficient') ||
-    p.includes('deficiency') ||
-    p.includes('non-functional') ||
-    p.includes('no-function') ||
-    p.includes('no function') ||
-    p.includes('loss of function') ||
-    p === 'pm'
-  ) {
-    phenotype = 'Poor Metabolizer';
-    isActionableVariant = true;
-  } else if (p.includes('intermediate') || p.includes('reduced') || p.includes('decreased') || p === 'im') {
-    phenotype = 'Intermediate Metabolizer';
-    isActionableVariant = true;
-  } else if (p.includes('rapid') || p === 'rm' || p.includes('increased')) {
-    phenotype = 'Rapid Metabolizer';
-    isActionableVariant = true;
-  } else if (
-    p.includes('normal') ||
-    p.includes('extensive') ||
-    p.includes('functional') ||
-    p.includes('wild-type') ||
-    p.includes('wild type') ||
-    p === 'nm' ||
-    p === 'em'
-  ) {
-    phenotype = 'Normal Metabolizer';
-    isActionableVariant = false;
-  } else {
-    if (cleanGene.includes('CYP2D6')) {
-      if (
-        /\*[12]x[n2-9]/i.test(g) ||
-        /\*1\/\*1x/i.test(g) ||
-        /\*1\/\*2x/i.test(g) ||
-        /\*2\/\*2x/i.test(g) ||
-        g.includes('duplication') ||
-        g.includes('x2') ||
-        g.includes('x3') ||
-        g.includes('xn')
-      ) {
-        phenotype = 'Ultrarapid Metabolizer';
-        isActionableVariant = true;
-      } else if (
-        g.includes('*4/*4') ||
-        g.includes('*3/*4') ||
-        g.includes('*4/*3') ||
-        g.includes('*4/*5') ||
-        g.includes('*5/*4') ||
-        g.includes('*5/*5') ||
-        g.includes('*4/*6') ||
-        g.includes('*6/*4') ||
-        g.includes('*3/*3') ||
-        g.includes('*6/*6')
-      ) {
-        phenotype = 'Poor Metabolizer';
-        isActionableVariant = true;
-      } else if (
-        g.includes('*1/*4') ||
-        g.includes('*4/*1') ||
-        g.includes('*1/*5') ||
-        g.includes('*2/*4') ||
-        g.includes('*1/*3') ||
-        g.includes('*1/*6') ||
-        g.includes('*4/*41') ||
-        g.includes('*1/*41') ||
-        g.includes('*4/*10') ||
-        g.includes('*10/*10') ||
-        g.includes('*41/*41') ||
-        g.includes('*4+*68')
-      ) {
-        phenotype = 'Intermediate Metabolizer';
-        isActionableVariant = true;
-      } else {
-        phenotype = 'Normal Metabolizer';
-        isActionableVariant = false;
-      }
-    } else if (cleanGene.includes('CYP2C9')) {
-      if (g.includes('*3/*3') || g.includes('*2/*3') || g.includes('*3/*2') || g.includes('*2/*2')) {
-        phenotype = 'Poor Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*1/*2') || g.includes('*2/*1') || g.includes('*1/*3') || g.includes('*3/*1')) {
-        phenotype = 'Intermediate Metabolizer';
-        isActionableVariant = true;
-      } else {
-        phenotype = 'Normal Metabolizer';
-        isActionableVariant = false;
-      }
-    } else if (cleanGene.includes('CYP2B6')) {
-      if (g.includes('*6/*6') || g.includes('*6/*18') || g.includes('*18/*18')) {
-        phenotype = 'Poor Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*1/*6') || g.includes('*6/*1') || g.includes('*1/*18')) {
-        phenotype = 'Intermediate Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*4/*4')) {
-        phenotype = 'Ultrarapid Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*1/*4')) {
-        phenotype = 'Rapid Metabolizer';
-        isActionableVariant = true;
-      } else {
-        phenotype = 'Normal Metabolizer';
-        isActionableVariant = false;
-      }
-    } else {
-      if (
-        g.includes('*2/*2') ||
-        g.includes('*3/*3') ||
-        g.includes('*4/*4') ||
-        g.includes('*2a') ||
-        g.includes('c.1905+1g>a')
-      ) {
-        phenotype = 'Poor Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*1/*2') || g.includes('*1/*3') || g.includes('*1/*22') || g.includes('*1/*3a')) {
-        phenotype = 'Intermediate Metabolizer';
-        isActionableVariant = true;
-      } else if (g.includes('*1f/*1f')) {
-        phenotype = 'Rapid Metabolizer';
-        isActionableVariant = true;
-      } else {
-        phenotype = 'Normal Metabolizer';
-        isActionableVariant = false;
-      }
-    }
-  }
-
-  let cleanGenotype = (rawGenotype || '').trim();
-  if (
-    !cleanGenotype ||
-    /^(and|gene|unspecified|unknown|reference|cyp|not\s*evaluated|unspecified\s*genotype)$/i.test(cleanGenotype) ||
-    cleanGenotype.length < 2
-  ) {
-    if (phenotype === 'Poor Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6')
-        ? '*4/*4'
-        : cleanGene.includes('CYP3A5')
-          ? '*3/*3'
-          : cleanGene.includes('DPYD')
-            ? '*2A/*2A'
-            : cleanGene.includes('CYP2B6')
-              ? '*6/*6'
-              : '*2/*2';
-    } else if (phenotype === 'Intermediate Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6')
-        ? '*1/*4'
-        : cleanGene.includes('CYP2B6')
-          ? '*1/*6'
-          : cleanGene.includes('CYP3A4')
-            ? '*1/*22'
-            : cleanGene.includes('TPMT')
-              ? '*1/*3A'
-              : '*1/*2';
-    } else if (phenotype === 'Rapid Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP1A2') ? '*1F/*1F' : '*1/*17';
-    } else if (phenotype === 'Ultrarapid Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6') ? '*1/*1xN' : '*17/*17';
-    } else {
-      cleanGenotype = '*1/*1';
-    }
-  }
 
   return {
     phenotype,
-    genotype: cleanGenotype,
+    genotype: preservedGenotype, // NEVER invent a diplotype!
+    reportedGenotype: preservedGenotype || undefined,
+    reportedPhenotype: preservedPhenotype,
+    alleleTableVersion,
+    uncertaintyReason,
     isTested: true,
-    isActionableVariant,
+    isActionableVariant:
+      phenotype !== 'Normal Metabolizer' &&
+      phenotype !== 'Indeterminate / Conflicting' &&
+      phenotype !== 'Not Tested',
     geneRole,
   };
 }
@@ -652,13 +1129,27 @@ export function resolveGeneStatusWithConflictDetection(
   const cleanGene = (gene || '').toUpperCase().replace(/\s+/g, '');
   const geneRole = getGeneFunctionalRole(cleanGene);
 
-  const validObs: { phenotype: CanonicalPhenotype; genotype: string; source: string; isActionable: boolean }[] = [];
+  const validObs: {
+    phenotype: CanonicalPhenotype;
+    genotype: string;
+    reportedPhenotype?: string;
+    reportedGenotype?: string;
+    alleleTableVersion?: string;
+    uncertaintyReason?: string;
+    source: string;
+    isActionable: boolean;
+  }[] = [];
+
   for (const obs of observations) {
     const resolved = resolveCanonicalGenePhenotype(cleanGene, obs.reportedPhenotype, obs.reportedGenotype);
     if (!resolved.isTested) continue;
     validObs.push({
       phenotype: resolved.phenotype,
       genotype: resolved.genotype,
+      reportedPhenotype: resolved.reportedPhenotype,
+      reportedGenotype: resolved.reportedGenotype,
+      alleleTableVersion: resolved.alleleTableVersion,
+      uncertaintyReason: resolved.uncertaintyReason,
       source: (obs.source || 'Uploaded Genetic Report').trim(),
       isActionable: resolved.isActionableVariant,
     });
@@ -679,34 +1170,67 @@ export function resolveGeneStatusWithConflictDetection(
   }
 
   const distinctPhenotypes = new Set(validObs.map((o) => o.phenotype));
-  if (distinctPhenotypes.size > 1 || distinctPhenotypes.has('Indeterminate / Conflicting')) {
+  const distinctNonEmptyGenotypes = new Set(
+    validObs.map((o) => o.genotype.toLowerCase().replace(/\s+/g, '')).filter(Boolean)
+  );
+  const hasIndeterminate = distinctPhenotypes.has('Indeterminate / Conflicting');
+
+  if (distinctPhenotypes.size > 1 || hasIndeterminate) {
     const summaryParts = validObs.map(
-      (o) => `${o.source}: ${o.phenotype}${o.genotype ? ` (${o.genotype})` : ''}`
+      (o) =>
+        `${o.source}: ${o.phenotype}${o.genotype ? ` (${o.genotype})` : ''}${o.uncertaintyReason ? ` [${o.uncertaintyReason}]` : ''}`
     );
+    const firstReason = validObs.find((o) => o.uncertaintyReason)?.uncertaintyReason;
     return {
       gene: cleanGene,
       geneRole,
       phenotype: 'Indeterminate / Conflicting',
-      genotype: validObs.map((o) => o.genotype).filter(Boolean).join(' vs. '),
+      genotype: Array.from(new Set(validObs.map((o) => o.genotype).filter(Boolean))).join(' vs. '),
+      reportedGenotype: validObs.map((o) => o.reportedGenotype).filter(Boolean).join(' vs. ') || undefined,
+      reportedPhenotype: validObs.map((o) => o.reportedPhenotype).filter(Boolean).join(' vs. ') || undefined,
+      alleleTableVersion: validObs[0]?.alleleTableVersion,
       isTested: true,
       isActionableVariant: false,
       hasConflict: true,
-      conflictSummary: `Unresolved or conflicting ${cleanGene} results detected (${summaryParts.join(' vs. ')}). Clinical laboratory verification is required before acting on ${cleanGene} dosing guidance.`,
-      observations: validObs.map(({ phenotype, genotype, source }) => ({ phenotype, genotype, source })),
-      source: 'Conflicting Laboratory Reports',
+      uncertaintyReason: firstReason,
+      conflictSummary:
+        firstReason ||
+        `Unresolved or conflicting ${cleanGene} results detected (${summaryParts.join(' vs. ')}). Clinical laboratory verification is required before acting on ${cleanGene} dosing guidance.`,
+      observations: validObs.map(({ phenotype, genotype, reportedPhenotype, reportedGenotype, source }) => ({
+        phenotype,
+        genotype,
+        reportedPhenotype,
+        reportedGenotype,
+        source,
+      })),
+      source: hasIndeterminate && validObs.length === 1 ? validObs[0].source : 'Conflicting Laboratory Reports',
     };
   }
 
   const primary = validObs[0];
+  const mergedGenotype = primary.genotype || validObs.find((o) => o.genotype)?.genotype || '';
   return {
     gene: cleanGene,
     geneRole,
     phenotype: primary.phenotype,
-    genotype: primary.genotype,
+    genotype: mergedGenotype,
+    reportedGenotype: primary.reportedGenotype || validObs.find((o) => o.reportedGenotype)?.reportedGenotype,
+    reportedPhenotype: primary.reportedPhenotype || validObs.find((o) => o.reportedPhenotype)?.reportedPhenotype,
+    alleleTableVersion: primary.alleleTableVersion,
     isTested: true,
     isActionableVariant: primary.isActionable,
     hasConflict: false,
-    observations: validObs.map(({ phenotype, genotype, source }) => ({ phenotype, genotype, source })),
+    conflictSummary:
+      distinctNonEmptyGenotypes.size > 1
+        ? `Multiple diplotype strings (${Array.from(distinctNonEmptyGenotypes).join(', ')}) resolved to ${primary.phenotype}.`
+        : undefined,
+    observations: validObs.map(({ phenotype, genotype, reportedPhenotype, reportedGenotype, source }) => ({
+      phenotype,
+      genotype,
+      reportedPhenotype,
+      reportedGenotype,
+      source,
+    })),
     source: primary.source,
   };
 }
@@ -738,6 +1262,7 @@ export function getPharmacogeneForMedication(
 ): {
   genericKey: string;
   primaryGene: string;
+  secondaryGenes?: string[];
   drugRole: DrugPharmacologyRole;
   guidelineCitation: string;
   guidelineVersion: string;
@@ -841,10 +1366,23 @@ export function getPharmacogeneForMedication(
         guidelineUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-statins/',
         fdaLabelReference: 'FDA Lipitor (atorvastatin) Prescribing Information & CPIC 2022 Statin Guidelines',
       };
+    case 'rosuvastatin':
+      return {
+        genericKey,
+        primaryGene: 'ABCG2',
+        secondaryGenes: ['SLCO1B1'],
+        drugRole: 'transporter_substrate',
+        guidelineCitation:
+          'CPIC Guideline for SLCO1B1, ABCG2, and CYP2C9 and Statin-Associated Musculoskeletal Symptoms (Cooper-DeHoff et al., Clin Pharmacol Ther. 2022;111(5):1007-1021)',
+        guidelineVersion: 'CPIC 2022 Update',
+        guidelineUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-statins/',
+        fdaLabelReference: 'FDA Crestor (rosuvastatin) Prescribing Information & CPIC 2022 Statin Guideline',
+      };
     case 'warfarin':
       return {
         genericKey,
         primaryGene: 'CYP2C9',
+        secondaryGenes: ['VKORC1'],
         drugRole: 'active_parent_drug',
         guidelineCitation:
           'CPIC Guideline for Pharmacogenetics-Guided Warfarin Dosing: 2017 Update (Johnson et al., Clin Pharmacol Ther. 2017;102(3):397-404)',
@@ -864,8 +1402,12 @@ export function getPharmacogeneForMedication(
         primaryGene: 'CYP2D6',
         drugRole: genericKey === 'venlafaxine' || genericKey === 'fluoxetine' ? 'active_parent_with_active_metabolite' : 'active_parent_drug',
         guidelineCitation:
-          'CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Antidepressant / Psychiatric Therapy (Bousman et al., 2023; Brown et al., 2019)',
-        guidelineVersion: 'CPIC 2023 Update',
+          genericKey === 'atomoxetine'
+            ? 'CPIC Guideline for CYP2D6 and Atomoxetine Therapy (Brown et al., Clin Pharmacol Ther. 2019;106(1):94-102)'
+            : genericKey === 'nortriptyline'
+              ? 'CPIC Guideline for CYP2D6 and CYP2C19 Genotypes and Dosing of Tricyclic Antidepressants (Hicks et al., Clin Pharmacol Ther. 2017;102(1):37-44)'
+              : 'CPIC Guideline for CYP2D6, CYP2C19, CYP2B6, SLC6A4, and HTR2A Genotypes and Serotonin Reuptake Inhibitor Antidepressants (Bousman et al., Clin Pharmacol Ther. 2023;114(1):51-68)',
+        guidelineVersion: genericKey === 'atomoxetine' ? 'CPIC 2019' : genericKey === 'nortriptyline' ? 'CPIC 2016 Update' : 'CPIC 2023 Update',
         guidelineUrl: 'https://cpicpgx.org/guidelines/cpic-guideline-for-ssri-and-snri-antidepressants/',
         fdaLabelReference: 'FDA Prescribing Information & FDA Table of Pharmacogenetic Associations',
       };
@@ -875,11 +1417,11 @@ export function getPharmacogeneForMedication(
         primaryGene: 'CYP2B6',
         drugRole: 'active_parent_with_active_metabolite',
         guidelineCitation:
-          'PharmGKB Clinical Annotation for CYP2B6 and Bupropion (PA448687); FDA Prescribing Information (CYP2B6 metabolism & potent CYP2D6 inhibition)',
-        guidelineVersion: 'PharmGKB / FDA Labeling',
-        guidelineUrl: 'https://www.pharmgkb.org/chemical/PA448687',
+          'PharmGKB/ClinPGx Clinical Annotation for CYP2B6 and Bupropion (PA448687; PK association only — no CPIC prescribing guideline)',
+        guidelineVersion: 'PharmGKB/ClinPGx PK Association (No CPIC Guideline)',
+        guidelineUrl: 'https://www.clinpgx.org/',
         fdaLabelReference:
-          'FDA Wellbutrin (bupropion) Prescribing Information — Clinical Pharmacology & Section 7 Drug Interactions (CYP2D6 Inhibition)',
+          'FDA Wellbutrin (bupropion) Prescribing Information — Clinical Pharmacology (CYP2B6 metabolism to active hydroxybupropion) & Section 7 Drug Interactions (Strong CYP2D6 Inhibition)',
       };
     case 'capecitabine':
     case 'fluorouracil':
@@ -898,6 +1440,7 @@ export function getPharmacogeneForMedication(
       return {
         genericKey,
         primaryGene: 'TPMT',
+        secondaryGenes: ['NUDT15'],
         drugRole: 'prodrug',
         guidelineCitation:
           'CPIC Guideline for Thiopurines and TPMT and NUDT15 (Relling et al., Clin Pharmacol Ther. 2019;105(5):1095-1105)',
@@ -906,27 +1449,150 @@ export function getPharmacogeneForMedication(
         fdaLabelReference:
           'FDA Imuran (azathioprine) / Purinethol (mercaptopurine) Prescribing Information — Warnings and Precautions',
       };
+    case 'abacavir':
+      return {
+        genericKey,
+        primaryGene: 'HLA-B',
+        drugRole: 'immune_hypersensitivity',
+        guidelineCitation:
+          'CPIC Guideline for HLA-B Genotype and Abacavir Dosing: 2014 Update (Martin et al., Clin Pharmacol Ther. 2014;95(5):499-500)',
+        guidelineVersion: 'CPIC 2014 Update',
+        guidelineUrl: 'https://cpicpgx.org/guidelines/guideline-for-abacavir-and-hla-b/',
+        fdaLabelReference:
+          'FDA Ziagen (abacavir) Prescribing Information — Boxed Warning & Section 4 Contraindications (HLA-B*57:01 Hypersensitivity)',
+      };
+    case 'carbamazepine':
+      return {
+        genericKey,
+        primaryGene: 'HLA-B',
+        secondaryGenes: ['HLA-A'],
+        drugRole: 'immune_hypersensitivity',
+        guidelineCitation:
+          'CPIC Guideline for HLA Genotype and Use of Carbamazepine and Oxcarbazepine: 2017 Update (Phillips et al., Clin Pharmacol Ther. 2018;103(4):574-581)',
+        guidelineVersion: 'CPIC 2017 Update',
+        guidelineUrl: 'https://cpicpgx.org/guidelines/guideline-for-carbamazepine-and-hla-b/',
+        fdaLabelReference:
+          'FDA Tegretol (carbamazepine) Prescribing Information — Boxed Warning (HLA-B*15:02 Serious Dermatologic Reactions SJS/TEN)',
+      };
     default:
       return null;
   }
 }
 
+function buildClinicalContextNotes(
+  genericKey: string,
+  clinicalContext?: ClinicalContextVariables
+): string[] {
+  if (!clinicalContext) return [];
+  const notes: string[] = [];
+  const doseText = (clinicalContext.dose || '').trim();
+  const mgMatch = doseText.match(/(\d+(?:\.\d+)?)\s*mg/i);
+  const doseMg = mgMatch ? parseFloat(mgMatch[1]) : null;
+
+  if (clinicalContext.medicationStatus === 'historical') {
+    notes.push('Documented as a historical / prior medication rather than active therapy — confirm current status before clinical action.');
+  }
+  if (genericKey === 'simvastatin' && doseMg !== null && doseMg >= 80) {
+    notes.push(`Confirmed dose (${doseText}) triggers the FDA Zocor Dosage Restriction against initiating 80 mg/day due to elevated myopathy/rhabdomyolysis risk (not an FDA Boxed Warning).`);
+  } else if (genericKey === 'simvastatin' && doseMg !== null && doseMg > 20) {
+    notes.push(`Confirmed dose (${doseText}) exceeds 20 mg/day; review SLCO1B1 transporter guidance and CYP3A4 inhibitors.`);
+  }
+  if (genericKey === 'citalopram' && ((doseMg !== null && doseMg > 20) || (clinicalContext.patientAge !== undefined && clinicalContext.patientAge > 60))) {
+    notes.push('FDA Celexa labeling restricts maximum citalopram dose to 20 mg/day in patients >60 years old, hepatic impairment, or CYP2C19 poor metabolizers due to QTc prolongation.');
+  }
+  if (clinicalContext.hepaticImpairment) {
+    notes.push('Confirmed hepatic impairment may further alter hepatic drug clearance independently of inherited genotype.');
+  }
+  if (clinicalContext.renalImpairment) {
+    notes.push('Confirmed renal impairment requires renal dosing verification independently of CYP/transporter genotype.');
+  }
+  if (clinicalContext.allergies && clinicalContext.allergies.toLowerCase().includes(genericKey)) {
+    notes.push(`Patient allergy record mentions "${genericKey}" — verify documented allergy or hypersensitivity history immediately.`);
+  }
+  if (clinicalContext.priorAdverseReactions && clinicalContext.priorAdverseReactions.toLowerCase().includes(genericKey)) {
+    notes.push(`Prior adverse reaction documented in clinical record involving ${genericKey} — evaluate tolerability history with prescriber.`);
+  }
+  return notes;
+}
+
 export function evaluateDrugSpecificPgx(
   medicationName: string,
   genericName: string | undefined,
-  geneStatuses: Record<string, ResolvedGeneStatus>
+  geneStatuses: Record<string, ResolvedGeneStatus>,
+  clinicalContext?: ClinicalContextVariables
 ): ClinicalPgxEvaluation | null {
   const target = getPharmacogeneForMedication(medicationName, genericName);
   if (!target) return null;
 
-  const { genericKey, primaryGene, drugRole, guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference } =
-    target;
+  const {
+    genericKey,
+    primaryGene,
+    secondaryGenes = [],
+    drugRole,
+    guidelineCitation,
+    guidelineVersion,
+    guidelineUrl,
+    fdaLabelReference,
+  } = target;
   const geneRole = getGeneFunctionalRole(primaryGene);
   const status = geneStatuses[primaryGene];
+  const contextNotes = buildClinicalContextNotes(genericKey, clinicalContext);
+  const withContext = (ev: ClinicalPgxEvaluation): ClinicalPgxEvaluation => ({
+    ...ev,
+    clinicalContextNotes: contextNotes.length > 0 ? contextNotes : ev.clinicalContextNotes,
+    limitations:
+      ev.limitations ||
+      'Genotype-based screening covers specific curated alleles only; unassayed rare variants, organ function, co-medications, and adherence also govern clinical response.',
+  });
 
-  // 1. Untested gene / missing DNA data
-  if (!status || !status.isTested || status.phenotype === 'Not Tested') {
-    return {
+  // Collect secondary gene statuses when multi-gene guidance applies
+  const secondaryStatusList = secondaryGenes
+    .map((sg) => geneStatuses[sg])
+    .filter((s): s is ResolvedGeneStatus => Boolean(s));
+
+  // If ANY required gene (primary or secondary) has conflicting/indeterminate results, withhold automated actionable guidance
+  const conflictedSecondary = secondaryStatusList.find(
+    (s) => s.hasConflict || s.phenotype === 'Indeterminate / Conflicting'
+  );
+
+  // Special multi-gene check: if primary is untested, check whether an actionable secondary gene IS tested (e.g., VKORC1 tested for warfarin, NUDT15 tested for azathioprine, SLCO1B1 tested for rosuvastatin, HLA-A*31:01 tested for carbamazepine)
+  const testedSecondary = secondaryStatusList.filter(
+    (s) => s.isTested && s.phenotype !== 'Not Tested' && !s.hasConflict && s.phenotype !== 'Indeterminate / Conflicting'
+  );
+
+  // 1. Untested primary gene (when no tested secondary gene provides authoritative guidance)
+  if ((!status || !status.isTested || status.phenotype === 'Not Tested') && testedSecondary.length === 0) {
+    if (conflictedSecondary) {
+      return withContext({
+        medicationName,
+        genericKey,
+        gene: conflictedSecondary.gene,
+        geneRole: conflictedSecondary.geneRole,
+        drugRole,
+        phenotype: 'Indeterminate / Conflicting',
+        genotype: conflictedSecondary.genotype,
+        isTested: true,
+        hasConflict: true,
+        isActionable: false,
+        isAbsoluteContraindication: false,
+        clinicalActionTier: 'conflicting_results',
+        pharmacokineticDirection: 'unknown_or_conflicting',
+        badgeLabel: `Conflicting ${conflictedSecondary.gene} Results`,
+        headline: `Conflicting or indeterminate ${conflictedSecondary.gene} laboratory results prevent automated guidance for ${medicationName}.`,
+        mechanismSummary: conflictedSecondary.conflictSummary || `Inconsistent or unsupported ${conflictedSecondary.gene} results.`,
+        clinicalImplications: 'Automated dosing or avoidance recommendations are withheld until laboratory confirmation.',
+        prescribingGuidance: 'Verify the original clinical pharmacogenomics lab report with your physician or pharmacist.',
+        patientQuestion: `My uploaded records list conflicting or indeterminate ${conflictedSecondary.gene} results — how should we verify this before adjusting ${medicationName}?`,
+        cpicLevel: 'Verification Required (Indeterminate / Conflicting Data)',
+        guidelineCitation,
+        guidelineVersion,
+        guidelineUrl,
+        fdaLabelReference,
+        conflictDetails: conflictedSecondary.conflictSummary,
+        evidenceCategory: 'untested_or_conflicting',
+      });
+    }
+    return withContext({
       medicationName,
       genericKey,
       gene: primaryGene,
@@ -944,59 +1610,75 @@ export function evaluateDrugSpecificPgx(
       headline: `${primaryGene} genetic status has not been documented for ${medicationName}.`,
       mechanismSummary:
         geneRole === 'hepatic_uptake_transporter'
-          ? `${medicationName} relies on the ${primaryGene} (OATP1B1) hepatic uptake transporter, which is not yet tested in the uploaded records.`
+          ? `${medicationName} relies on the ${primaryGene} transporter, which is not yet tested in the uploaded records.`
           : genericKey === 'fluoxetine'
             ? 'CYP2D6 status is not documented. CPIC 2023 does not recommend genotype-based fluoxetine dosing.'
-            : `${medicationName} has established CPIC pharmacogenomic guidance for ${primaryGene}, which is not yet tested in the uploaded records.`,
+            : genericKey === 'bupropion'
+              ? 'CYP2B6 status is not documented. No CPIC genotype-based prescribing recommendation exists for bupropion.'
+              : `${medicationName} has established CPIC/FDA pharmacogenomic guidance for ${primaryGene}${secondaryGenes.length ? ` (and ${secondaryGenes.join(', ')})` : ''}, which is not yet tested in the uploaded records.`,
       clinicalImplications:
-        'Without a verified genetic test result for this gene, pharmacogenomic dose adjustments cannot be determined. Standard prescribing information applies unless clinical testing is ordered.',
+        'Without a verified genetic test result for this gene, pharmacogenomic dose adjustments cannot be determined. Untested genes are never assumed to be normal.',
       prescribingGuidance: `Consider discussing whether clinical ${primaryGene} genotyping is appropriate with your prescriber or pharmacist.`,
       patientQuestion: `Would a clinical ${primaryGene} pharmacogenomic test help inform my ${medicationName} therapy?`,
-      cpicLevel: genericKey === 'fluoxetine' ? 'CPIC Level C · No Recommendation' : 'CPIC Level A (Gene Not Tested)',
+      cpicLevel:
+        genericKey === 'fluoxetine'
+          ? 'CPIC Level C · No Recommendation'
+          : genericKey === 'bupropion'
+            ? 'PharmGKB PK Association Only (No CPIC Guideline)'
+            : 'CPIC Level A (Gene Not Tested)',
       guidelineCitation,
       guidelineVersion,
       guidelineUrl,
       fdaLabelReference,
-    };
+      evidenceCategory: 'untested_or_conflicting',
+    });
   }
 
-  // 2. Conflicting lab results for this gene
-  if (status.hasConflict || status.phenotype === 'Indeterminate / Conflicting') {
-    return {
+  // 2. Conflicting or indeterminate primary or secondary gene results
+  if (
+    (status && (status.hasConflict || status.phenotype === 'Indeterminate / Conflicting')) ||
+    conflictedSecondary
+  ) {
+    const conflictSource =
+      status && (status.hasConflict || status.phenotype === 'Indeterminate / Conflicting')
+        ? status
+        : conflictedSecondary!;
+    return withContext({
       medicationName,
       genericKey,
-      gene: primaryGene,
-      geneRole,
+      gene: conflictSource.gene,
+      geneRole: conflictSource.geneRole,
       drugRole,
       phenotype: 'Indeterminate / Conflicting',
-      genotype: status.genotype,
+      genotype: conflictSource.genotype,
       isTested: true,
       hasConflict: true,
       isActionable: false,
       isAbsoluteContraindication: false,
       clinicalActionTier: 'conflicting_results',
       pharmacokineticDirection: 'unknown_or_conflicting',
-      badgeLabel: `Conflicting ${primaryGene} Results`,
-      headline: `Conflicting ${primaryGene} laboratory results prevent automated pharmacogenomic dosing guidance for ${medicationName}.`,
+      badgeLabel: `Indeterminate / Conflicting ${conflictSource.gene} Results`,
+      headline: `Indeterminate or conflicting ${conflictSource.gene} laboratory results prevent automated pharmacogenomic dosing guidance for ${medicationName}.`,
       mechanismSummary:
-        status.conflictSummary ||
-        `Multiple uploaded records report inconsistent ${primaryGene} phenotypes (${status.genotype}).`,
+        conflictSource.conflictSummary ||
+        `Uploaded records report inconsistent, unsupported, or ambiguous ${conflictSource.gene} results (${conflictSource.genotype}).`,
       clinicalImplications:
-        'Because different records report conflicting phenotypes for the same gene, automated dosing or avoidance recommendations are withheld until the authoritative CLIA/CAP laboratory report is confirmed.',
+        'Because the genetic result is conflicting, unverified, or has unresolved allele/copy-number ambiguity, automated dosing or avoidance recommendations are withheld until the authoritative CLIA/CAP laboratory report is confirmed.',
       prescribingGuidance:
         'Verify the original clinical pharmacogenomics lab report with your physician or pharmacist before making any medication or dose changes.',
-      patientQuestion: `My uploaded records list conflicting ${primaryGene} results — which clinical lab result should guide my ${medicationName} prescription?`,
-      cpicLevel: 'Verification Required (Conflicting Data)',
+      patientQuestion: `My uploaded records list conflicting or indeterminate ${conflictSource.gene} results — which clinical lab result should guide my ${medicationName} prescription?`,
+      cpicLevel: 'Verification Required (Indeterminate / Conflicting Data)',
       guidelineCitation,
       guidelineVersion,
       guidelineUrl,
       fdaLabelReference,
-      conflictDetails: status.conflictSummary,
-    };
+      conflictDetails: conflictSource.conflictSummary,
+      evidenceCategory: 'untested_or_conflicting',
+    });
   }
 
-  const pheno = status.phenotype;
-  const genoDisplay = status.genotype ? ` (${status.genotype})` : '';
+  const pheno: CanonicalPhenotype = status?.phenotype ?? 'Not Tested';
+  const genoDisplay = status?.genotype ? ` (${status.genotype})` : '';
 
   // =========================================================================
   // RULE SET 1: ESCITALOPRAM + CYP2C19 (Active Parent Drug)
@@ -1544,44 +2226,229 @@ export function evaluateDrugSpecificPgx(
     }
   }
 
-  if (genericKey === 'warfarin' && (pheno === 'Poor Metabolizer' || pheno === 'Intermediate Metabolizer')) {
-    return {
-      medicationName, genericKey, gene: 'CYP2C9', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
-      isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
-      clinicalActionTier: 'dose_adjustment_or_alternative', pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
-      badgeLabel: `CYP2C9 ${pheno} · Lower Dose Requirement`,
-      headline: `CYP2C9 ${pheno.toLowerCase()} reduces S-warfarin clearance, increasing bleeding risk if given standard doses.`,
-      mechanismSummary: `S-warfarin (the more potent enantiomer) is cleared primarily by CYP2C9. ${pheno} status${genoDisplay} slows clearance and prolongs INR response.`,
-      clinicalImplications: 'Higher bleeding risk and supratherapeutic INR at standard initiation doses.',
-      prescribingGuidance: 'Per CPIC 2017 Warfarin Guideline and FDA Pharmacogenomics Dosing Table: initiate at a reduced warfarin dose calculated using CYP2C9/VKORC1 dosing algorithms and monitor INR closely.',
-      patientQuestion: 'Should my warfarin starting or maintenance dose be guided by my CYP2C9 result and frequent INR monitoring?',
-      cpicLevel: 'CPIC Level A · Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
-    };
+  // =========================================================================
+  // MULTI-GENE RULE SET: WARFARIN + CYP2C9 & VKORC1 (CPIC 2017)
+  // =========================================================================
+  if (genericKey === 'warfarin') {
+    const vkorc1 = geneStatuses['VKORC1'];
+    const vkorc1Tested = Boolean(vkorc1 && vkorc1.isTested && vkorc1.phenotype !== 'Not Tested');
+    const vkorc1Actionable = Boolean(
+      vkorc1Tested && (vkorc1.phenotype === 'High Sensitivity' || vkorc1.phenotype === 'Intermediate Sensitivity')
+    );
+    const cyp2c9Actionable = pheno === 'Poor Metabolizer' || pheno === 'Intermediate Metabolizer';
+    const secondary: SecondaryGeneFinding[] = vkorc1Tested
+      ? [
+          {
+            gene: 'VKORC1',
+            geneRole: 'pharmacodynamic_target',
+            phenotype: vkorc1.phenotype,
+            genotype: vkorc1.genotype,
+            note:
+              vkorc1.phenotype === 'High Sensitivity'
+                ? 'VKORC1 High Sensitivity markedly lowers required warfarin maintenance dose.'
+                : vkorc1.phenotype === 'Intermediate Sensitivity'
+                  ? 'VKORC1 Intermediate Sensitivity modestly lowers required warfarin maintenance dose.'
+                  : 'VKORC1 Normal Sensitivity supports standard pharmacodynamic warfarin sensitivity.',
+          },
+        ]
+      : [];
+
+    if (cyp2c9Actionable || vkorc1Actionable) {
+      const genesCombined = vkorc1Actionable && cyp2c9Actionable ? 'CYP2C9 + VKORC1' : cyp2c9Actionable ? 'CYP2C9' : 'VKORC1';
+      const primaryPheno = cyp2c9Actionable ? pheno : vkorc1!.phenotype;
+      const primaryGeno = cyp2c9Actionable ? status?.genotype || '' : vkorc1!.genotype;
+      return withContext({
+        medicationName,
+        genericKey,
+        gene: genesCombined,
+        geneRole: cyp2c9Actionable ? 'metabolic_enzyme' : 'pharmacodynamic_target',
+        drugRole,
+        phenotype: primaryPheno,
+        genotype: primaryGeno,
+        isTested: true,
+        hasConflict: false,
+        isActionable: true,
+        isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative',
+        pharmacokineticDirection: cyp2c9Actionable
+          ? 'increased_exposure_adverse_effect_concern'
+          : 'increased_pharmacodynamic_sensitivity',
+        badgeLabel: `${genesCombined} · Lower Warfarin Dose Requirement`,
+        headline: `${genesCombined} genetic profile indicates increased warfarin sensitivity and lower maintenance dose requirement.`,
+        mechanismSummary: `${
+          cyp2c9Actionable
+            ? `S-warfarin (the more potent enantiomer) is cleared primarily by CYP2C9; ${pheno}${genoDisplay} slows clearance and prolongs INR response. `
+            : ''
+        }${
+          vkorc1Actionable
+            ? `VKORC1 encodes the vitamin K epoxide reductase pharmacodynamic target; ${vkorc1!.phenotype}${vkorc1!.genotype ? ` (${vkorc1!.genotype})` : ''} increases anticoagulant sensitivity to warfarin.`
+            : ''
+        }`.trim(),
+        clinicalImplications: 'Higher bleeding risk and supratherapeutic INR if standard initiation doses are used without genotype-informed adjustment.',
+        prescribingGuidance:
+          'Per CPIC 2017 Warfarin Guideline (Strong recommendation) and FDA Pharmacogenomics Dosing Table: calculate initiation dose using a validated CYP2C9 + VKORC1 clinical algorithm (e.g., IWPC or Gage) and monitor INR closely.',
+        patientQuestion: 'Should my warfarin starting or maintenance dose be guided by my CYP2C9/VKORC1 results and closer INR monitoring?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation (Multi-Gene)',
+        guidelineCitation,
+        guidelineVersion,
+        guidelineUrl,
+        fdaLabelReference,
+        secondaryGenes: secondary,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+
+    return withContext({
+      medicationName,
+      genericKey,
+      gene: 'CYP2C9',
+      geneRole: 'metabolic_enzyme',
+      drugRole,
+      phenotype: pheno,
+      genotype: status?.genotype || '',
+      isTested: true,
+      hasConflict: false,
+      isActionable: false,
+      isAbsoluteContraindication: false,
+      clinicalActionTier: 'standard_use',
+      pharmacokineticDirection: 'normal_expected_exposure',
+      badgeLabel: 'CYP2C9 Normal Metabolizer · Standard Dosing',
+      headline: 'Standard CYP2C9 warfarin metabolism expected; monitor INR per standard clinical protocol.',
+      mechanismSummary: `CYP2C9 ${pheno}${genoDisplay} supports expected S-warfarin clearance.${vkorc1Tested ? ` VKORC1 status is ${vkorc1!.phenotype}.` : ' Note: VKORC1 pharmacodynamic sensitivity was not tested.'}`,
+      clinicalImplications: 'No CYP2C9/VKORC1 dose reduction identified within tested genes; INR monitoring and dietary/drug interaction checks remain essential.',
+      prescribingGuidance: 'Follow standard FDA label-recommended warfarin initiation and INR monitoring.',
+      patientQuestion: 'Are there any co-prescribed interacting medications (such as NSAIDs or antibiotics) that could affect my INR?',
+      cpicLevel: 'CPIC Level A · Standard Dosing Control',
+      guidelineCitation,
+      guidelineVersion,
+      guidelineUrl,
+      fdaLabelReference,
+      secondaryGenes: secondary,
+      evidenceCategory: 'cpic_guideline',
+    });
   }
 
-  if (genericKey === 'atorvastatin' && (pheno === 'Poor Function' || pheno === 'Decreased Function')) {
-    return {
+  // =========================================================================
+  // MULTI-GENE RULE SET: ROSUVASTATIN + ABCG2 & SLCO1B1 (CPIC 2022)
+  // =========================================================================
+  if (genericKey === 'rosuvastatin') {
+    const slco = geneStatuses['SLCO1B1'];
+    const abcg2Tested = Boolean(status && status.isTested && status.phenotype !== 'Not Tested');
+    const slcoTested = Boolean(slco && slco.isTested && slco.phenotype !== 'Not Tested');
+    const abcg2Poor = abcg2Tested && status!.phenotype === 'Poor Function';
+    const slcoPoor = slcoTested && slco!.phenotype === 'Poor Function';
+    const secondary: SecondaryGeneFinding[] = slcoTested
+      ? [{ gene: 'SLCO1B1', geneRole: 'hepatic_uptake_transporter', phenotype: slco!.phenotype, genotype: slco!.genotype, note: `SLCO1B1 OATP1B1 status: ${slco!.phenotype}.` }]
+      : [];
+
+    if (abcg2Poor || slcoPoor) {
+      const activeGene = abcg2Poor && slcoPoor ? 'ABCG2 + SLCO1B1' : abcg2Poor ? 'ABCG2' : 'SLCO1B1';
+      return withContext({
+        medicationName,
+        genericKey,
+        gene: activeGene,
+        geneRole: 'hepatic_uptake_transporter',
+        drugRole: 'transporter_substrate',
+        phenotype: 'Poor Function',
+        genotype: abcg2Poor ? status!.genotype : slco!.genotype,
+        isTested: true,
+        hasConflict: false,
+        isActionable: true,
+        isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative',
+        pharmacokineticDirection: 'reduced_hepatic_uptake_increased_exposure',
+        badgeLabel: `${activeGene} Poor Function · Rosuvastatin Dose Ceiling`,
+        headline: `${activeGene} poor transporter function increases systemic rosuvastatin exposure and myopathy concern.`,
+        mechanismSummary: `Rosuvastatin disposition depends on both ABCG2 (BCRP) efflux and SLCO1B1 (OATP1B1) hepatic uptake transporters. Poor function elevates systemic plasma exposure.`,
+        clinicalImplications: 'Higher rosuvastatin exposure elevates the risk of statin-associated musculoskeletal symptoms, particularly above 20 mg/day.',
+        prescribingGuidance:
+          'Per CPIC 2022 Statin Guideline: prescribe <= 20 mg/day as a starting dose and adjust based on lipid goals, or consider an alternative statin/combination therapy if higher intensity is needed.',
+        patientQuestion: 'Does my ABCG2/SLCO1B1 transporter result affect my rosuvastatin starting or maximum dose?',
+        cpicLevel: 'CPIC Level A · Moderate/Strong Recommendation',
+        guidelineCitation,
+        guidelineVersion,
+        guidelineUrl,
+        fdaLabelReference,
+        secondaryGenes: secondary,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+
+    return withContext({
+      medicationName,
+      genericKey,
+      gene: abcg2Tested ? 'ABCG2' : 'SLCO1B1',
+      geneRole: 'hepatic_uptake_transporter',
+      drugRole: 'transporter_substrate',
+      phenotype: abcg2Tested ? status!.phenotype : slco!.phenotype,
+      genotype: abcg2Tested ? status!.genotype : slco!.genotype,
+      isTested: true,
+      hasConflict: false,
+      isActionable: false,
+      isAbsoluteContraindication: false,
+      clinicalActionTier: 'standard_use',
+      pharmacokineticDirection: 'normal_expected_exposure',
+      badgeLabel: 'Transporter Standard Dosing · Rosuvastatin',
+      headline: 'No transporter-based rosuvastatin dose ceiling triggered within tested genes.',
+      mechanismSummary: 'Tested ABCG2/SLCO1B1 transporter function does not require a CPIC 2022 rosuvastatin dose reduction.',
+      clinicalImplications: 'Follow standard disease-specific dosing guidelines and monitor for musculoskeletal symptoms.',
+      prescribingGuidance: 'Per CPIC 2022 Statin Guideline: prescribe desired starting dose and adjust based on cardiovascular risk targets.',
+      patientQuestion: 'Are there any other drug interactions or clinical factors to review for rosuvastatin?',
+      cpicLevel: 'CPIC Level A · Standard Dosing Control',
+      guidelineCitation,
+      guidelineVersion,
+      guidelineUrl,
+      fdaLabelReference,
+      secondaryGenes: secondary,
+      evidenceCategory: 'cpic_guideline',
+    });
+  }
+
+  // =========================================================================
+  // ATORVASTATIN + SLCO1B1 (CPIC 2022)
+  // =========================================================================
+  if (genericKey === 'atorvastatin') {
+    if (pheno === 'Poor Function' || pheno === 'Decreased Function') {
+      return withContext({
+        medicationName, genericKey, gene: 'SLCO1B1', geneRole: 'hepatic_uptake_transporter', drugRole: 'transporter_substrate',
+        phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: pheno === 'Poor Function' ? 'dose_adjustment_or_alternative' : 'caution_monitor',
+        pharmacokineticDirection: 'reduced_hepatic_uptake_increased_exposure',
+        badgeLabel: `SLCO1B1 ${pheno} Transporter · Statin Myopathy Caution`,
+        headline: `SLCO1B1 ${pheno.toLowerCase()} increases systemic atorvastatin exposure via reduced OATP1B1 hepatic uptake.`,
+        mechanismSummary: `SLCO1B1 encodes the hepatic uptake transporter OATP1B1. ${pheno}${genoDisplay} reduces hepatic uptake of atorvastatin, modestly increasing systemic exposure.`,
+        clinicalImplications: 'Elevated risk of statin-associated musculoskeletal symptoms, particularly at higher doses (> 40 mg/day).',
+        prescribingGuidance:
+          pheno === 'Poor Function'
+            ? 'Per CPIC 2022 Statin Guideline: prescribe <= 20 mg/day as a starting dose and adjust based on lipid goals, or consider an alternative statin (e.g., rosuvastatin or pravastatin).'
+            : 'Per CPIC 2022 Statin Guideline: prescribe <= 40 mg/day as a starting dose or consider a combination/alternative statin if higher intensity is needed.',
+        patientQuestion: 'Does my SLCO1B1 transporter result affect my atorvastatin dose ceiling or statin choice?',
+        cpicLevel: 'CPIC Level A · Moderate/Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+    return withContext({
       medicationName, genericKey, gene: 'SLCO1B1', geneRole: 'hepatic_uptake_transporter', drugRole: 'transporter_substrate',
-      phenotype: pheno, genotype: status.genotype,
-      isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
-      clinicalActionTier: pheno === 'Poor Function' ? 'dose_adjustment_or_alternative' : 'caution_monitor',
-      pharmacokineticDirection: 'reduced_hepatic_uptake_increased_exposure',
-      badgeLabel: `SLCO1B1 ${pheno} Transporter · Statin Myopathy Caution`,
-      headline: `SLCO1B1 ${pheno.toLowerCase()} increases systemic atorvastatin exposure via reduced OATP1B1 hepatic uptake.`,
-      mechanismSummary: `SLCO1B1 encodes the hepatic uptake transporter OATP1B1. ${pheno}${genoDisplay} reduces hepatic uptake of atorvastatin, modestly increasing systemic exposure.`,
-      clinicalImplications: 'Elevated risk of statin-associated musculoskeletal symptoms, particularly at higher doses (> 40 mg/day).',
-      prescribingGuidance:
-        pheno === 'Poor Function'
-          ? 'Per CPIC 2022 Statin Guideline: prescribe <= 20 mg/day as a starting dose and adjust based on lipid goals, or consider an alternative statin (e.g., rosuvastatin or pravastatin).'
-          : 'Per CPIC 2022 Statin Guideline: prescribe <= 40 mg/day as a starting dose or consider a combination/alternative statin if higher intensity is needed.',
-      patientQuestion: 'Does my SLCO1B1 transporter result affect my atorvastatin dose ceiling or statin choice?',
-      cpicLevel: 'CPIC Level A · Moderate/Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
-    };
+      phenotype: pheno, genotype: status.genotype, isTested: true, hasConflict: false, isActionable: false, isAbsoluteContraindication: false,
+      clinicalActionTier: 'standard_use', pharmacokineticDirection: 'normal_expected_exposure',
+      badgeLabel: `SLCO1B1 ${pheno} · Standard Dosing`,
+      headline: 'Normal hepatic OATP1B1 transporter uptake of atorvastatin is expected.',
+      mechanismSummary: `SLCO1B1 ${pheno}${genoDisplay} supports expected hepatic uptake of atorvastatin.`,
+      clinicalImplications: 'Standard starting dose applies per CPIC 2022.',
+      prescribingGuidance: 'Per CPIC 2022 Statin Guideline: prescribe desired starting dose and adjust based on lipid targets.',
+      patientQuestion: 'Are there any CYP3A4 inhibitors we should review with my atorvastatin therapy?',
+      cpicLevel: 'CPIC Level A · Standard Dosing Control', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+      evidenceCategory: 'cpic_guideline',
+    });
   }
 
+  // =========================================================================
+  // FLUOROPYRIMIDINES (CAPECITABINE / FLUOROURACIL) + DPYD (CPIC 2018/2020)
+  // =========================================================================
   if (genericKey === 'capecitabine' || genericKey === 'fluorouracil') {
     if (pheno === 'Poor Metabolizer') {
-      return {
+      return withContext({
         medicationName, genericKey, gene: 'DPYD', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
         isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: true,
         clinicalActionTier: 'contraindicated', pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
@@ -1592,33 +2459,282 @@ export function evaluateDrugSpecificPgx(
         prescribingGuidance: 'Per CPIC DPYD Guideline (Strong recommendation): avoid fluorouracil and capecitabine; select an alternative oncology agent.',
         patientQuestion: 'Given my DPYD deficiency result, what non-fluoropyrimidine regimen is recommended?',
         cpicLevel: 'CPIC Level A · Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
-      };
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+    if (pheno === 'Intermediate Metabolizer') {
+      return withContext({
+        medicationName, genericKey, gene: 'DPYD', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative', pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
+        badgeLabel: 'DPYD Intermediate Metabolizer · 50% Starting Dose Reduction',
+        headline: 'Reduced DPD enzyme activity increases fluoropyrimidine exposure and severe toxicity risk.',
+        mechanismSummary: `DPYD Intermediate Metabolizer status${genoDisplay} reduces catabolism of 5-fluorouracil, increasing active metabolite accumulation.`,
+        clinicalImplications: 'Increased risk of severe neutropenia, mucositis, diarrhea, and hand-foot syndrome at full starting doses.',
+        prescribingGuidance: 'Per CPIC 2018/2020 DPYD Guideline (Strong/Moderate recommendation): reduce starting dose by 50%, followed by titration based on toxicity or therapeutic drug monitoring.',
+        patientQuestion: 'Should my fluoropyrimidine starting dose be reduced by 50% based on my DPYD intermediate metabolizer status?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
     }
   }
 
+  // =========================================================================
+  // MULTI-GENE RULE SET: THIOPURINES (AZATHIOPRINE / MERCAPTOPURINE) + TPMT & NUDT15 (CPIC 2018)
+  // =========================================================================
+  if (genericKey === 'azathioprine' || genericKey === 'mercaptopurine') {
+    const nudt15 = geneStatuses['NUDT15'];
+    const tpmtTested = Boolean(status && status.isTested && status.phenotype !== 'Not Tested');
+    const nudtTested = Boolean(nudt15 && nudt15.isTested && nudt15.phenotype !== 'Not Tested');
+    const tpmtPm = tpmtTested && status!.phenotype === 'Poor Metabolizer';
+    const nudtPm = nudtTested && nudt15!.phenotype === 'Poor Metabolizer';
+    const tpmtIm = tpmtTested && status!.phenotype === 'Intermediate Metabolizer';
+    const nudtIm = nudtTested && nudt15!.phenotype === 'Intermediate Metabolizer';
+    const secondary: SecondaryGeneFinding[] = nudtTested
+      ? [{ gene: 'NUDT15', geneRole: 'metabolic_enzyme', phenotype: nudt15!.phenotype, genotype: nudt15!.genotype, note: `NUDT15 status: ${nudt15!.phenotype}.` }]
+      : [];
+
+    if (tpmtPm || nudtPm) {
+      const geneLabel = tpmtPm && nudtPm ? 'TPMT + NUDT15' : tpmtPm ? 'TPMT' : 'NUDT15';
+      return withContext({
+        medicationName, genericKey, gene: geneLabel, geneRole: 'metabolic_enzyme', drugRole: 'prodrug',
+        phenotype: 'Poor Metabolizer', genotype: tpmtPm ? status!.genotype : nudt15!.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'avoid_or_alternative', pharmacokineticDirection: 'increased_active_metabolite_toxicity',
+        badgeLabel: `${geneLabel} Poor Metabolizer · Severe Myelosuppression Risk`,
+        headline: `${geneLabel} poor metabolism causes profound accumulation of cytotoxic thioguanine nucleotides.`,
+        mechanismSummary: `Thiopurines are inactivated by TPMT and NUDT15. Poor Metabolizer status in ${geneLabel} markedly increases active thioguanine nucleotide exposure.`,
+        clinicalImplications: 'High risk of severe, potentially life-threatening myelosuppression / pancytopenia at standard doses.',
+        prescribingGuidance: 'Per CPIC 2018 Thiopurine Guideline (Strong recommendation): consider alternative non-thiopurine immunosuppressant therapy (for nonmalignant conditions) or drastically reduced starting doses (e.g., 10% of standard dose given 3x/week for TPMT PM, or 10 mg/m2/day for NUDT15 PM) with specialist hematologic monitoring.',
+        patientQuestion: `Because my ${geneLabel} poor metabolizer status carries high myelosuppression risk with ${medicationName}, should we use an alternative agent?`,
+        cpicLevel: 'CPIC Level A · Strong Recommendation (Multi-Gene)', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        secondaryGenes: secondary, evidenceCategory: 'cpic_guideline',
+      });
+    }
+
+    if (tpmtIm || nudtIm) {
+      const geneLabel = tpmtIm && nudtIm ? 'TPMT + NUDT15' : tpmtIm ? 'TPMT' : 'NUDT15';
+      return withContext({
+        medicationName, genericKey, gene: geneLabel, geneRole: 'metabolic_enzyme', drugRole: 'prodrug',
+        phenotype: 'Intermediate Metabolizer', genotype: tpmtIm ? status!.genotype : nudt15!.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative', pharmacokineticDirection: 'increased_active_metabolite_toxicity',
+        badgeLabel: `${geneLabel} Intermediate Metabolizer · Reduced Starting Dose`,
+        headline: `${geneLabel} intermediate metabolism increases thiopurine myelosuppression risk at standard doses.`,
+        mechanismSummary: `Reduced ${geneLabel} activity increases accumulation of active thioguanine nucleotides.${tpmtIm && nudtIm ? ' Compound heterozygosity (both TPMT and NUDT15 IM) further increases myelosuppression risk.' : ''}`,
+        clinicalImplications: 'Higher risk of leukopenia and myelosuppression; requires reduced starting dose and CBC monitoring.',
+        prescribingGuidance: 'Per CPIC 2018 Thiopurine Guideline (Strong recommendation): start with reduced doses (30–80% of normal dose; consider further reduction if both TPMT and NUDT15 are intermediate) and titrate based on myelosuppression and clinical response.',
+        patientQuestion: `Should my ${medicationName} starting dose be reduced based on my ${geneLabel} intermediate metabolizer result?`,
+        cpicLevel: 'CPIC Level A · Strong Recommendation (Multi-Gene)', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        secondaryGenes: secondary, evidenceCategory: 'cpic_guideline',
+      });
+    }
+  }
+
+  // =========================================================================
+  // HLA IMMUNE HYPERSENSITIVITY RULES: ABACAVIR & CARBAMAZEPINE
+  // =========================================================================
+  if (genericKey === 'abacavir') {
+    const isHla5701Positive =
+      pheno === 'HLA Positive / Carrier' &&
+      (!status.genotype || /57:?01/i.test(status.genotype));
+    if (isHla5701Positive) {
+      return withContext({
+        medicationName, genericKey, gene: 'HLA-B*57:01', geneRole: 'hla_immune_risk', drugRole: 'immune_hypersensitivity',
+        phenotype: 'HLA Positive / Carrier', genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: true,
+        clinicalActionTier: 'contraindicated', pharmacokineticDirection: 'immune_mediated_hypersensitivity',
+        badgeLabel: 'HLA-B*57:01 Positive · Contraindicated (Hypersensitivity)',
+        headline: 'HLA-B*57:01 carrier status is an established contraindication to abacavir due to life-threatening hypersensitivity.',
+        mechanismSummary: 'Abacavir binds directly to the HLA-B*57:01 antigen-binding cleft, altering self-peptide presentation and triggering CD8+ T-cell-mediated hypersensitivity syndrome (not a CYP metabolism effect).',
+        clinicalImplications: 'High risk of severe, potentially fatal multi-organ abacavir hypersensitivity reaction.',
+        prescribingGuidance: 'Per CPIC 2014 Abacavir Guideline (Strong recommendation) and FDA Ziagen Boxed Warning / Section 4 Contraindications: DO NOT USE abacavir; select an alternative antiretroviral agent and record abacavir allergy/avoidance permanently.',
+        patientQuestion: 'My HLA-B*57:01 result is positive — can we confirm abacavir is documented as contraindicated and select an alternative?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation (FDA Boxed Warning & Contraindication)', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+  }
+
+  if (genericKey === 'carbamazepine') {
+    const hlaA = geneStatuses['HLA-A'];
+    const hlaBPos = status?.isTested && status.phenotype === 'HLA Positive / Carrier' && (!status.genotype || /15:?02/i.test(status.genotype));
+    const hlaAPos = hlaA?.isTested && hlaA.phenotype === 'HLA Positive / Carrier' && (!hlaA.genotype || /31:?01/i.test(hlaA.genotype));
+    const secondary: SecondaryGeneFinding[] =
+      hlaA && hlaA.isTested && hlaA.phenotype !== 'Not Tested'
+        ? [{ gene: 'HLA-A', geneRole: 'hla_immune_risk', phenotype: hlaA.phenotype, genotype: hlaA.genotype, note: `HLA-A*31:01 status: ${hlaA.phenotype}.` }]
+        : [];
+    if (hlaBPos) {
+      return withContext({
+        medicationName, genericKey, gene: 'HLA-B*15:02', geneRole: 'hla_immune_risk', drugRole: 'immune_hypersensitivity',
+        phenotype: 'HLA Positive / Carrier', genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: true,
+        clinicalActionTier: 'contraindicated', pharmacokineticDirection: 'immune_mediated_hypersensitivity',
+        badgeLabel: 'HLA-B*15:02 Positive · Severe SJS/TEN Contraindication',
+        headline: 'HLA-B*15:02 carrier status carries a severe risk of carbamazepine-induced Stevens-Johnson syndrome / TEN.',
+        mechanismSummary: 'Carbamazepine interacts with the HLA-B*15:02 immune receptor to provoke cytotoxic T-cell-mediated epidermal necrosis (SJS/TEN).',
+        clinicalImplications: 'High risk of life-threatening Stevens-Johnson syndrome (SJS) and toxic epidermal necrolysis (TEN).',
+        prescribingGuidance: 'Per CPIC 2017 Carbamazepine Guideline (Strong recommendation) and FDA Tegretol Boxed Warning: DO NOT initiate carbamazepine in carbamazepine-naive HLA-B*15:02 carriers; choose a non-aromatic anticonvulsant alternative (avoid oxcarbazepine/phenytoin as well).',
+        patientQuestion: 'Given my positive HLA-B*15:02 test, which non-aromatic alternative medication should we choose instead of carbamazepine?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation (FDA Boxed Warning)', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        secondaryGenes: secondary, evidenceCategory: 'cpic_guideline',
+      });
+    }
+    if (hlaAPos) {
+      return withContext({
+        medicationName, genericKey, gene: 'HLA-A*31:01', geneRole: 'hla_immune_risk', drugRole: 'immune_hypersensitivity',
+        phenotype: 'HLA Positive / Carrier', genotype: hlaA!.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'avoid_or_alternative', pharmacokineticDirection: 'immune_mediated_hypersensitivity',
+        badgeLabel: 'HLA-A*31:01 Positive · Severe Cutaneous Reaction Risk',
+        headline: 'HLA-A*31:01 carrier status elevates risk of carbamazepine-induced DRESS and cutaneous hypersensitivity.',
+        mechanismSummary: 'HLA-A*31:01 is an immune risk marker associated with carbamazepine-induced DRESS, maculopapular exanthema, and SJS/TEN.',
+        clinicalImplications: 'Increased risk of severe cutaneous adverse reactions (SCAR / DRESS).',
+        prescribingGuidance: 'Per CPIC 2017 Carbamazepine Guideline (Strong recommendation): in carbamazepine-naive patients, select an alternative therapy if available.',
+        patientQuestion: 'Given my positive HLA-A*31:01 marker, is there a safer alternative to carbamazepine?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        secondaryGenes: secondary, evidenceCategory: 'cpic_guideline',
+      });
+    }
+  }
+
+  // =========================================================================
+  // VERIFIED SSRI / SNRI SPECIFIC RULES: SERTRALINE, PAROXETINE, VENLAFAXINE
+  // =========================================================================
+  if (genericKey === 'sertraline') {
+    if (pheno === 'Poor Metabolizer') {
+      return withContext({
+        medicationName, genericKey, gene: 'CYP2C19', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative', pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
+        badgeLabel: 'CYP2C19 Poor Metabolizer · Lower Starting Dose / Alternative',
+        headline: 'CYP2C19 poor metabolism increases sertraline plasma exposure and dose-related adverse effect risk.',
+        mechanismSummary: `Sertraline is cleared substantially by CYP2C19. Poor Metabolizer status${genoDisplay} reduces clearance and raises systemic exposure.`,
+        clinicalImplications: 'Higher plasma concentrations may increase gastrointestinal and CNS adverse effects.',
+        prescribingGuidance: 'Per CPIC 2023 SSRI Guideline (Moderate recommendation): consider a lower starting dose, slower titration schedule, and 50% reduction of standard maintenance dose, or select an alternative antidepressant not predominantly metabolized by CYP2C19.',
+        patientQuestion: 'Should we use a lower starting and maintenance dose of sertraline based on my CYP2C19 poor metabolizer result?',
+        cpicLevel: 'CPIC Level A · Moderate Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+    if (pheno === 'Intermediate Metabolizer') {
+      return withContext({
+        medicationName, genericKey, gene: 'CYP2C19', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'caution_monitor', pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
+        badgeLabel: 'CYP2C19 Intermediate Metabolizer · Slower Titration',
+        headline: 'CYP2C19 intermediate metabolism modestly increases sertraline exposure.',
+        mechanismSummary: `CYP2C19 Intermediate Metabolizer status${genoDisplay} modestly reduces sertraline clearance.`,
+        clinicalImplications: 'Slightly higher plasma exposure; monitor tolerability during titration.',
+        prescribingGuidance: 'Per CPIC 2023 SSRI Guideline (Optional recommendation): initiate therapy with recommended starting dose; consider slower titration and lower maintenance dose than normal metabolizers.',
+        patientQuestion: 'Should we titrate sertraline more gradually given my CYP2C19 intermediate metabolizer status?',
+        cpicLevel: 'CPIC Level A · Optional Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+  }
+
+  if (genericKey === 'paroxetine') {
+    if (pheno === 'Ultrarapid Metabolizer') {
+      return withContext({
+        medicationName, genericKey, gene: 'CYP2D6', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'avoid_or_alternative', pharmacokineticDirection: 'lowered_exposure_efficacy_concern',
+        badgeLabel: 'CYP2D6 Ultrarapid Metabolizer · Lowered Exposure',
+        headline: 'CYP2D6 ultrarapid metabolism lowers paroxetine plasma levels and increases risk of treatment failure.',
+        mechanismSummary: `Paroxetine is cleared primarily by CYP2D6. Ultrarapid Metabolizer status${genoDisplay} accelerates clearance and can produce low or undetectable plasma concentrations.`,
+        clinicalImplications: 'Increased risk of inadequate antidepressant efficacy.',
+        prescribingGuidance: 'Per CPIC 2023 SSRI Guideline (Strong recommendation): select an alternative antidepressant not predominantly metabolized by CYP2D6.',
+        patientQuestion: 'Should we consider an alternative antidepressant since CYP2D6 ultrarapid metabolism may reduce paroxetine efficacy?',
+        cpicLevel: 'CPIC Level A · Strong Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+    if (pheno === 'Poor Metabolizer') {
+      return withContext({
+        medicationName, genericKey, gene: 'CYP2D6', geneRole, drugRole, phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative', pharmacokineticDirection: 'increased_exposure_adverse_effect_concern',
+        badgeLabel: 'CYP2D6 Poor Metabolizer · 50% Reduction / Alternative',
+        headline: 'CYP2D6 poor metabolism substantially elevates paroxetine exposure.',
+        mechanismSummary: `Paroxetine is cleared primarily by CYP2D6 (and inhibits CYP2D6). Poor Metabolizer status${genoDisplay} increases systemic exposure.`,
+        clinicalImplications: 'Increased risk of dose-dependent adverse effects.',
+        prescribingGuidance: 'Per CPIC 2023 SSRI Guideline (Moderate recommendation): consider an alternative antidepressant not predominantly metabolized by CYP2D6, or consider a lower starting dose and 50% reduction of standard maintenance dose.',
+        patientQuestion: 'Should we reduce my paroxetine dose or choose a non-CYP2D6 alternative?',
+        cpicLevel: 'CPIC Level A · Moderate Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+  }
+
+  if (genericKey === 'venlafaxine') {
+    if (pheno === 'Poor Metabolizer') {
+      return withContext({
+        medicationName, genericKey, gene: 'CYP2D6', geneRole, drugRole: 'active_parent_with_active_metabolite', phenotype: pheno, genotype: status.genotype,
+        isTested: true, hasConflict: false, isActionable: true, isAbsoluteContraindication: false,
+        clinicalActionTier: 'dose_adjustment_or_alternative', pharmacokineticDirection: 'altered_parent_metabolite_ratio',
+        badgeLabel: 'CYP2D6 Poor Metabolizer · Altered Venlafaxine/ODV Ratio',
+        headline: 'CYP2D6 poor metabolism reduces conversion of venlafaxine to O-desmethylvenlafaxine and raises parent-drug exposure.',
+        mechanismSummary: `Venlafaxine is an active SNRI metabolized by CYP2D6 to its active metabolite O-desmethylvenlafaxine (ODV). In CYP2D6 Poor Metabolizers${genoDisplay}, parent venlafaxine accumulates while ODV decreases.`,
+        clinicalImplications: 'Higher parent venlafaxine concentrations are associated with increased adverse effects and potentially altered efficacy.',
+        prescribingGuidance: 'Per CPIC 2023 SNRI Guideline (Optional recommendation): consider a clinically appropriate alternative antidepressant not predominantly metabolized by CYP2D6.',
+        patientQuestion: 'Does my CYP2D6 poor metabolizer result make an alternative antidepressant preferable to venlafaxine?',
+        cpicLevel: 'CPIC Level A · Optional Recommendation', guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+        evidenceCategory: 'cpic_guideline',
+      });
+    }
+  }
+
+  // =========================================================================
+  // EXPLICIT NON-ACTIONABLE / PK-ONLY RULES: FLUOXETINE & BUPROPION
+  // (Phase 1 Requirement #3: A pharmacokinetic association is NOT itself an actionable prescribing recommendation)
+  // =========================================================================
   // CPIC 2023: CYP2D6 changes the fluoxetine/norfluoxetine ratio but evidence
   // does not establish genotype-based dose guidance for the combined active moieties.
   if (genericKey === 'fluoxetine') {
-    return {
-      medicationName, genericKey, gene: primaryGene, geneRole, drugRole,
+    return withContext({
+      medicationName, genericKey, gene: primaryGene, geneRole, drugRole: 'active_parent_with_active_metabolite',
       phenotype: pheno, genotype: status.genotype, isTested: true, hasConflict: false,
       isActionable: false, isAbsoluteContraindication: false, clinicalActionTier: 'standard_use',
       pharmacokineticDirection: 'altered_parent_metabolite_ratio',
       badgeLabel: 'CYP2D6 · No Genotype-Based Dose Recommendation',
       headline: 'Fluoxetine and norfluoxetine are both active; CYP2D6 alone cannot predict total active exposure.',
-      mechanismSummary: 'CYP2D6 may change the ratio of fluoxetine to norfluoxetine. A parent-only PBPK model is not applicable to this active-metabolite system.',
-      clinicalImplications: 'CPIC 2023 provides no CYP2D6-based dosing recommendation for fluoxetine. This is not evidence of safety; assess clinical history, drug interactions and symptoms separately.',
-      prescribingGuidance: 'Review standard labeling and individual clinical factors with the prescriber or pharmacist.',
-      patientQuestion: 'Could interacting medications or measured drug levels explain a tolerability concern?',
+      mechanismSummary: 'CYP2D6 may change the ratio of fluoxetine to norfluoxetine. A parent-only PBPK model is not applicable to this active-metabolite system. Note: fluoxetine is also a strong CYP2D6 and CYP2C19 inhibitor capable of causing drug-drug phenoconversion with co-prescribed substrates.',
+      clinicalImplications: 'CPIC 2023 provides no CYP2D6-based dosing recommendation for fluoxetine (CPIC Level C). This is not evidence of safety; assess clinical history, drug interactions, and symptoms separately.',
+      prescribingGuidance: 'Review standard labeling, strong CYP2D6/CYP2C19 inhibitor interactions, and individual clinical factors with the prescriber or pharmacist.',
+      patientQuestion: 'Could interacting medications, clinical history, or measured drug levels explain a tolerability concern with fluoxetine?',
       cpicLevel: 'CPIC Level C · No Recommendation',
       guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
-    };
+      evidenceCategory: 'pharmacokinetic_research_only',
+    });
   }
 
-  // Generic safe fallback for other cataloged PGx medications (sertraline, paroxetine, fluoxetine, venlafaxine, bupropion, TPMT)
+  // Bupropion + CYP2B6: PK association only (active metabolite hydroxybupropion), NOT an actionable CPIC recommendation
+  if (genericKey === 'bupropion') {
+    return withContext({
+      medicationName, genericKey, gene: 'CYP2B6', geneRole: 'metabolic_enzyme', drugRole: 'active_parent_with_active_metabolite',
+      phenotype: pheno, genotype: status.genotype, isTested: true, hasConflict: false,
+      isActionable: false, isAbsoluteContraindication: false, clinicalActionTier: 'informational_pk_only',
+      pharmacokineticDirection: 'altered_parent_metabolite_ratio',
+      badgeLabel: `CYP2B6 ${pheno} · PK Research Association Only (No CPIC Dosing Guideline)`,
+      headline: 'CYP2B6 variants alter bupropion-to-hydroxybupropion ratios, but no CPIC genotype-based prescribing recommendation exists.',
+      mechanismSummary: `Bupropion is converted primarily by CYP2B6 to its major active metabolite hydroxybupropion (plus other non-CYP2B6 pathways). Although CYP2B6 ${pheno}${genoDisplay} is associated with altered hydroxybupropion formation in pharmacokinetic studies, both parent drug and active metabolites contribute to pharmacology, and a pharmacokinetic association alone does not establish a genotype-based prescribing recommendation. Independently, bupropion is a strong CYP2D6 inhibitor (FDA Section 7).`,
+      clinicalImplications: 'Not an actionable CPIC prescribing recommendation or clinical contraindication. Evaluate seizure risk factors, FDA contraindications (seizure disorder, eating disorders), and CYP2D6 drug-drug interactions separately.',
+      prescribingGuidance: 'Follow standard FDA prescribing information for bupropion; do not alter bupropion dosing solely on CYP2B6 genotype without clinical indication. Review co-prescribed CYP2D6 substrates for drug-drug interactions.',
+      patientQuestion: 'Since CYP2B6 and bupropion is only a pharmacokinetic research association, should we focus on FDA seizure precautions and CYP2D6 drug interactions instead?',
+      cpicLevel: 'PharmGKB PK Association Only · No CPIC Prescribing Recommendation',
+      guidelineCitation, guidelineVersion, guidelineUrl, fdaLabelReference,
+      evidenceCategory: 'pharmacokinetic_research_only',
+    });
+  }
+
+  // =========================================================================
+  // NO GENERIC PGX FALLBACK: Require verified drug-specific & phenotype-specific guidance!
+  // Any tested drug-gene combination without an explicit actionable rule above returns
+  // non-actionable standard/informational status rather than fabricating CPIC guidance.
+  // =========================================================================
   if (status.isActionableVariant) {
-    const isUltraOrRapid = pheno === 'Ultrarapid Metabolizer' || pheno === 'Rapid Metabolizer';
-    return {
+    return withContext({
       medicationName,
       genericKey,
       gene: primaryGene,
@@ -1628,34 +2744,26 @@ export function evaluateDrugSpecificPgx(
       genotype: status.genotype,
       isTested: true,
       hasConflict: false,
-      isActionable: true,
+      isActionable: false,
       isAbsoluteContraindication: false,
-      clinicalActionTier:
-        pheno === 'Poor Metabolizer' || pheno === 'Ultrarapid Metabolizer'
-          ? 'dose_adjustment_or_alternative'
-          : 'caution_monitor',
-      pharmacokineticDirection: isUltraOrRapid
-        ? 'lowered_exposure_efficacy_concern'
-        : 'increased_exposure_adverse_effect_concern',
-      badgeLabel: `${primaryGene} ${pheno} · Actionable PGx Guidance`,
-      headline: `${primaryGene} ${pheno.toLowerCase()} may alter systemic exposure to ${medicationName}.`,
-      mechanismSummary: isUltraOrRapid
-        ? `${primaryGene} ${pheno}${genoDisplay} increases enzymatic clearance of ${medicationName}, potentially lowering plasma concentrations and therapeutic effect.`
-        : `${primaryGene} ${pheno}${genoDisplay} reduces enzymatic clearance of ${medicationName}, potentially increasing systemic exposure and dose-dependent side effects.`,
-      clinicalImplications: isUltraOrRapid
-        ? 'Potential reduced therapeutic efficacy at standard dosing; evaluate clinical response.'
-        : 'Potential increased sensitivity to dose-dependent adverse effects; review dosing or alternatives.',
-      prescribingGuidance: `Review ${guidelineVersion} and FDA prescribing information for ${medicationName} with your prescriber or clinical pharmacist regarding dose adjustment or alternative selection.`,
-      patientQuestion: `How does my ${primaryGene} ${pheno} result affect my ${medicationName} dosing or medication choice?`,
-      cpicLevel: 'CPIC / FDA Actionable Guidance',
+      clinicalActionTier: 'informational_pk_only',
+      pharmacokineticDirection: 'unknown_or_conflicting',
+      badgeLabel: `${primaryGene} ${pheno} · No Verified Drug-Specific Rule Enabled`,
+      headline: `No verified drug-specific CPIC/FDA actionable recommendation is enabled for ${medicationName} with ${primaryGene} ${pheno}.`,
+      mechanismSummary: `Although ${primaryGene} ${pheno}${genoDisplay} was reported, this screening tool requires a verified drug-specific and phenotype-specific CPIC/FDA guideline rule before issuing an actionable prescribing finding.`,
+      clinicalImplications: 'This does not guarantee safety or absence of interaction; consult current CPIC guidelines and FDA prescribing information with a pharmacist or prescriber.',
+      prescribingGuidance: `Review current FDA prescribing information and ClinPGx/CPIC guidance for ${medicationName} with your prescriber or clinical pharmacist.`,
+      patientQuestion: `Does current CPIC or FDA labeling have specific guidance for ${medicationName} given my ${primaryGene} ${pheno} result?`,
+      cpicLevel: 'Informational Only · No Verified Actionable Rule Enabled',
       guidelineCitation,
       guidelineVersion,
       guidelineUrl,
       fdaLabelReference,
-    };
+      evidenceCategory: 'pharmacokinetic_research_only',
+    });
   }
 
-  return {
+  return withContext({
     medicationName,
     genericKey,
     gene: primaryGene,
@@ -1670,9 +2778,9 @@ export function evaluateDrugSpecificPgx(
     clinicalActionTier: 'standard_use',
     pharmacokineticDirection: 'normal_expected_exposure',
     badgeLabel: `${primaryGene} ${pheno} · Standard Dosing`,
-    headline: `Expected ${medicationName} response for ${primaryGene} ${pheno}.`,
+    headline: `Expected ${medicationName} response for ${primaryGene} ${pheno} within screening coverage.`,
     mechanismSummary: `${primaryGene} ${pheno}${genoDisplay} supports expected processing of ${medicationName}.`,
-    clinicalImplications: `No pharmacogenomic dose modification indicated from ${primaryGene} alone.`,
+    clinicalImplications: `No pharmacogenomic dose modification indicated from ${primaryGene} alone; this is not a guarantee of safety.`,
     prescribingGuidance: 'Follow standard FDA label-recommended dosing and clinical monitoring.',
     patientQuestion: `My ${primaryGene} result is typical for ${medicationName}; are there any non-genetic interactions we should monitor?`,
     cpicLevel: 'Standard Dosing Control',
@@ -1680,5 +2788,100 @@ export function evaluateDrugSpecificPgx(
     guidelineVersion,
     guidelineUrl,
     fdaLabelReference,
-  };
+    evidenceCategory: 'cpic_guideline',
+  });
+}
+
+// =========================================================================
+// SUPPORTED PHENOCONVERSION ADVISORIES (NEVER ALTERS INHERITED GENOTYPE)
+// Grounded in FDA Table of Clinical CYP Inhibitors/Inducers & Substrates
+// =========================================================================
+const STRONG_INHIBITORS_BY_ENZYME: Record<string, { drug: string; display: string; strength: 'strong_inhibition' | 'moderate_inhibition' }[]> = {
+  CYP2D6: [
+    { drug: 'fluoxetine', display: 'Fluoxetine (Prozac)', strength: 'strong_inhibition' },
+    { drug: 'paroxetine', display: 'Paroxetine (Paxil)', strength: 'strong_inhibition' },
+    { drug: 'bupropion', display: 'Bupropion (Wellbutrin)', strength: 'strong_inhibition' },
+  ],
+  CYP2C19: [
+    { drug: 'fluoxetine', display: 'Fluoxetine (Prozac)', strength: 'strong_inhibition' },
+    { drug: 'omeprazole', display: 'Omeprazole (Prilosec)', strength: 'moderate_inhibition' },
+    { drug: 'fluconazole', display: 'Fluconazole (Diflucan)', strength: 'strong_inhibition' },
+  ],
+  CYP3A4: [
+    { drug: 'clarithromycin', display: 'Clarithromycin (Biaxin)', strength: 'strong_inhibition' },
+  ],
+};
+
+const PHENOCONVERSION_SUBSTRATES_BY_ENZYME: Record<string, { drug: string; display: string; role: 'prodrug' | 'active_parent' }[]> = {
+  CYP2D6: [
+    { drug: 'codeine', display: 'Codeine', role: 'prodrug' },
+    { drug: 'tramadol', display: 'Tramadol', role: 'prodrug' },
+    { drug: 'metoprolol', display: 'Metoprolol', role: 'active_parent' },
+    { drug: 'venlafaxine', display: 'Venlafaxine', role: 'active_parent' },
+    { drug: 'atomoxetine', display: 'Atomoxetine', role: 'active_parent' },
+    { drug: 'nortriptyline', display: 'Nortriptyline', role: 'active_parent' },
+  ],
+  CYP2C19: [
+    { drug: 'clopidogrel', display: 'Clopidogrel (Plavix)', role: 'prodrug' },
+    { drug: 'escitalopram', display: 'Escitalopram (Lexapro)', role: 'active_parent' },
+    { drug: 'citalopram', display: 'Citalopram (Celexa)', role: 'active_parent' },
+  ],
+  CYP3A4: [
+    { drug: 'simvastatin', display: 'Simvastatin (Zocor)', role: 'active_parent' },
+    { drug: 'alprazolam', display: 'Alprazolam (Xanax)', role: 'active_parent' },
+  ],
+};
+
+/**
+ * Evaluates supported drug-induced phenoconversion advisories where a co-prescribed
+ * strong/moderate CYP inhibitor may temporarily reduce functional enzyme activity below
+ * what an inherited Normal or Intermediate genotype alone predicts.
+ *
+ * CRITICAL SAFEGUARD: Never alters the patient's inherited genotype or ResolvedGeneStatus!
+ */
+export function evaluatePhenoconversionAdvisories(
+  medications: { name: string; genericName?: string }[],
+  geneStatuses: Record<string, ResolvedGeneStatus>
+): PhenoconversionAdvisory[] {
+  const keys = new Set(
+    (medications || []).map((m) => normalizeDrugGenericKey(m.name, m.genericName)).filter(Boolean)
+  );
+  const advisories: PhenoconversionAdvisory[] = [];
+
+  for (const [enzyme, inhibitors] of Object.entries(STRONG_INHIBITORS_BY_ENZYME)) {
+    const substrates = PHENOCONVERSION_SUBSTRATES_BY_ENZYME[enzyme] || [];
+    const inherited = geneStatuses[enzyme];
+    const inheritedPheno: CanonicalPhenotype = inherited?.phenotype || 'Not Tested';
+    const inheritedGeno = inherited?.genotype || '';
+
+    // Already inherited Poor Metabolizer has no remaining enzyme activity to phenoconvert downward
+    if (inheritedPheno === 'Poor Metabolizer') continue;
+
+    for (const inh of inhibitors) {
+      if (!keys.has(inh.drug)) continue;
+      for (const sub of substrates) {
+        if (sub.drug === inh.drug || !keys.has(sub.drug)) continue;
+        const mechanismText =
+          sub.role === 'prodrug'
+            ? `${inh.display} inhibits ${enzyme}, which can phenoconvert functional ${enzyme} activity downward and reduce bioactivation of the prodrug ${sub.display} (potentially diminishing efficacy).`
+            : `${inh.display} inhibits ${enzyme}, which can phenoconvert functional ${enzyme} activity downward and raise systemic exposure of ${sub.display}.`;
+
+        advisories.push({
+          id: `phenoconv_${enzyme.toLowerCase()}_${inh.drug}_${sub.drug}`,
+          substrateDrug: sub.display,
+          perpetratorDrug: inh.display,
+          enzyme,
+          mechanism: inh.strength,
+          inheritedGenotype: inheritedGeno,
+          inheritedPhenotype: inheritedPheno,
+          advisoryTitle: `${enzyme} Phenoconversion Advisory: ${inh.display} + ${sub.display}`,
+          explanation: `${mechanismText} Inherited ${enzyme} status (${inheritedPheno}${inheritedGeno ? `, ${inheritedGeno}` : ''}) is preserved unchanged; phenoconversion describes reversible functional enzyme inhibition during co-administration.`,
+          clinicalGuidance: `Review concomitant ${inh.display} and ${sub.display} with a pharmacist or prescriber; consider non-inhibiting or alternative-pathway therapy and clinical monitoring.`,
+          evidenceSource: `FDA Table of Clinical CYP Inhibitors, Inducers, and Substrates (${enzyme}); FDA Prescribing Information Section 7 (Drug Interactions).`,
+        });
+      }
+    }
+  }
+
+  return advisories;
 }

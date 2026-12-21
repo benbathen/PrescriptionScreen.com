@@ -31,6 +31,8 @@ import { generatePatientPharmacovigilanceRows } from '../utils/pharmacovigilance
 import { PAN_PHARMACOPEIA_DRUGS } from '../utils/drug-interaction-database';
 import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
 import {
+  CanonicalPhenotype,
+  ClinicalContextVariables,
   evaluateDrugSpecificPgx,
   MONITORED_PHARMACOGENES,
   normalizeDrugGenericKey,
@@ -245,205 +247,43 @@ export const KNOWN_PHARMACOGENOMIC_VARIANTS = {
   },
 } satisfies Record<string, Omit<GenomicVariant, 'genotype'>>;
 
-export type CanonicalMetabolizerPhenotype =
-  | 'Normal Metabolizer'
-  | 'Poor Metabolizer'
-  | 'Intermediate Metabolizer'
-  | 'Ultrarapid Metabolizer'
-  | 'Rapid Metabolizer'
-  | 'Not Tested';
+export type CanonicalMetabolizerPhenotype = CanonicalPhenotype;
 
 export interface NormalizedEnzymeMetabolism {
   phenotype: CanonicalMetabolizerPhenotype;
   genotype: string;
   isDefective: boolean;
+  reportedPhenotype?: string;
+  reportedGenotype?: string;
+  uncertaintyReason?: string;
 }
 
 /**
  * Normalizes any extracted, lab-reported, or user-selected phenotype and star-allele genotype
- * into standard CPIC / ClinPGx canonical metabolism phenotypes:
- * - 'Normal Metabolizer'
- * - 'Poor Metabolizer'
- * - 'Intermediate Metabolizer'
- * - 'Ultrarapid Metabolizer'
- * - 'Rapid Metabolizer'
- * - 'Not Tested' (when neither phenotype nor genotype is reported)
+ * using the authoritative CPIC / ClinPGx / PharmVar gene-specific resolver in clinical-pgx-rules.ts.
+ *
+ * Strictly enforces:
+ * - Zero invented diplotypes (returns '' when genotype is missing/unreported)
+ * - Accurate SLCO1B1 transporter function (*1/*1 = Normal Function, *1/*5 = Decreased Function, *5/*5 = Poor Function)
+ * - Fail-closed Indeterminate / Conflicting status for unknown alleles, ambiguous CYP2D6 CNVs,
+ *   insufficient raw single-SNP data, or genotype-vs-phenotype discordance.
  */
 export function normalizeEnzymePhenotype(
   rawPhenotype?: string | null,
   rawGenotype?: string | null,
   gene?: string | null
 ): NormalizedEnzymeMetabolism {
-  const p = (rawPhenotype || '').toLowerCase().trim();
-  const g = (rawGenotype || '').toLowerCase().trim();
-  const cleanGene = (gene || '').toUpperCase().trim();
+  const cleanGene = (gene || '').toUpperCase().trim() || 'CYP2C19';
+  const resolved = resolveCanonicalGenePhenotype(cleanGene, rawPhenotype, rawGenotype);
 
-  const isBlankOrUntested =
-    (!p || p === 'not tested' || p === 'untested' || p === 'unknown' || p === 'n/a') &&
-    (!g || g === 'not tested' || g === 'untested' || g === 'unknown' || g === 'n/a');
-  if (isBlankOrUntested) {
-    return {
-      phenotype: 'Not Tested',
-      genotype: '',
-      isDefective: false,
-    };
-  }
-
-  let phenotype: CanonicalMetabolizerPhenotype = 'Normal Metabolizer';
-  let isDefective = false;
-
-  // 1. Textual Phenotype matching
-  if (
-    p.includes('poor') ||
-    p.includes('deficient') ||
-    p.includes('deficiency') ||
-    p.includes('non-functional') ||
-    p.includes('no-function') ||
-    p.includes('no function') ||
-    p.includes('loss of function') ||
-    p.includes('null') ||
-    p === 'pm' ||
-    ((cleanGene.includes('SLCO1B1') || cleanGene.includes('DPYD')) && (p.includes('poor function') || p.includes('decreased function')))
-  ) {
-    phenotype = 'Poor Metabolizer';
-    isDefective = true;
-  } else if (
-    p.includes('intermediate') ||
-    p.includes('reduced') ||
-    p.includes('moderate') ||
-    p.includes('decreased') ||
-    p === 'im'
-  ) {
-    phenotype = 'Intermediate Metabolizer';
-    isDefective = true;
-  } else if (
-    p.includes('ultrarapid') ||
-    p.includes('ultra-rapid') ||
-    p === 'um'
-  ) {
-    phenotype = 'Ultrarapid Metabolizer';
-    isDefective = true;
-  } else if (
-    p.includes('rapid') ||
-    p === 'rm' ||
-    p.includes('increased')
-  ) {
-    phenotype = 'Rapid Metabolizer';
-    isDefective = true;
-  } else if (
-    p.includes('normal') ||
-    p.includes('extensive') ||
-    p.includes('functional') ||
-    p.includes('wild-type') ||
-    p.includes('wild type') ||
-    p === 'nm' ||
-    p === 'em'
-  ) {
-    phenotype = 'Normal Metabolizer';
-    isDefective = false;
-  } else {
-    // 2. Genotype inference if phenotype string was unspecified, generic, or missing
-    if (
-      g.includes('*2/*2') ||
-      g.includes('*3/*3') ||
-      g.includes('*4/*4') ||
-      g.includes('*5/*5') ||
-      g.includes('*6/*6') ||
-      g.includes('*2/*3') ||
-      g.includes('*3/*4') ||
-      g.includes('*4/*5') ||
-      g.includes('*2a') ||
-      g.includes('c.1905+1g>a') ||
-      (cleanGene.includes('CYP2D6') && (g.includes('*4/*4') || g.includes('*4/*5') || g.includes('*5/*5'))) ||
-      (cleanGene.includes('CYP2C19') && (g.includes('*2/*2') || g.includes('*3/*3') || g.includes('*2/*3'))) ||
-      (cleanGene.includes('SLCO1B1') && g.includes('*5/*5'))
-    ) {
-      phenotype = 'Poor Metabolizer';
-      isDefective = true;
-    } else if (
-      g.includes('*1/*2') ||
-      g.includes('*1/*3') ||
-      g.includes('*1/*4') ||
-      g.includes('*1/*5') ||
-      g.includes('*1/*6') ||
-      g.includes('*1/*9') ||
-      g.includes('*1/*10') ||
-      g.includes('*1/*22') ||
-      g.includes('*1/*41') ||
-      g.includes('*4+*68') ||
-      g.includes('*41') ||
-      g.includes('*22') ||
-      g.includes('*2/*17') ||
-      g.includes('*1/*3a') ||
-      g.includes('521t>c') ||
-      g.includes('l/s') ||
-      g.includes('la/sa') ||
-      g.includes('*4') ||
-      g.includes('*2') ||
-      g.includes('*3') ||
-      g.includes('*6')
-    ) {
-      phenotype = 'Intermediate Metabolizer';
-      isDefective = true;
-    } else if (
-      g.includes('*1/*17') ||
-      g.includes('*1/*1xn') ||
-      g.includes('*1f/*1f') ||
-      g.includes('*1/*1f')
-    ) {
-      phenotype = 'Rapid Metabolizer';
-      isDefective = true;
-    } else if (
-      g.includes('*17/*17') ||
-      g.includes('*2xn') ||
-      g.includes('*1xn/*1xn')
-    ) {
-      phenotype = 'Ultrarapid Metabolizer';
-      isDefective = true;
-    } else {
-      // Default to Standard Functional Clearance
-      phenotype = 'Normal Metabolizer';
-      isDefective = false;
-    }
-  }
-
-  // Genotype string formatting: clean away spurious tokens like "and", "gene", "unspecified"
-  let cleanGenotype = (rawGenotype || '').trim();
-  if (
-    !cleanGenotype ||
-    /^(and|gene|unspecified|unknown|reference|cyp|not\s*evaluated|unspecified\s*genotype)$/i.test(cleanGenotype) ||
-    cleanGenotype.length < 2
-  ) {
-    if (phenotype === 'Poor Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6')
-        ? '*4/*4'
-        : cleanGene.includes('CYP3A5')
-        ? '*3/*3'
-        : cleanGene.includes('SLCO1B1')
-        ? '*5/*5'
-        : cleanGene.includes('DPYD')
-        ? '*2A/*2A'
-        : '*2/*2';
-    } else if (phenotype === 'Intermediate Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6')
-        ? '*1/*4'
-        : cleanGene.includes('CYP2B6')
-        ? '*1/*6'
-        : cleanGene.includes('CYP3A4')
-        ? '*1/*22'
-        : cleanGene.includes('TPMT')
-        ? '*1/*3A'
-        : '*1/*2';
-    } else if (phenotype === 'Rapid Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP1A2') ? '*1F/*1F' : '*1/*17';
-    } else if (phenotype === 'Ultrarapid Metabolizer') {
-      cleanGenotype = cleanGene.includes('CYP2D6') ? '*1/*1xN' : '*17/*17';
-    } else {
-      cleanGenotype = '*1/*1';
-    }
-  }
-
-  return { phenotype, genotype: cleanGenotype, isDefective };
+  return {
+    phenotype: resolved.phenotype,
+    genotype: resolved.genotype,
+    isDefective: resolved.isActionableVariant,
+    reportedPhenotype: resolved.reportedPhenotype,
+    reportedGenotype: resolved.reportedGenotype,
+    uncertaintyReason: resolved.uncertaintyReason,
+  };
 }
 
 /**
@@ -1204,21 +1044,24 @@ export class PharmacogenomicsAdvisor {
     const custom = this.customEnzymeMetabolism();
     const result: Record<string, ResolvedGeneStatus> = {};
 
-    for (const g of MONITORED_PHARMACOGENES) {
-      if (custom[g] && g !== 'CYP2C19') {
-        result[g] = resolveGeneStatusWithConflictDetection(g, [
-          {
-            gene: g,
-            reportedPhenotype: custom[g].phenotype,
-            reportedGenotype: custom[g].genotype,
-            source: 'User Specified',
-          },
-        ]);
-        continue;
+    const extractVariantReportedGenotype = (vr: GenomicVariant, gene: string): string | undefined => {
+      const candidateDiplotype = (vr.diplotype || '').trim();
+      if (candidateDiplotype) return candidateDiplotype;
+      const star = (vr.starAllele || '').trim();
+      // Prefer a star-allele diplotype (e.g. *1/*5, *4/*41) or HLA allele over raw single-SNP letters (T/C, G/A)
+      if (/\*[^/\s]+\/\*[^/\s]+/.test(star) || /^HLA-[AB]\*/i.test(star)) {
+        return star;
       }
+      if (gene === 'VKORC1' || gene === 'ABCG2') {
+        return vr.genotype || star || undefined;
+      }
+      return vr.genotype || star || undefined;
+    };
 
+    for (const g of MONITORED_PHARMACOGENES) {
       const observations: GenePhenotypeObservation[] = [];
-      if (g === 'CYP2C19' && custom[g]) {
+
+      if (custom[g]) {
         observations.push({
           gene: g,
           reportedPhenotype: custom[g].phenotype,
@@ -1226,24 +1069,32 @@ export class PharmacogenomicsAdvisor {
           source: 'User Specified',
         });
       }
-      for (const lab of labs) {
-        if ((lab.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)) {
-          observations.push({
-            gene: g,
-            reportedPhenotype: lab.reportedPhenotype,
-            reportedGenotype: lab.reportedGenotype,
-            source: lab['sourceDocumentName'] || lab.lab || 'Uploaded Genetic Report',
-          });
-        }
+
+      const matchingLabs = labs.filter((lab) =>
+        (lab.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)
+      );
+      for (const lab of matchingLabs) {
+        observations.push({
+          gene: g,
+          reportedPhenotype: lab.reportedPhenotype,
+          reportedGenotype: lab.reportedGenotype,
+          source: lab['sourceDocumentName'] || lab.lab || 'Uploaded Genetic Report',
+        });
       }
+
       for (const vr of vars) {
         if ((vr.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)) {
+          // Skip catalog-only variant descriptions if an authoritative laboratory finding already exists for this gene
+          // unless the variant explicitly provides a distinct star-allele diplotype or clinical phenotype
+          const isCatalogPlaceholder = /documented\s+.*in\s+literature/i.test(vr.phenotype || '');
+          const vrGenotype = extractVariantReportedGenotype(vr, g);
+          if (matchingLabs.length > 0 && isCatalogPlaceholder && (!vrGenotype || !/\*[^/\s]+\/\*/.test(vrGenotype))) {
+            continue;
+          }
           observations.push({
             gene: g,
-            reportedPhenotype: vr.phenotype,
-            reportedGenotype: g === 'CYP2C19'
-              ? vr.diplotype || vr.genotype || vr.starAllele
-              : vr.starAllele || vr.diplotype || vr.genotype,
+            reportedPhenotype: isCatalogPlaceholder ? undefined : vr.phenotype,
+            reportedGenotype: vrGenotype,
             source: vr.testedLab || 'Detected Variant',
           });
         }
@@ -2503,29 +2354,10 @@ export class PharmacogenomicsAdvisor {
       this.detectedVariants.set(mergedVars);
     }
 
-    // Automatically synchronize extracted enzyme phenotypes into customEnzymeMetabolism
-    // so the Patient Level of Metabolism dropdowns and red-flag checks are immediately populated with report findings
-    const coreEnzymeGenes = ['CYP2C19', 'CYP2D6', 'CYP2C9', 'CYP2B6', 'CYP3A4', 'CYP3A5', 'CYP1A2', 'SLCO1B1', 'DPYD', 'TPMT'];
-    for (const gene of coreEnzymeGenes) {
-      const matchingLabs = (this.laboratoryFindings() || []).filter((l) =>
-        l.gene.toUpperCase().replace(/\s+/g, '').includes(gene)
-      );
-      const foundLab =
-        matchingLabs.find((l) => /oneome|rightmed|genesight|invitae|molecular/i.test(l.sourceDocumentName || '')) ||
-        matchingLabs[0];
-      const foundVar = (this.detectedVariants() || []).find((v) =>
-        v.gene.toUpperCase().replace(/\s+/g, '').includes(gene)
-      );
-      if (foundLab || foundVar) {
-        const rawP = foundLab?.reportedPhenotype || foundVar?.phenotype;
-        const rawG = foundLab?.reportedGenotype || foundVar?.starAllele;
-        const norm = normalizeEnzymePhenotype(rawP, rawG, gene);
-        this.customEnzymeMetabolism.update((prev) => ({
-          ...prev,
-          [gene]: { phenotype: norm.phenotype, genotype: norm.genotype },
-        }));
-      }
-    }
+    // Note: Do NOT auto-overwrite customEnzymeMetabolism with only the first matching lab row.
+    // resolvedPharmacogenes() and patientEnzymeMetabolism() read all laboratoryFindings() and
+    // detectedVariants() directly so multi-report conflict detection works across every pharmacogene
+    // and manual user overrides remain cleanly separated from laboratory-reported data.
 
     // Populate active loaded documents list
     const identifiedDocs: LoadedDocumentRecord[] = [];
@@ -2846,15 +2678,15 @@ export class PharmacogenomicsAdvisor {
           ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs3892097'],
           gene: 'CYP2D6',
           starAllele: '*4/*41',
-          genotype: 'Intermediate to Poor',
-          phenotype: 'Poor to Intermediate Metabolizer',
+          genotype: '*4/*41',
+          phenotype: 'Intermediate Metabolizer',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
         {
           ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs28399433'],
           gene: 'CYP2B6',
           starAllele: '*1/*6',
-          genotype: 'G/T',
+          genotype: '*1/*6',
           phenotype: 'Intermediate Metabolizer',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
@@ -2862,7 +2694,7 @@ export class PharmacogenomicsAdvisor {
           ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs4149056'],
           gene: 'SLCO1B1',
           starAllele: '*1/*5',
-          genotype: 'T/C',
+          genotype: '*1/*5',
           phenotype: 'Decreased Function',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
@@ -2887,10 +2719,10 @@ export class PharmacogenomicsAdvisor {
           reportDate: '2025-02-10',
           gene: 'CYP2D6',
           reportedGenotype: '*4/*41',
-          reportedPhenotype: 'Poor to Intermediate Metabolizer',
+          reportedPhenotype: 'Intermediate Metabolizer',
           sourceDocumentName: 'Fictional_PGx_Example_Report.pdf',
           sourcePage: 1,
-          exactSupportingText: 'CYP2D6 *4/*41: Reduced CYP2D6 metabolic activity (synthetic demo finding).',
+          exactSupportingText: 'CYP2D6 *4/*41 (Activity Score 0.5): Intermediate Metabolizer per CPIC 2019 consensus (synthetic demo finding).',
           status: 'confirmed',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
@@ -3379,14 +3211,16 @@ export class PharmacogenomicsAdvisor {
       detectedVariants: [
         {
           ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs4244285'],
-          genotype: 'A/A',
-          phenotype: 'Reported by laboratory as CYP2C19 Poor Metabolizer (*2/*2)',
+          starAllele: '*2/*2',
+          genotype: '*2/*2',
+          phenotype: 'Poor Metabolizer',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
         {
           ...KNOWN_PHARMACOGENOMIC_VARIANTS['rs4149056'],
-          genotype: 'C/C',
-          phenotype: 'Reported by laboratory as SLCO1B1 Decreased Function (*5/*5)',
+          starAllele: '*5/*5',
+          genotype: '*5/*5',
+          phenotype: 'Poor Function',
           attribution: LAB_FINDING_ATTRIBUTION,
         },
       ],
@@ -3513,7 +3347,28 @@ export class PharmacogenomicsAdvisor {
       variants.length > 0 ||
       Object.keys(this.customEnzymeMetabolism()).length > 0;
 
-    const pgxEval = evaluateDrugSpecificPgx(name, genericName || resolvedGeneric, resolvedGenes);
+    const medObj =
+      typeof medNameOrItem === 'string'
+        ? undefined
+        : 'medication' in medNameOrItem
+          ? medNameOrItem.medication
+          : medNameOrItem;
+    const profile = this.patientProfile();
+    const clinicalContext: ClinicalContextVariables = {
+      dose: medObj?.dose,
+      route: medObj?.route,
+      indication: medObj?.indication,
+      medicationStatus:
+        medObj && 'status' in medObj && medObj.status === 'prior' ? 'historical' : 'current',
+      allergies: profile?.allergies,
+    };
+
+    const pgxEval = evaluateDrugSpecificPgx(
+      name,
+      genericName || resolvedGeneric,
+      resolvedGenes,
+      clinicalContext
+    );
     if (pgxEval && hasPatientGeneticData) {
       if (pgxEval.isActionable) {
         hasMetabolizerDefect = true;
@@ -3530,10 +3385,17 @@ export class PharmacogenomicsAdvisor {
         reasons.push(
           `Conflicting ${pgxEval.gene} Genetic Results: ${pgxEval.mechanismSummary}`
         );
+      } else if (pgxEval.clinicalActionTier === 'informational_pk_only') {
+        gene = pgxEval.gene;
+        phenotype = pgxEval.phenotype;
+        genotype = pgxEval.genotype;
+        reasons.push(
+          `${pgxEval.badgeLabel} (Informational PK Only — Not an Actionable Dosing Contraindication): ${pgxEval.mechanismSummary}`
+        );
       }
     }
 
-    // 3. Official FDA Prescribing Information Boxed Warning
+    // 3. Official FDA Prescribing Information Warnings (strictly separate Boxed Warnings from non-boxed restrictions/precautions)
     const label =
       this.openFdaLabels()[lowerName] ||
       this.openFdaLabels()[lowerGeneric] ||
@@ -3544,6 +3406,13 @@ export class PharmacogenomicsAdvisor {
     if (boxedWarningSummary) {
       hasBoxedWarning = true;
       reasons.push(`Official FDA Boxed Warning: ${boxedWarningSummary}`);
+    }
+    if (catalogDrug?.fdaLabelWarnings && catalogDrug.fdaLabelWarnings.length > 0) {
+      for (const fdaWarn of catalogDrug.fdaLabelWarnings) {
+        reasons.push(
+          `${fdaWarn.categoryLabel} (${fdaWarn.sectionReference}): ${fdaWarn.summary} [${fdaWarn.authoritativeLabel}, ${fdaWarn.labelRevision}]`
+        );
+      }
     }
 
     // CRITICAL CLINICAL GUARDRAIL:
@@ -3994,28 +3863,9 @@ export class PharmacogenomicsAdvisor {
           console.warn(`PharmGKB clinical annotations query note for ${term}:`, e);
         }
 
-        // Look up corresponding gene and phenotype for this medication from patient findings
-        let matchedGene: string | undefined;
-        let matchedPhenotype: string | undefined;
-        for (const v of this.detectedVariants()) {
-          const vGene = (v.gene || '').toUpperCase();
-          const lTerm = term.toLowerCase();
-          if (
-            (vGene === 'CYP2C19' && (lTerm.includes('clopidogrel') || lTerm.includes('plavix') || lTerm.includes('escitalopram') || lTerm.includes('lexapro'))) ||
-            (vGene === 'CYP2D6' && (lTerm.includes('paroxetine') || lTerm.includes('paxil') || lTerm.includes('tramadol') || lTerm.includes('codeine') || lTerm.includes('fluoxetine'))) ||
-            (vGene === 'CYP2C9' && (lTerm.includes('warfarin') || lTerm.includes('coumadin') || lTerm.includes('celecoxib') || lTerm.includes('celebrex'))) ||
-            (vGene === 'SLCO1B1' && (lTerm.includes('simvastatin') || lTerm.includes('zocor') || lTerm.includes('atorvastatin'))) ||
-            (vGene === 'DPYD' && (lTerm.includes('capecitabine') || lTerm.includes('xeloda') || lTerm.includes('5-fu')))
-          ) {
-            matchedGene = v.gene;
-            matchedPhenotype = v.phenotype;
-            break;
-          }
-        }
-
-        // 4. Live FDA FAERS / AEMS Disproportionality Calculation (Moore, Glenmullen & Furberg Algorithm)
+        // 4. Live exploratory openFDA FAERS disproportionality query (medication name only — ZERO patient genetic data transmitted)
         try {
-          const livePrr = await this.prr.fetchLiveFaersPrr(term, forceRefresh, { gene: matchedGene, phenotype: matchedPhenotype });
+          const livePrr = await this.prr.fetchLiveFaersPrr(term, forceRefresh);
           if (livePrr) {
             this.liveFaersPrrMap.update((curr) => {
               const next = { ...curr, [lowerTerm]: livePrr };

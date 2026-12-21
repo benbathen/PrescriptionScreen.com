@@ -80,16 +80,16 @@
           </button>
         </nav>
 
-        <!-- Right Side: Calm Local Privacy Trust Badge -->
+        <!-- Right Side: Transparent Privacy & Data Flow Badge -->
         <div class="flex items-center space-x-2 shrink-0">
           <button
             type="button"
             (click)="openSecurityModal()"
             class="flex items-center space-x-1.5 min-h-[38px] px-3 py-1 rounded-lg text-xs font-semibold text-emerald-950 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100/80 transition-all cursor-pointer"
-            title="100% Private — Your medications and optional DNA files run locally in your browser and never leave your device.">
+            title="Uploaded medical records and genetic files stay in your browser and are never sent to external AI OCR. Generic medication names may be queried anonymously against public FDA and regulatory databases.">
             <mat-icon class="text-sm text-emerald-700">verified_user</mat-icon>
-            <span class="hidden sm:inline">100% Private &bull; Runs Locally in Your Browser</span>
-            <span class="sm:hidden">100% Private</span>
+            <span class="hidden sm:inline">Privacy-First &bull; Records Stay in Browser</span>
+            <span class="sm:hidden">Local Privacy</span>
           </button>
 
           <button
@@ -567,61 +567,182 @@
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <!-- Left Column: What needs attention (2 cols) -->
           <div class="lg:col-span-2 space-y-5">
-            <!-- Medication Risk Scores (1-10) Overview -->
-            @if (medicationRiskScorecards().length > 0) {
+            <!-- 5-Tier Explainable Evidence Overview (Identical to Paid Physician Discussion Packet) -->
+            @let tierReport = clinicalTierReport();
+            @if (tierReport.medications.length > 0) {
               <section class="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-xs space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 pb-3 border-b border-slate-200">
                   <div>
-                    <h2 class="text-xl font-bold text-slate-900 tracking-tight">Medication Risk Scores</h2>
+                    <h2 class="text-xl font-bold text-slate-900 tracking-tight">Evidence-Based Medication Screening (5-Tier Model)</h2>
                     <p class="text-xs sm:text-sm text-slate-600 mt-0.5">
-                      Prescribing risk rating for each medication based on FDA adverse-event rates, interactions{{ hasGeneticProfile() ? ', and your DNA results' : '' }}.
+                      Independent evidence categories for clinician review. Multiple findings coexist per medication and are never blended into a false contraindication or individual risk probability.
                     </p>
                   </div>
-                  <div class="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0 tabular-nums">
-                    1 = Lowest Risk <span aria-hidden="true">&middot;</span> 10 = Highest Risk
+                  <span class="text-[11px] font-semibold text-slate-500 whitespace-nowrap shrink-0">
+                    Deterministic Rules &middot; Dashboard &amp; PDF Parity
+                  </span>
+                </div>
+
+                <!-- 5-Tier Legend & Counts Strip -->
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                  <div class="rounded-xl border border-red-200 bg-red-50/70 p-2.5 space-y-0.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-red-800 text-[11px]">RED</span>
+                      <span class="text-base font-extrabold text-red-900 tabular-nums">{{ tierReport.tierCounts.RED }}</span>
+                    </div>
+                    <div class="text-[10px] font-semibold text-red-800">Established Contraindication</div>
+                  </div>
+                  <div class="rounded-xl border border-orange-200 bg-orange-50/70 p-2.5 space-y-0.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-orange-800 text-[11px]">ORANGE</span>
+                      <span class="text-base font-extrabold text-orange-950 tabular-nums">{{ tierReport.tierCounts.ORANGE }}</span>
+                    </div>
+                    <div class="text-[10px] font-semibold text-orange-900">Actionable Warning</div>
+                  </div>
+                  <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-2.5 space-y-0.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-amber-800 text-[11px]">YELLOW</span>
+                      <span class="text-base font-extrabold text-amber-950 tabular-nums">{{ tierReport.tierCounts.YELLOW }}</span>
+                    </div>
+                    <div class="text-[10px] font-semibold text-amber-900">Surveillance / Research</div>
+                  </div>
+                  <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 space-y-0.5">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-slate-700 text-[11px]">GRAY</span>
+                      <span class="text-base font-extrabold text-slate-900 tabular-nums">{{ tierReport.tierCounts.GRAY }}</span>
+                    </div>
+                    <div class="text-[10px] font-semibold text-slate-700">Missing / Uncertain</div>
+                  </div>
+                  <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5 space-y-0.5 col-span-2 sm:col-span-1">
+                    <div class="flex items-center justify-between">
+                      <span class="font-extrabold text-emerald-800 text-[11px]">GREEN</span>
+                      <span class="text-base font-extrabold text-emerald-950 tabular-nums">{{ tierReport.tierCounts.GREEN }}</span>
+                    </div>
+                    <div class="text-[10px] font-semibold text-emerald-900">No Conflict (Not Safety Guarantee)</div>
                   </div>
                 </div>
 
+                <!-- Extracted Record Confirmation Prompt (when uploaded files exist) -->
+                @if (loadedDocuments().length > 0 && !extractedRecordsConfirmed()) {
+                  <div class="rounded-xl border border-amber-300 bg-amber-50/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+                    <div class="flex items-start gap-2">
+                      <mat-icon class="text-amber-700 text-base shrink-0 mt-0.5">fact_check</mat-icon>
+                      <p class="leading-relaxed">
+                        <strong>Review &amp; Confirm Extracted Records:</strong> {{ tierReport.extractedRecordReviewNotice }}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      (click)="confirmExtractedRecords()"
+                      class="px-3.5 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold text-xs shrink-0 cursor-pointer transition-colors">
+                      I Confirmed My Records
+                    </button>
+                  </div>
+                }
+
+                <!-- Urgent Symptom & Non-Autonomous Adjustment Notice -->
+                <div class="rounded-xl border border-slate-200 bg-slate-50/90 p-3 flex items-start gap-2 text-[11px] text-slate-700 leading-relaxed">
+                  <mat-icon class="text-teal-700 text-base shrink-0 mt-0.5">health_and_safety</mat-icon>
+                  <p>{{ tierReport.urgentSymptomNotice }}</p>
+                </div>
+
+                <!-- Per-Medication 5-Tier Rows with Expandable Explainable Findings -->
                 <div class="divide-y divide-slate-200">
-                  @for (card of medicationRiskScorecards(); track card.medication.id) {
-                    @let tone = getRiskToneClasses(card.assessment.tone);
-                    <div class="py-3.5 first:pt-1 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div class="min-w-0 flex-1 space-y-1">
-                        <div class="flex items-baseline gap-2 flex-wrap">
-                          <span class="text-base font-bold text-slate-900">{{ card.medication.name }}</span>
-                          @if (card.medication.genericName && card.medication.genericName.toLowerCase() !== card.medication.name.toLowerCase()) {
-                            <span class="text-xs font-mono text-slate-500">{{ card.medication.genericName }}</span>
-                          }
-                          <span class="text-xs font-semibold" [class]="tone.tierText">
-                            &middot; {{ card.assessment.tier }}
-                          </span>
-                        </div>
-                        @if (card.assessment.factors.length > 0) {
-                          <div class="text-xs text-slate-600 leading-relaxed">
-                            @for (factor of card.assessment.factors; track factor.label; let last = $last) {
-                              <span>{{ factor.label }}</span>@if (!last) {<span aria-hidden="true" class="mx-1.5 text-slate-300">&middot;</span>}
+                  @for (medTier of tierReport.medications; track medTier.drugName) {
+                    @let badgeStyle = getTierBadgeClasses(medTier.highestTier);
+                    @let isExpanded = expandedTierMedKey() === medTier.drugName;
+                    <div class="py-3.5 first:pt-1 last:pb-0 space-y-2.5">
+                      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div class="min-w-0 flex-1 space-y-1">
+                          <div class="flex items-center gap-2 flex-wrap">
+                            <span
+                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider"
+                              [class]="badgeStyle.badge">
+                              {{ medTier.highestTier }} &middot; {{ medTier.tierShortLabel }}
+                            </span>
+                            <span class="text-base font-bold text-slate-900">{{ medTier.drugName }}</span>
+                            @if (medTier.activeIngredient && medTier.activeIngredient.toLowerCase() !== medTier.drugName.toLowerCase()) {
+                              <span class="text-xs font-mono text-slate-500">{{ medTier.activeIngredient }}</span>
                             }
                           </div>
-                        } @else {
-                          <p class="text-xs text-slate-500">{{ card.assessment.summary }}</p>
-                        }
+                          <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                            @if (medTier.coexistingTierCounts.RED > 0) {
+                              <span class="font-bold text-red-700">{{ medTier.coexistingTierCounts.RED }} Contraindication</span>
+                            }
+                            @if (medTier.coexistingTierCounts.ORANGE > 0) {
+                              <span class="font-semibold text-orange-800">{{ medTier.coexistingTierCounts.ORANGE }} Actionable / Label</span>
+                            }
+                            @if (medTier.coexistingTierCounts.YELLOW > 0) {
+                              <span class="font-medium text-amber-800">{{ medTier.coexistingTierCounts.YELLOW }} Surveillance / PK (Not Contraind.)</span>
+                            }
+                            @if (medTier.coexistingTierCounts.GRAY > 0) {
+                              <span class="font-medium text-slate-600">{{ medTier.coexistingTierCounts.GRAY }} Missing / Uncertain</span>
+                            }
+                            @if (medTier.highestTier === 'GREEN') {
+                              <span class="font-medium text-emerald-800">No supported conflict in coverage &mdash; NOT a guarantee of safety</span>
+                            }
+                          </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            (click)="toggleTierMedDetails(medTier.drugName)"
+                            class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1 cursor-pointer transition-colors">
+                            <mat-icon class="text-sm">{{ isExpanded ? 'expand_less' : 'expand_more' }}</mat-icon>
+                            <span>{{ isExpanded ? 'Hide Evidence' : ('Explain (' + medTier.findings.length + ')') }}</span>
+                          </button>
+                        </div>
                       </div>
 
-                      <div class="flex items-center gap-3.5 shrink-0">
-                        <div class="flex items-center gap-0.5" [attr.aria-label]="'Risk meter ' + card.assessment.score + ' out of 10'">
-                          @for (seg of riskSegments; track seg) {
-                            <span
-                              class="w-2.5 h-3.5 rounded-[2px] transition-colors"
-                              [class]="seg <= card.assessment.score ? tone.barFill : 'bg-slate-200'"></span>
+                      <!-- Expanded Structured Explainable Findings (Requirement #13) -->
+                      @if (isExpanded) {
+                        <div class="space-y-2.5 pl-2 sm:pl-3 border-l-2" [class]="badgeStyle.border">
+                          @for (f of medTier.findings; track f.id) {
+                            @let fStyle = getTierBadgeClasses(f.tier);
+                            <div class="rounded-xl border p-3.5 text-xs space-y-2" [class]="fStyle.border + ' ' + fStyle.bg">
+                              <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="px-2 py-0.5 rounded text-[10px] font-extrabold uppercase" [class]="fStyle.badge">
+                                  {{ f.tierLabel }}
+                                </span>
+                                <span class="text-[11px] font-semibold text-slate-600">{{ f.evidenceType }}</span>
+                              </div>
+                              <p class="text-slate-900 font-medium leading-relaxed">{{ f.exactFinding }}</p>
+                              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700">
+                                <div>
+                                  <span class="font-bold text-slate-800">Relevant Inputs:</span>
+                                  {{ f.relevantPatientInputs.join(' · ') }}
+                                </div>
+                                <div>
+                                  <span class="font-bold text-slate-800">Mechanism:</span>
+                                  {{ f.mechanism }}
+                                </div>
+                              </div>
+                              <div class="text-[11px] text-slate-600 space-y-1 pt-1 border-t border-black/5">
+                                <div><strong class="text-slate-800">Source &amp; Version:</strong> {{ f.sourceAndVersion }}</div>
+                                <div><strong class="text-slate-800">Limitations:</strong> {{ f.limitations }}</div>
+                                @if (f.clinicianQuestions.length > 0) {
+                                  <div>
+                                    <strong class="text-slate-800">Questions for Clinician:</strong>
+                                    <ul class="list-disc pl-4 mt-0.5 space-y-0.5">
+                                      @for (q of f.clinicianQuestions; track q) {
+                                        <li>{{ q }}</li>
+                                      }
+                                    </ul>
+                                  </div>
+                                }
+                              </div>
+                            </div>
                           }
                         </div>
-                        <div class="text-right min-w-[46px] tabular-nums">
-                          <span class="text-lg font-extrabold" [class]="tone.scoreText">{{ card.assessment.score }}</span><span class="text-xs font-semibold text-slate-400">/10</span>
-                        </div>
-                      </div>
+                      }
                     </div>
                   }
                 </div>
+
+                <p class="text-[11px] text-slate-500 pt-2 border-t border-slate-100 leading-relaxed">
+                  {{ tierReport.scopeAndLimitationsNotice }}
+                </p>
               </section>
             }
 
@@ -1577,7 +1698,7 @@
                   <div class="flex items-center justify-between text-slate-800">
                     <div class="flex items-center space-x-2">
                       <mat-icon class="text-teal-700 text-base">picture_as_pdf</mat-icon>
-                      <span class="font-bold text-slate-900">Official Doctor Safety Report (PDF)</span>
+                      <span class="font-bold text-slate-900">Physician Discussion Packet (PDF)</span>
                     </div>
                     <span class="font-extrabold text-sm text-teal-900">{{ pricing.displayFull }}</span>
                   </div>
@@ -3711,9 +3832,9 @@
                       <span class="text-[10px] text-slate-500 block font-mono">Cases a = {{ res.case_count_a ?? res.contingency.a }}</span>
                     </div>
                     <div class="bg-white/90 rounded-lg p-3 text-center border border-black/5 shadow-2xs">
-                      <span class="text-[10px] uppercase font-bold text-slate-500 block">Composite Score (PGx)</span>
-                      <span class="text-2xl font-black text-rose-800 font-mono">{{ res.composite_score !== null ? res.composite_score : 'N/A' }}</span>
-                      <span class="text-[10px] text-slate-500 block font-mono">Multiplier: {{ res.pgx_multiplier ?? 1.0 }}x</span>
+                      <span class="text-[10px] uppercase font-bold text-slate-500 block">Statistical Scope</span>
+                      <span class="text-sm font-black text-amber-800 block mt-1">Population Only</span>
+                      <span class="text-[10px] text-slate-500 block">No PGx Multiplier</span>
                     </div>
                   </div>
 
@@ -3772,8 +3893,8 @@
                     &chi;&sup2; = [N &times; (|a&times;d - b&times;c| - N/2)&sup2;] / [(a + b)(c + d)(a + c)(b + d)] = <strong>{{ calcPrrResult().chi_square ?? calcPrrResult().chiSquare }}</strong>
                   </div>
                   <div class="pt-2 border-t border-slate-200">
-                    <strong>4. Pharmacogenomic Risk Multiplier & Composite Score:</strong><br />
-                    Composite Score = Base Disproportionality &times; PGx Multiplier = <strong>{{ calcPrrResult().composite_score ?? 'N/A' }}</strong> (PGx: {{ calcPrrResult().pgx_multiplier ?? 1.0 }}x)
+                    <strong>4. Independence Guardrail:</strong><br />
+                    Population reporting ratios (PRR/ROR) are <strong>never</strong> multiplied by CYP450 or other genetic phenotypes and never alone establish a clinical contraindication.
                   </div>
                 </div>
                 <p class="text-[11px] text-slate-500 leading-relaxed">
@@ -6793,8 +6914,8 @@
               <mat-icon>security</mat-icon>
             </div>
             <div>
-              <h3 class="text-base font-bold text-slate-900">End-to-End Encryption Vault</h3>
-              <p class="text-xs text-slate-500">Client-Side Zero-Knowledge Cryptography (AES-256-GCM)</p>
+              <h3 class="text-base font-bold text-slate-900">Local Browser Session Encryption</h3>
+              <p class="text-xs text-slate-500">Optional local browser storage protection (Web Crypto AES-256-GCM)</p>
             </div>
           </div>
           <button
@@ -7641,16 +7762,16 @@
           (click)="openSecurityModal()"
           class="text-emerald-700 font-medium flex items-center space-x-1 hover:underline cursor-pointer">
           <mat-icon class="text-xs">shield</mat-icon>
-          <span>E2EE Active · HIPAA § 164.312 Safeguards</span>
+          <span>Privacy &amp; Data Flow Center</span>
         </button>
       </div>
       <div>
-        <span>CPIC Guidelines &bull; openFDA FAERS API &bull; HIPAA Safe Harbor (§ 164.514)</span>
+        <span>CPIC Guidelines &bull; DailyMed / FDA Labeling &bull; openFDA Exploratory FAERS</span>
       </div>
     </div>
   </footer>
 
-  <!-- HIPAA § 164.312(a)(2)(iii) Workstation Session Lock Screen -->
+  <!-- Local Browser Session Lock Screen -->
   @if (isSessionLocked()) {
     <div class="fixed inset-0 z-50 bg-slate-900/80 backdrop-blur-md flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-md w-full p-7 text-center space-y-4 shadow-2xl border border-slate-200">
@@ -7658,22 +7779,22 @@
           <mat-icon class="text-3xl">lock</mat-icon>
         </div>
         <div>
-          <h2 class="text-lg font-bold text-slate-900">Workstation Session Locked</h2>
+          <h2 class="text-lg font-bold text-slate-900">Browser Session Locked</h2>
           <p class="text-xs text-slate-600 mt-1">
-            Locked automatically after 15 minutes of inactivity in compliance with HIPAA § 164.312(a)(2)(iii) workstation security standards.
+            Locked automatically after 15 minutes of inactivity to protect on-screen information from shoulder surfing on shared devices.
           </p>
         </div>
         <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl text-left text-xs space-y-1.5 text-slate-600 font-mono">
           <div class="flex justify-between">
-            <span class="text-slate-400">Cipher:</span>
-            <span class="font-bold text-slate-800">AES-GCM-256 (Web Crypto)</span>
+            <span class="text-slate-400">Local Session Cipher:</span>
+            <span class="font-bold text-slate-800">AES-GCM-256 (Browser Web Crypto)</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-400">Memory State:</span>
-            <span class="font-bold text-emerald-700">Encrypted in Browser</span>
+            <span class="text-slate-400">Document Processing:</span>
+            <span class="font-bold text-emerald-700">Local Browser Only</span>
           </div>
           <div class="flex justify-between">
-            <span class="text-slate-400">Key Fingerprint:</span>
+            <span class="text-slate-400">Session Key ID:</span>
             <span class="text-slate-700">{{ keyFingerprint() }}</span>
           </div>
         </div>
@@ -7682,13 +7803,13 @@
           (click)="unlockSessionNow()"
           class="w-full py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm shadow-xs transition-colors flex items-center justify-center space-x-2 cursor-pointer">
           <mat-icon class="text-base">lock_open</mat-icon>
-          <span>Resume Workstation Session</span>
+          <span>Resume Browser Session</span>
         </button>
       </div>
     </div>
   }
 
-  <!-- Security & HIPAA Privacy Center Modal -->
+  <!-- Privacy & Data Flow Center Modal -->
   @if (isSecurityModalOpen()) {
     <div class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
@@ -7699,8 +7820,8 @@
               <mat-icon class="text-xl">security</mat-icon>
             </div>
             <div>
-              <h3 class="text-base font-bold text-slate-900">Security & HIPAA Privacy Center</h3>
-              <p class="text-xs text-slate-500">End-to-End Encryption, Safe Harbor De-identification & Audit Ledger</p>
+              <h3 class="text-base font-bold text-slate-900">Privacy &amp; Data Flow Center</h3>
+              <p class="text-xs text-slate-500">Transparent Data Handling, Local Browser Controls &amp; Session Deletion</p>
             </div>
           </div>
           <button
@@ -7712,68 +7833,73 @@
         </div>
 
         <!-- Modal Body (Scrollable) -->
-        <div class="p-6 space-y-6 overflow-y-auto flex-1 text-xs text-slate-700">
-          <!-- Card 1: End-to-End Encryption -->
-          <div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-3">
+        <div class="p-6 space-y-5 overflow-y-auto flex-1 text-xs text-slate-700">
+          <!-- Card 1: Documented Data Flows -->
+          <div class="p-4 rounded-xl border border-emerald-200 bg-emerald-50/40 space-y-2.5">
             <div class="flex items-center justify-between">
               <div class="flex items-center space-x-2">
-                <mat-icon class="text-emerald-700 text-base">lock</mat-icon>
-                <span class="font-bold text-emerald-950 text-sm">End-to-End Payload Encryption (E2EE)</span>
+                <mat-icon class="text-emerald-700 text-base">verified_user</mat-icon>
+                <span class="font-bold text-emerald-950 text-sm">How Your Data Flows</span>
               </div>
               <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 uppercase">
-                Active
+                Local-First
               </span>
             </div>
-            <p class="text-slate-600">
-              Clinical payloads are encrypted using the W3C Web Cryptography API with authenticated <strong>AES-GCM 256-bit</strong> and randomized 96-bit initialization vectors. The session key is generated ephemerally in browser memory and is never transmitted or stored in unencrypted form.
-            </p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-emerald-200/60 font-mono text-[11px]">
-              <div>
-                <span class="text-slate-400 block text-[10px] uppercase font-sans">Algorithm</span>
-                <span class="font-bold text-slate-800">AES-GCM-256</span>
-              </div>
-              <div>
-                <span class="text-slate-400 block text-[10px] uppercase font-sans">Key Fingerprint</span>
-                <span class="font-bold text-slate-800">{{ keyFingerprint() }}</span>
-              </div>
-              <div>
-                <span class="text-slate-400 block text-[10px] uppercase font-sans">Transit Security</span>
-                <span class="font-bold text-slate-800">TLS 1.3 / Strict No-Store</span>
-              </div>
-            </div>
+            <ul class="space-y-1.5 text-slate-700 list-disc pl-4 leading-relaxed">
+              <li>
+                <strong>Medical Records &amp; Genetic Files Stay in Your Browser:</strong> Selectable-text PDF, CSV, VCF, and TXT files are parsed locally in your browser. External cloud OCR is <strong>disabled</strong>; scanned images are never sent to external AI services.
+              </li>
+              <li>
+                <strong>Public Medication Reference Lookups:</strong> Generic drug names you enter may be sent to our server strictly to retrieve public FDA labeling (openFDA/DailyMed) and exploratory adverse-event reporting counts. Your name, uploaded files, and genetic variants are <strong>never</strong> included in these requests.
+              </li>
+              <li>
+                <strong>Checkout &amp; Aggregate Metrics:</strong> Optional $20 report checkout uses Stripe with an anonymous purchase reference only (zero medications, DNA variants, or filenames). Aggregate funnel metrics exclude medication names, dosages, filenames, and genetic variants.
+              </li>
+              <li>
+                <strong>No Regulatory Certification Claimed:</strong> Prescription Screen is an informational medication-safety evidence organizer for clinician discussion. It does not claim HIPAA certification, FDA medical-device clearance, or exemption from applicable regulatory requirements.
+              </li>
+            </ul>
           </div>
 
-          <!-- Card 2: HIPAA Safe Harbor De-identification -->
-          <div class="p-4 rounded-xl border border-teal-200 bg-teal-50/40 space-y-3">
+          <!-- Card 2: Local Browser Session Storage & Deletion -->
+          <div class="p-4 rounded-xl border border-rose-200 bg-rose-50/40 space-y-3">
             <div class="flex items-center justify-between">
               <div class="flex items-center space-x-2">
-                <mat-icon class="text-teal-700 text-base">shield</mat-icon>
-                <span class="font-bold text-teal-950 text-sm">HIPAA Safe Harbor De-identification (§ 164.514)</span>
+                <mat-icon class="text-rose-700 text-base">delete_forever</mat-icon>
+                <span class="font-bold text-rose-950 text-sm">Delete All Local Session Data</span>
               </div>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800 border border-teal-300 uppercase">
-                Zero-Knowledge AI
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white text-rose-800 border border-rose-200 uppercase">
+                Instant Clear
               </span>
             </div>
             <p class="text-slate-600">
-              Before documents or text are processed with Google Gemini 3.8 Flash, direct identifiers (patient names, medical record numbers, dates of birth, phone numbers, addresses, and clinical facilities) are pseudonymized with cryptographic tokens. Only clinical semantics (medications, doses, gene symbols, alleles) are evaluated. Original context is re-hydrated locally in your browser.
+              Immediately erase all entered medications, genetic results, uploaded documents, browser session snapshots, and local activity logs from this browser window.
             </p>
-            <div class="flex items-center justify-between pt-2 border-t border-teal-200/60 text-xs">
-              <span class="font-medium text-slate-600">Identifiers protected this session:</span>
-              <span class="font-bold text-teal-800 bg-teal-100/80 px-2 py-0.5 rounded-md font-mono">{{ hipaaDeidentifiedCount() }} masked</span>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                (click)="deleteAllLocalSessionData()"
+                class="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold text-xs flex items-center space-x-1.5 cursor-pointer shadow-xs">
+                <mat-icon class="text-sm">delete_sweep</mat-icon>
+                <span>Delete All Local Session Data</span>
+              </button>
+              <span class="text-[11px] text-slate-500 font-mono">
+                Session Key ID: {{ keyFingerprint() }} &bull; Masked locally: {{ hipaaDeidentifiedCount() }}
+              </span>
             </div>
           </div>
 
-          <!-- Card 3: Session Watchdog Control -->
+          <!-- Card 3: Browser Inactivity Lock -->
           <div class="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
             <div class="flex items-center justify-between">
               <div class="flex items-center space-x-2">
                 <mat-icon class="text-slate-700 text-base">timer</mat-icon>
-                <span class="font-bold text-slate-900 text-sm">Workstation Inactivity Timeout (§ 164.312(a)(2)(iii))</span>
+                <span class="font-bold text-slate-900 text-sm">Browser Inactivity Screen Lock</span>
               </div>
               <span class="font-mono font-bold text-teal-800 text-sm">{{ formattedTimeRemaining() }} remaining</span>
             </div>
             <p class="text-slate-600">
-              In accordance with HIPAA workstation security implementation specifications, sessions automatically lock after 15 minutes of inactivity to prevent unauthorized viewing.
+              Your browser view automatically locks after 15 minutes of inactivity to reduce accidental viewing on shared computers.
             </p>
             <div class="flex items-center gap-2 pt-1">
               <button
@@ -7786,17 +7912,17 @@
                 type="button"
                 (click)="closeSecurityModal(); lockSessionNow()"
                 class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-medium cursor-pointer shadow-2xs">
-                Lock Session Now
+                Lock Screen Now
               </button>
             </div>
           </div>
 
-          <!-- Card 4: Audit Controls Ledger -->
+          <!-- Card 4: Local Session Activity Log -->
           <div class="space-y-3">
             <div class="flex items-center justify-between">
               <div class="flex items-center space-x-2">
                 <mat-icon class="text-slate-700 text-base">list_alt</mat-icon>
-                <span class="font-bold text-slate-900 text-sm">Audit Controls Ledger (§ 164.312(b))</span>
+                <span class="font-bold text-slate-900 text-sm">Local Session Activity Log</span>
               </div>
               <div class="flex items-center space-x-2">
                 <button
@@ -7804,7 +7930,7 @@
                   (click)="downloadAuditLog()"
                   class="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold flex items-center space-x-1 cursor-pointer shadow-2xs">
                   <mat-icon class="text-xs">download</mat-icon>
-                  <span>Export Audit JSON</span>
+                  <span>Export Activity JSON</span>
                 </button>
                 <button
                   type="button"
@@ -8117,19 +8243,19 @@
                 </div>
               </div>
 
-              <!-- Sample Flagged Red Contraindication + CPIC Alternative Card -->
-              <div class="rounded-xl border-2 border-red-500 bg-white p-4 space-y-3 shadow-xs">
+              <!-- Sample Actionable CPIC Guidance + Independent Surveillance Card -->
+              <div class="rounded-xl border-2 border-orange-400 bg-white p-4 space-y-3 shadow-xs">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
-                      Contraindicated / High Risk
+                    <span class="px-2 py-0.5 rounded bg-orange-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                      ORANGE &middot; Actionable CPIC Finding
                     </span>
                     <span class="font-bold text-sm sm:text-base text-slate-900">Escitalopram (Lexapro) 20 mg</span>
                   </div>
-                  <span class="text-xs font-extrabold text-red-700 font-mono">RISK 9/10</span>
+                  <span class="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">YELLOW &middot; FAERS Signal Separate</span>
                 </div>
                 <p class="text-xs text-slate-700 leading-relaxed">
-                  <strong>Primary Finding:</strong> CYP2C19 Poor Metabolizer (*2/*2) markedly reduces clearance of escitalopram, increasing systemic exposure and risk of dose-dependent QT prolongation and adverse effects. Verified openFDA FAERS signal: PRR 3.31x (Yates &chi;&sup2; = 1,350.4).
+                  <strong>Actionable PGx Finding:</strong> CYP2C19 Poor Metabolizer (*2/*2) markedly reduces clearance of escitalopram, increasing systemic exposure and dose-dependent QT prolongation risk (CPIC 2023 SSRI Guideline). <strong>Independent Surveillance Note (Not a Contraindication):</strong> openFDA FAERS reporting disproportionality PRR 3.31x (Yates &chi;&sup2; = 1,350.4).
                 </p>
                 <div class="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-950 space-y-1">
                   <div class="font-bold flex items-center gap-1.5 text-emerald-900">

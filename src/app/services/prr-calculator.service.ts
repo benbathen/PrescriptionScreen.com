@@ -43,16 +43,15 @@ export class PrrCalculatorService {
     c: number,
     d: number,
     drugName = 'Evaluated Substance',
-    eventName = 'Reported Event',
-    pgxOptions?: { gene?: string; phenotype?: string; customMultiplier?: number }
+    eventName = 'Reported Event'
   ): PrrCalculationResult {
     const validated = validateContingencyCells({ a, b, c, d });
     if (!validated.valid) {
       return {
         drugName,
         adverseEventCategory: eventName,
-        contingency: { a: Number(a) || 0, b: Number(b) || 0, c: Number(c) || 0, d: Number(d) || 0, totalEvaluated: 0 },
-        case_count_a: Number(a) || 0,
+        contingency: { a: 0, b: 0, c: 0, d: 0, totalEvaluated: 0 },
+        case_count_a: 0,
         ror: null,
         ror_lower_ci: null,
         ror_upper_ci: null,
@@ -74,13 +73,13 @@ export class PrrCalculatorService {
           database: 'Population Surveillance Dataset',
           reportingPeriod: 'Specified Query Interval',
           comparatorDefinition: 'Comparator cohort (c + d)',
-          methodology: 'Dual ROR/PRR screening logic with Yates chi-square and PGx integration',
+          methodology: 'Independent population-level ROR/PRR disproportionality with Yates chi-square',
           disclaimer: FAERS_POPULATION_DISCLAIMER,
         },
       };
     }
 
-    const output = calculatePrrDeterministic(validated.cells, pgxOptions);
+    const output = calculatePrrDeterministic(validated.cells);
 
     return {
       drugName,
@@ -101,8 +100,8 @@ export class PrrCalculatorService {
       prr_upper_ci: output.prr_upper_ci,
       chi_square: output.chi_square,
       is_high_risk_signal: output.is_high_risk_signal,
-      composite_score: output.composite_score,
-      pgx_multiplier: output.pgx_multiplier,
+      composite_score: null,
+      pgx_multiplier: 1.0,
       prrDisplay: output.prrFormatted,
       prrLowerCi: output.prrLowerCi,
       prrUpperCi: output.prrUpperCi,
@@ -122,14 +121,12 @@ export class PrrCalculatorService {
 
   /**
    * Explicit adapter for computing PRR from cohort totals.
-   * e.g. target drug total reports and comparator total reports.
    * Rejects event counts exceeding totals and validates non-negative safe integers.
    */
   calculatePrrFromTotals(
     input: PrrTotalsInput,
     drugName = 'Evaluated Substance',
-    eventName = 'Reported Event',
-    pgxOptions?: { gene?: string; phenotype?: string; customMultiplier?: number }
+    eventName = 'Reported Event'
   ): PrrCalculationResult {
     const adapted = totalsToCells(input);
     if (!adapted.valid) {
@@ -159,14 +156,14 @@ export class PrrCalculatorService {
           database: 'Population Surveillance Dataset',
           reportingPeriod: 'Specified Query Interval',
           comparatorDefinition: 'Comparator cohort',
-          methodology: 'Totals-to-cells adapter with Dual ROR/PRR and Yates chi-square',
+          methodology: 'Totals-to-cells adapter with independent ROR/PRR and Yates chi-square',
           disclaimer: FAERS_POPULATION_DISCLAIMER,
         },
       };
     }
 
     const { a, b, c, d } = adapted.cells;
-    return this.calculateEvansPrr(a, b, c, d, drugName, eventName, pgxOptions);
+    return this.calculateEvansPrr(a, b, c, d, drugName, eventName);
   }
 
   /**
@@ -191,13 +188,13 @@ export class PrrCalculatorService {
   }
 
   /**
-   * Fetch live statistics from FDA FAERS / AEMS and calculate PRR and ROR on live data
-   * using the Moore, Glenmullen & Furberg (PLoS ONE 2010) algorithm and log-space 95% CIs.
+   * Fetch live exploratory statistics from openFDA FAERS for a generic medication name.
+   * PRIVACY & STATISTICAL SAFEGUARD: Never transmits patient genetic variants, phenotypes,
+   * or multipliers in public API queries, and never modifies population reporting ratios with genetics.
    */
   async fetchLiveFaersPrr(
     drugName: string,
-    forceRefresh = false,
-    options?: { gene?: string; phenotype?: string; customMultiplier?: number }
+    forceRefresh = false
   ): Promise<LiveFaersPrrResult> {
     const clean = drugName.trim();
     if (!clean) {
@@ -205,9 +202,6 @@ export class PrrCalculatorService {
     }
     const params = new URLSearchParams({ drug: clean });
     if (forceRefresh) params.set('refresh', 'true');
-    if (options?.gene) params.set('gene', options.gene);
-    if (options?.phenotype) params.set('phenotype', options.phenotype);
-    if (options?.customMultiplier !== undefined) params.set('multiplier', options.customMultiplier.toString());
     const url = getApiUrl(`/api/openfda/faers-prr?${params.toString()}`);
     const res = await fetch(url);
     if (!res.ok) {

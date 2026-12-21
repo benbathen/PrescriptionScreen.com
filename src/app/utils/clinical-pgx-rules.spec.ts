@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   evaluateDrugSpecificPgx,
+  evaluatePhenoconversionAdvisories,
   getGeneFunctionalRoleLabel,
   normalizeDrugGenericKey,
   resolveCanonicalGenePhenotype,
@@ -8,6 +9,8 @@ import {
   type GenePhenotypeObservation,
   type ResolvedGeneStatus,
 } from './clinical-pgx-rules';
+import { PAN_PHARMACOPEIA_DRUGS } from './drug-interaction-database';
+import { buildClinicalEvidenceSummary } from './clinical-evidence-summary';
 
 function makeGeneStatus(
   gene: string,
@@ -245,6 +248,144 @@ describe('Drug-Specific CPIC & FDA Pharmacogenomic Rules', () => {
       expect(normalizeDrugGenericKey('Coumadin 5mg')).toBe('warfarin');
       expect(normalizeDrugGenericKey('Advil 400 mg')).toBe('ibuprofen');
       expect(normalizeDrugGenericKey('Aleve 220mg')).toBe('naproxen');
+    });
+  });
+
+  describe('Phase 1 Clinical Accuracy Upgrade Safeguards', () => {
+    it('resolves SLCO1B1 diplotypes strictly per CPIC 2022 (*1/*1 Normal, *1/*5 Decreased, *5/*5 Poor) and fails closed on raw SNPs or discordance', () => {
+      const normal = resolveCanonicalGenePhenotype('SLCO1B1', undefined, '*1/*1');
+      expect(normal.phenotype).toBe('Normal Function');
+      expect(normal.isActionableVariant).toBe(false);
+
+      const decreased = resolveCanonicalGenePhenotype('SLCO1B1', undefined, '*1/*5');
+      expect(decreased.phenotype).toBe('Decreased Function');
+      expect(decreased.isActionableVariant).toBe(true);
+
+      const poor = resolveCanonicalGenePhenotype('SLCO1B1', undefined, '*5/*5');
+      expect(poor.phenotype).toBe('Poor Function');
+      expect(poor.isActionableVariant).toBe(true);
+
+      // Raw single-SNP genotype without verified star alleles must fail closed
+      const rawSnp = resolveCanonicalGenePhenotype('SLCO1B1', undefined, 'T/C');
+      expect(rawSnp.phenotype).toBe('Indeterminate / Conflicting');
+      expect(rawSnp.isActionableVariant).toBe(false);
+
+      // Discordance between lab-reported phenotype and diplotype must fail closed
+      const discordant = resolveCanonicalGenePhenotype('SLCO1B1', 'Poor Function', '*1/*5');
+      expect(discordant.phenotype).toBe('Indeterminate / Conflicting');
+      expect(discordant.reportedGenotype).toBe('*1/*5');
+      expect(discordant.reportedPhenotype).toBe('Poor Function');
+    });
+
+    it('never invents diplotypes when only phenotype text is supplied across any pharmacogene', () => {
+      for (const [gene, pheno] of [
+        ['SLCO1B1', 'Decreased Function'],
+        ['CYP2D6', 'Poor Metabolizer'],
+        ['CYP2C19', 'Poor Metabolizer'],
+        ['CYP2C9', 'Intermediate Metabolizer'],
+        ['CYP2B6', 'Intermediate Metabolizer'],
+        ['DPYD', 'Intermediate Metabolizer'],
+        ['TPMT', 'Poor Metabolizer'],
+      ] as const) {
+        const res = resolveCanonicalGenePhenotype(gene, pheno, undefined);
+        expect(res.genotype).toBe('');
+      }
+    });
+
+    it('handles CYP2D6 copy-number variation: unambiguous duplication succeeds, ambiguous unphased CNV fails closed and withholds actionable guidance', () => {
+      const unambiguousUm = resolveCanonicalGenePhenotype('CYP2D6', undefined, '*1/*1x2');
+      expect(unambiguousUm.phenotype).toBe('Ultrarapid Metabolizer');
+      expect(unambiguousUm.isActionableVariant).toBe(true);
+
+      const unambiguousPm = resolveCanonicalGenePhenotype('CYP2D6', undefined, '*4/*4x2');
+      expect(unambiguousPm.phenotype).toBe('Poor Metabolizer');
+
+      const ambiguousCnv1 = resolveCanonicalGenePhenotype('CYP2D6', undefined, '*1/*4 xN');
+      expect(ambiguousCnv1.phenotype).toBe('Indeterminate / Conflicting');
+      expect(ambiguousCnv1.isActionableVariant).toBe(false);
+
+      const ambiguousCnv2 = resolveCanonicalGenePhenotype('CYP2D6', undefined, '*1/*4 duplication');
+      expect(ambiguousCnv2.phenotype).toBe('Indeterminate / Conflicting');
+
+      const genes = resolvePatientGeneStatuses([
+        { gene: 'CYP2D6', reportedGenotype: '*1/*4 xN', source: 'Lab A' },
+      ]);
+      const codeineEval = evaluateDrugSpecificPgx('Codeine', 'codeine', genes);
+      expect(codeineEval!.clinicalActionTier).toBe('conflicting_results');
+      expect(codeineEval!.isActionable).toBe(false);
+    });
+
+    it('treats bupropion/CYP2B6 and fluoxetine/CYP2D6 as non-actionable PK-only associations (no generic PGx fallback)', () => {
+      const bupGenes = makeGeneStatus('CYP2B6', 'Intermediate Metabolizer', '*1/*6');
+      const bupEval = evaluateDrugSpecificPgx('Bupropion (Wellbutrin)', 'bupropion', bupGenes);
+      expect(bupEval).not.toBeNull();
+      expect(bupEval!.isActionable).toBe(false);
+      expect(bupEval!.isAbsoluteContraindication).toBe(false);
+      expect(bupEval!.clinicalActionTier).toBe('informational_pk_only');
+      expect(bupEval!.mechanismSummary).toMatch(/hydroxybupropion/i);
+
+      const flxGenes = makeGeneStatus('CYP2D6', 'Intermediate Metabolizer', '*1/*4');
+      const flxEval = evaluateDrugSpecificPgx('Fluoxetine (Prozac)', 'fluoxetine', flxGenes);
+      expect(flxEval).not.toBeNull();
+      expect(flxEval!.isActionable).toBe(false);
+      expect(flxEval!.isAbsoluteContraindication).toBe(false);
+      expect(flxEval!.mechanismSummary).toMatch(/norfluoxetine/i);
+    });
+
+    it('supports multi-gene and HLA rules (warfarin CYP2C9+VKORC1, azathioprine TPMT+NUDT15, abacavir HLA-B*57:01, carbamazepine HLA-B*15:02)', () => {
+      const warfGenes = resolvePatientGeneStatuses([
+        { gene: 'CYP2C9', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'Lab' },
+        { gene: 'VKORC1', reportedGenotype: 'A/A', reportedPhenotype: 'High Sensitivity', source: 'Lab' },
+      ]);
+      const warfEval = evaluateDrugSpecificPgx('Warfarin', 'warfarin', warfGenes);
+      expect(warfEval!.isActionable).toBe(true);
+      expect(warfEval!.gene).toContain('CYP2C9');
+      expect(warfEval!.gene).toContain('VKORC1');
+
+      const azaGenes = resolvePatientGeneStatuses([
+        { gene: 'TPMT', reportedGenotype: '*1/*1', reportedPhenotype: 'Normal Metabolizer', source: 'Lab' },
+        { gene: 'NUDT15', reportedGenotype: '*3/*3', reportedPhenotype: 'Poor Metabolizer', source: 'Lab' },
+      ]);
+      const azaEval = evaluateDrugSpecificPgx('Azathioprine', 'azathioprine', azaGenes);
+      expect(azaEval!.isActionable).toBe(true);
+      expect(azaEval!.gene).toContain('NUDT15');
+
+      const abacavirGenes = makeGeneStatus('HLA-B', 'HLA-B*57:01 Positive', 'HLA-B*57:01 Positive');
+      const abacavirEval = evaluateDrugSpecificPgx('Abacavir', 'abacavir', abacavirGenes);
+      expect(abacavirEval!.isActionable).toBe(true);
+      expect(abacavirEval!.isAbsoluteContraindication).toBe(true);
+      expect(abacavirEval!.clinicalActionTier).toBe('contraindicated');
+    });
+
+    it('classifies simvastatin high-dose myopathy restriction as an FDA Dosage Restriction (NOT a Boxed Warning)', () => {
+      const simva = PAN_PHARMACOPEIA_DRUGS['simvastatin'];
+      expect(simva).toBeDefined();
+      expect(simva.boxedWarningSummary).toBeUndefined();
+      expect(simva.fdaLabelWarnings?.some((w) => w.category === 'dosage_restriction')).toBe(true);
+
+      const summary = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Simvastatin', genericName: 'simvastatin', dosage: '80 mg' }],
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+      });
+      expect(summary.fdaLabelingWarnings.some((w) => w.warningType === 'FDA Boxed Warning')).toBe(false);
+      expect(summary.fdaLabelingWarnings.some((w) => w.warningType === 'FDA Dosage Restriction')).toBe(true);
+    });
+
+    it('detects supported phenoconversion advisories without mutating inherited genotype', () => {
+      const genes = makeGeneStatus('CYP2D6', 'Normal Metabolizer', '*1/*1');
+      const advisories = evaluatePhenoconversionAdvisories(
+        [{ name: 'Fluoxetine' }, { name: 'Codeine' }],
+        genes
+      );
+      expect(advisories.length).toBeGreaterThan(0);
+      expect(advisories[0].perpetratorDrug).toContain('Fluoxetine');
+      expect(advisories[0].substrateDrug).toContain('Codeine');
+      expect(advisories[0].enzyme).toBe('CYP2D6');
+      // Inherited genotype must remain strictly unchanged
+      expect(genes['CYP2D6'].phenotype).toBe('Normal Metabolizer');
+      expect(genes['CYP2D6'].genotype).toBe('*1/*1');
     });
   });
 });

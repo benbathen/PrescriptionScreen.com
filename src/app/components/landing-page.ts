@@ -820,7 +820,7 @@ interface MedicationSuggestion {
             </div>
           </div>
           <p class="text-sm text-slate-400 leading-relaxed">
-            <strong>Educational Notice:</strong> Prescription Screen provides educational research summaries and appointment-preparation tools sourced from public databases (CPIC, PharmGKB/ClinPGx, openFDA FAERS, Health Canada, DailyMed). It is not a medical device, does not provide medical advice or clinical diagnosis, and does not replace a licensed physician or pharmacist. Never start, stop, or adjust any medication without professional medical guidance.
+            <strong>Scope &amp; Clinical Notice:</strong> Prescription Screen organizes documented medication-safety evidence and structured questions for clinician review using public databases (CPIC, ClinPGx, PharmVar, openFDA FAERS, Health Canada, DailyMed). Independent clinical validation has not been completed, and this tool does not provide medical advice, clinical diagnosis, or automated treatment directives. Never start, stop, or adjust any medication without a licensed physician or pharmacist; seek immediate in-person or emergency medical care for urgent symptoms.
           </p>
         </div>
       </footer>

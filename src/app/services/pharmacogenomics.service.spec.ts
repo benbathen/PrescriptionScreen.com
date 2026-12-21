@@ -38,7 +38,30 @@ describe('Pharmacogenomics Service Logic & Normalization', () => {
     it('returns Not Tested for blank or unknown strings instead of fabricating Normal Metabolizer', () => {
       const res = normalizeEnzymePhenotype('', undefined, 'CYP2D6');
       expect(res.phenotype).toBe('Not Tested');
+      expect(res.genotype).toBe('');
       expect(res.isDefective).toBe(false);
+    });
+
+    it('resolves SLCO1B1 *1/*1 Normal Function, *1/*5 Decreased Function, and *5/*5 Poor Function accurately without mislabeling *1/*5 as Poor', () => {
+      const normal = normalizeEnzymePhenotype('Normal Function', '*1/*1', 'SLCO1B1');
+      expect(normal.phenotype).toBe('Normal Function');
+      expect(normal.isDefective).toBe(false);
+
+      const decreased = normalizeEnzymePhenotype('Decreased Function', '*1/*5', 'SLCO1B1');
+      expect(decreased.phenotype).toBe('Decreased Function');
+      expect(decreased.genotype).toBe('*1/*5');
+      expect(decreased.isDefective).toBe(true);
+
+      const poor = normalizeEnzymePhenotype('Poor Function', '*5/*5', 'SLCO1B1');
+      expect(poor.phenotype).toBe('Poor Function');
+      expect(poor.genotype).toBe('*5/*5');
+      expect(poor.isDefective).toBe(true);
+    });
+
+    it('never invents a diplotype when rawGenotype is omitted', () => {
+      const res = normalizeEnzymePhenotype('Poor Metabolizer', undefined, 'CYP2D6');
+      expect(res.phenotype).toBe('Poor Metabolizer');
+      expect(res.genotype).toBe('');
     });
   });
 

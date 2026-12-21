@@ -456,8 +456,8 @@ import {
                           {{ rx.distinctCaseCount }}
                         </td>
                         <td class="py-3 px-3 text-right text-[11px] text-slate-600 font-mono">
-                          <span class="text-rose-700 font-bold">{{ rx.suspectCaseCount }}</span> /
-                          <span class="text-slate-500">{{ rx.concomitantCaseCount }}</span>
+                          <span class="text-rose-700 font-bold">{{ rx.suspectCaseCount ?? 'N/R' }}</span> /
+                          <span class="text-slate-500">{{ rx.concomitantCaseCount ?? 'N/R' }}</span>
                         </td>
                         <td class="py-3 px-3 text-right font-mono">
                           @if (rx.prr !== null) {

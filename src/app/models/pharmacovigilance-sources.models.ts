@@ -135,8 +135,8 @@ export interface ReactionReportingStats {
   rorUpperCi: number | null;
   chiSquare: number | null;
   isSignalSignificant: boolean; // PRR >= 2.0, chi2 >= 4.0, a >= 3
-  suspectCaseCount: number;
-  concomitantCaseCount: number;
+  suspectCaseCount: number | null;
+  concomitantCaseCount: number | null;
   fatalOrSeriousCaseCount?: number;
   reactionTermJapanese?: string;
 }

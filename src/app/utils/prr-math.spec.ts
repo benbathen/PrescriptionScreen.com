@@ -292,38 +292,102 @@ describe('PRR Math Module (prr-math.ts)', () => {
       expect(result.is_high_risk_signal).toBe(false);
     });
 
-    it('integrates CYP450 DNA profile risk multiplier into composite score', () => {
+    it('NEVER applies arbitrary CYP450 genetic multipliers or genetic composite scores to population PRR/ROR', () => {
       const cells = {
         a: 35,
         b: 3654,
         c: 1902,
         d: 774578,
       };
-      // Normal Metabolizer (baseline multiplier = 1.0)
-      const normalResult = calculatePrrDeterministic(cells, {
-        gene: 'CYP2C19',
-        phenotype: 'Normal Metabolizer',
-      });
-      expect(normalResult.pgx_multiplier).toBe(1.0);
-      const expectedBase = (normalResult.ror! + normalResult.prr!) / 2;
-      expect(normalResult.composite_score).toBeCloseTo(expectedBase * 1.0, 1);
+      const result = calculatePrrDeterministic(cells);
+      expect(result.pgx_multiplier).toBe(1.0);
+      expect(result.composite_score).toBeNull();
+      expect(result.explanation).not.toMatch(/Composite score with PGx/i);
+    });
 
-      // Poor Metabolizer (multiplier = 2.5)
-      const poorResult = calculatePrrDeterministic(cells, {
-        gene: 'CYP2C19',
-        phenotype: 'Poor Metabolizer',
-      });
-      expect(poorResult.pgx_multiplier).toBe(2.5);
-      expect(poorResult.composite_score).toBeCloseTo(expectedBase * 2.5, 1);
-      expect(poorResult.composite_score!).toBeGreaterThan(normalResult.composite_score!);
+    it('rejects invalid, negative, non-integer, and missing contingency cells inside calculatePrrDeterministic (never clamps to zero)', () => {
+      const neg = calculatePrrDeterministic({ a: -5, b: 100, c: 10, d: 1000 });
+      expect(neg.isValidInput).toBe(false);
+      expect(neg.isEstimable).toBe(false);
+      expect(neg.signalStatus).toBe('invalid_input');
+      expect(neg.prr).toBeNull();
 
-      // Intermediate Metabolizer (multiplier = 1.5)
-      const interResult = calculatePrrDeterministic(cells, {
-        gene: 'CYP2D6',
-        phenotype: 'Intermediate Metabolizer',
-      });
-      expect(interResult.pgx_multiplier).toBe(1.5);
-      expect(interResult.composite_score).toBeCloseTo(expectedBase * 1.5, 1);
+      const floatVal = calculatePrrDeterministic({ a: 5.5, b: 100, c: 10, d: 1000 });
+      expect(floatVal.isValidInput).toBe(false);
+      expect(floatVal.signalStatus).toBe('invalid_input');
+
+      const nanVal = calculatePrrDeterministic({ a: Number.NaN, b: 100, c: 10, d: 1000 });
+      expect(nanVal.isValidInput).toBe(false);
+      expect(nanVal.signalStatus).toBe('invalid_input');
+    });
+
+    it('uses UNROUNDED statistics for threshold decisions (e.g., raw PRR 1.996 rounds to 2.00 display but MUST NOT meet PRR >= 2.0 threshold)', () => {
+      // Construct cells where raw PRR is 1.996 (rounds to 2.00 for display, but strictly < 2.0)
+      // target rate = 1996 / 100000 = 0.01996
+      // comparator rate = 10000 / 1000000 = 0.01
+      // rawPrr = 1.996 -> roundedPrr = 2.00
+      const cells = {
+        a: 1996,
+        b: 100000 - 1996,
+        c: 10000,
+        d: 1000000 - 10000,
+      };
+      const result = calculatePrrDeterministic(cells);
+      expect(result.prr).toBe(2.0); // display rounds to 2.00
+      expect(result.rawPrr!).toBeLessThan(2.0);
+      expect(result.dual_signal_criteria_met.prr_threshold_met).toBe(false);
+      expect(result.evansSignal).toBe(false);
+      expect(result.is_high_risk_signal).toBe(false);
+    });
+
+    it('deduplicates follow-up case versions and excludes multi-drug cases where target is Concomitant (C) while another drug is Primary Suspect (PS)', async () => {
+      const { buildDeduplicatedPrimarySuspectCohort } = await import('./prr-math');
+      const records = [
+        // Case 100: version 1 and version 2 (deduplicate to version 2 only -> Target PS + event)
+        {
+          caseId: 'CASE-100',
+          caseVersion: 1,
+          drugs: [{ activeIngredient: 'fluoxetine', roleCode: 'PS' as const }],
+          reactions: ['NAUSEA'],
+        },
+        {
+          caseId: 'CASE-100',
+          caseVersion: 2,
+          drugs: [{ activeIngredient: 'fluoxetine', roleCode: 'PS' as const }],
+          reactions: ['AGGRESSION'],
+        },
+        // Case 101: Multi-drug case where another drug is PS and fluoxetine is ONLY Concomitant ('C')
+        // Must NOT be counted in fluoxetine's PS numerator `a` (belongs to comparator `c`)
+        {
+          caseId: 'CASE-101',
+          caseVersion: 1,
+          drugs: [
+            { activeIngredient: 'varenicline', roleCode: 'PS' as const },
+            { activeIngredient: 'fluoxetine', roleCode: 'C' as const },
+          ],
+          reactions: ['AGGRESSION'],
+        },
+        // Case 102: Target PS without event -> b
+        {
+          caseId: 'CASE-102',
+          caseVersion: 1,
+          drugs: [{ activeIngredient: 'fluoxetine', roleCode: 'PS' as const }],
+          reactions: ['HEADACHE'],
+        },
+        // Case 103: Comparator PS without event -> d
+        {
+          caseId: 'CASE-103',
+          caseVersion: 1,
+          drugs: [{ activeIngredient: 'lisinopril', roleCode: 'PS' as const }],
+          reactions: ['COUGH'],
+        },
+      ];
+
+      const summary = buildDeduplicatedPrimarySuspectCohort(records, 'fluoxetine', ['AGGRESSION']);
+      expect(summary.distinctEligibleCases).toBe(4);
+      expect(summary.cohortsNonOverlapping).toBe(true);
+      expect(summary.concomitantOnlyTargetCasesExcludedFromPs).toBe(1);
+      expect(summary.cells).toEqual({ a: 1, b: 1, c: 1, d: 1 });
     });
   });
 });

@@ -48,6 +48,7 @@ export interface RiskScoreInput {
     | 'avoid_or_alternative'
     | 'dose_adjustment_or_alternative'
     | 'caution_monitor'
+    | 'informational_pk_only'
     | 'standard_use'
     | 'untested'
     | 'conflicting_results';
@@ -187,7 +188,7 @@ export function calculateMedicationRiskScore(input: RiskScoreInput): MedicationR
 
   // 4. Actionable Pharmacogenomic Guidance (ONLY when verified genetic data exists)
   const useGenetic = Boolean(input.hasMetabolizerDefect && input.hasGeneticData !== false &&
-    !['standard_use', 'untested', 'conflicting_results'].includes(input.pgxActionTier || ''));
+    !['standard_use', 'untested', 'conflicting_results', 'informational_pk_only'].includes(input.pgxActionTier || ''));
 
   if (useGenetic) {
     const phenoLower = (input.phenotype || '').toLowerCase();

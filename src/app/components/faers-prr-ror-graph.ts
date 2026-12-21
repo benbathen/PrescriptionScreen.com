@@ -13,7 +13,7 @@ import {
   LiveFaersPrrResult,
 } from '../models/health.models';
 
-export type GraphMetricMode = 'dual' | 'prr' | 'ror' | 'composite';
+export type GraphMetricMode = 'dual' | 'prr' | 'ror';
 export type SignalFilterMode = 'all' | 'high_risk' | 'elevated' | 'standard';
 
 export interface MedicationGraphItem {
@@ -32,10 +32,6 @@ export interface MedicationGraphItem {
   chiSquare: number | null;
   isHighRiskSignal: boolean;
   isRedFlag: boolean;
-  compositeScore: number | null;
-  pgxMultiplier: number;
-  gene: string;
-  phenotype: string;
   dualCriteria: {
     rorThresholdMet: boolean;
     rorCiThresholdMet: boolean;
@@ -118,15 +114,6 @@ export interface MedicationGraphItem {
             class="px-2.5 py-1 rounded-md font-semibold text-[11px] transition-colors cursor-pointer">
             ROR (95% CI)
           </button>
-          <button
-            type="button"
-            (click)="setMetricMode('composite')"
-            [class.bg-slate-900]="metricMode() === 'composite'"
-            [class.text-white]="metricMode() === 'composite'"
-            [class.text-slate-700]="metricMode() !== 'composite'"
-            class="px-2.5 py-1 rounded-md font-semibold text-[11px] transition-colors cursor-pointer">
-            PGx Composite Score
-          </button>
         </div>
 
         <!-- Filter Selector -->
@@ -173,7 +160,7 @@ export interface MedicationGraphItem {
               </div>
             </div>
             <div class="text-slate-400">
-              Click any medication row to inspect 2x2 contingency matrix & PGx profile
+              Click any medication row to inspect 2&times;2 contingency counts (exploratory surveillance only)
             </div>
           </div>
 
@@ -382,28 +369,6 @@ export interface MedicationGraphItem {
                     </div>
                   }
 
-                  <!-- PGx Composite Score Bar (if mode is composite) -->
-                  @if (metricMode() === 'composite') {
-                    <div class="space-y-1">
-                      <div class="flex justify-between items-center text-[11px]">
-                        <span class="font-bold text-slate-700 flex items-center space-x-1">
-                          <span class="w-2 h-2 rounded-full bg-purple-600 inline-block"></span>
-                          <span>PGx Composite Risk Score:</span>
-                          <strong class="font-mono text-purple-900">{{ item.compositeScore !== null ? item.compositeScore.toFixed(2) : 'Pending' }}</strong>
-                        </span>
-                        <span class="font-mono text-[10px] text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
-                          CYP450 Multiplier: {{ item.pgxMultiplier }}x ({{ item.gene }} {{ item.phenotype }})
-                        </span>
-                      </div>
-
-                      <div class="relative h-6 bg-slate-100 rounded-lg overflow-hidden border border-slate-200">
-                        <div
-                          class="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-purple-500 to-rose-600 rounded"
-                          [style.width.%]="calculatePositionPercentage(item.compositeScore || 0, maxCompositeValue())">
-                        </div>
-                      </div>
-                    </div>
-                  }
                 </div>
 
                 <!-- Axis Scale Reference Ticks -->
@@ -526,30 +491,15 @@ export interface MedicationGraphItem {
                 </div>
               </div>
 
-              <!-- Pharmacogenomic CYP450 DNA Integration Card -->
-              <div class="bg-white rounded-lg p-3.5 border border-slate-200 space-y-2 text-xs">
-                <span class="font-bold text-slate-900 block text-[11px] uppercase tracking-wider flex items-center space-x-1">
-                  <mat-icon class="text-xs text-indigo-700">dna</mat-icon>
-                  <span>CYP450 DNA Profile Multiplier</span>
+              <!-- Statistical Guardrail & Methodology Note -->
+              <div class="bg-amber-50/70 rounded-lg p-3.5 border border-amber-200 space-y-1.5 text-[11px] text-amber-950">
+                <span class="font-bold block uppercase tracking-wider flex items-center space-x-1">
+                  <mat-icon class="text-xs text-amber-700">info</mat-icon>
+                  <span>Population Surveillance Boundary</span>
                 </span>
-
-                <div class="grid grid-cols-2 gap-2 text-[11px] font-mono">
-                  <div class="bg-slate-50 p-2 rounded">
-                    <span class="text-slate-500 text-[10px] block">Metabolic Pathway:</span>
-                    <strong class="text-indigo-900">{{ sel.gene }} ({{ sel.phenotype }})</strong>
-                  </div>
-                  <div class="bg-slate-50 p-2 rounded">
-                    <span class="text-slate-500 text-[10px] block">Risk Multiplier:</span>
-                    <strong class="text-purple-700">{{ sel.pgxMultiplier }}x Multiplier</strong>
-                  </div>
-                </div>
-
-                <div class="p-2.5 rounded-lg bg-purple-50 border border-purple-200 flex items-center justify-between text-xs">
-                  <span class="font-semibold text-purple-950">Calculated Composite Score:</span>
-                  <span class="font-bold font-mono text-purple-900 text-sm">
-                    {{ sel.compositeScore !== null ? sel.compositeScore.toFixed(2) : 'Pending' }}
-                  </span>
-                </div>
+                <p class="leading-relaxed">
+                  PRR and ROR measure voluntary reporting disproportionality in exploratory openFDA FAERS data (<code>drugcharacterization:1</code> = suspect drug, not verified primary-suspect role in multi-drug cases). They are <strong>never</strong> multiplied by genetic phenotypes, do not measure incidence or individual risk, and never alone establish a clinical contraindication.
+                </p>
               </div>
             </div>
           } @else {
@@ -595,10 +545,6 @@ export class FaersPrrRorGraph {
       const chiSquare = prrResult?.chi_square ?? prrResult?.liveChiSquare ?? null;
       const isHighRiskSignal = prrResult?.is_high_risk_signal ?? false;
       const isRedFlag = prrResult?.isRedFlag ?? false;
-      const compositeScore = prrResult?.composite_score ?? prr ?? null;
-      const pgxMultiplier = prrResult?.pgx_multiplier ?? 1.0;
-      const gene = prrResult?.pgx_profile?.gene || 'CYP450 Pathway';
-      const phenotype = prrResult?.pgx_profile?.phenotype || 'Standard Clearance';
 
       const dualCriteria = {
         rorThresholdMet: prrResult?.dual_signal_criteria_met?.ror_threshold_met ?? (ror !== null && ror >= 2.0),
@@ -625,10 +571,6 @@ export class FaersPrrRorGraph {
         chiSquare,
         isHighRiskSignal,
         isRedFlag,
-        compositeScore,
-        pgxMultiplier,
-        gene,
-        phenotype,
         dualCriteria,
       };
     });
@@ -663,15 +605,6 @@ export class FaersPrrRorGraph {
       if (item.ror && item.ror > max) max = item.ror;
     }
     return Math.min(Math.ceil(max * 1.15), 50.0);
-  });
-
-  readonly maxCompositeValue = computed(() => {
-    const items = this.graphItems();
-    let max = 10.0;
-    for (const item of items) {
-      if (item.compositeScore && item.compositeScore > max) max = item.compositeScore;
-    }
-    return Math.ceil(max * 1.2);
   });
 
   readonly selectedItem = computed<MedicationGraphItem | null>(() => {

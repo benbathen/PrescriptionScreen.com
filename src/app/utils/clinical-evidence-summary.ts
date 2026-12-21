@@ -72,12 +72,23 @@ export interface ActionablePgxEvidenceItem {
   fdaLabelReference: string;
 }
 
+export type FdaWarningDisplayType =
+  | 'FDA Boxed Warning'
+  | 'FDA Contraindication'
+  | 'FDA Dosage Restriction'
+  | 'FDA Warning & Precaution'
+  | 'FDA Drug Interaction Warning'
+  | 'FDA Drug Safety Communication'
+  | 'FDA Labeling Precaution';
+
 export interface FdaLabelWarningEvidenceItem {
   medicationName: string;
   genericKey: string;
-  warningType: 'FDA Boxed Warning' | 'FDA Labeling Precaution';
+  warningType: FdaWarningDisplayType;
   summary: string;
   sourceCitation: string;
+  sectionReference?: string;
+  labelRevision?: string;
 }
 
 export interface StatisticalSignalEvidenceItem {
@@ -161,6 +172,8 @@ function getActionBadgeLabel(tier: ClinicalPgxEvaluation['clinicalActionTier']):
       return 'Actionable CPIC Guidance: Dose Adjustment or Alternative';
     case 'caution_monitor':
       return 'Actionable CPIC Guidance: Monitor / Caution';
+    case 'informational_pk_only':
+      return 'Informational Pharmacokinetic Association (No Actionable Dosing Change)';
     case 'standard_use':
       return 'Normal Metabolizer / Normal Function Control';
     case 'conflicting_results':
@@ -174,10 +187,16 @@ function getActionBadgeLabel(tier: ClinicalPgxEvaluation['clinicalActionTier']):
 function getGeneRoleLabel(gene: string): string {
   const role = getGeneFunctionalRole(gene);
   if (role === 'hepatic_uptake_transporter') {
+    if (gene.toUpperCase() === 'ABCG2') {
+      return `${gene} Hepatic / Intestinal Efflux Transporter (BCRP)`;
+    }
     return `${gene} Hepatic Uptake Transporter (OATP1B1)`;
   }
   if (role === 'pharmacodynamic_target') {
     return `${gene} Pharmacodynamic Target`;
+  }
+  if (role === 'hla_immune_risk') {
+    return `${gene} Immune / HLA Hypersensitivity Marker`;
   }
   return `${gene} Metabolic Enzyme`;
 }
@@ -193,30 +212,39 @@ function getClassificationLabel(
 function buildMooreBenchmarkDisclosure(benchmark: PublishedBenchmark): FaersStatisticalDisclosure {
   const a = Number(benchmark.violenceCases ?? 0);
   const targetTotal = Number(benchmark.allCauseCases ?? 0);
-  const b = Math.max(0, targetTotal - a);
-  const c = Math.max(0, MOORE_2010_DATASET_TOTALS.totalViolenceCases - a);
-  const d = Math.max(0, MOORE_2010_DATASET_TOTALS.totalAllCauseCases - targetTotal - c);
+  const validCells =
+    Number.isSafeInteger(a) &&
+    Number.isSafeInteger(targetTotal) &&
+    a >= 0 &&
+    targetTotal >= a &&
+    MOORE_2010_DATASET_TOTALS.totalViolenceCases >= a &&
+    MOORE_2010_DATASET_TOTALS.totalAllCauseCases >= targetTotal;
+  const b = validCells ? targetTotal - a : 0;
+  const c = validCells ? MOORE_2010_DATASET_TOTALS.totalViolenceCases - a : 0;
+  const d = validCells ? MOORE_2010_DATASET_TOTALS.totalAllCauseCases - targetTotal - c : 0;
 
   return {
     dataProvenance: 'published_literature_benchmark',
     isVerifiedLiveFaers: false,
     adverseEventDefinition:
-      'Moore et al. (PLoS ONE 2010) violence cluster MedDRA Preferred Terms (homicide, physical assault, physical abuse, homicidal ideation, violence-related symptom)',
-    dataPeriod: '2004 Q1 through 2009 Q3 (Published FDA FAERS dataset — Moore, Glenmullen & Furberg, PLoS ONE 2010)',
+      'Moore et al. (PLoS ONE 2010) violence cluster MedDRA Preferred Terms (homicide, physical assault, physical abuse, homicidal ideation, violence-related symptom — separate from akathisia)',
+    dataPeriod: '2004 Q1 through 2009 Q3 (Published FDA AERS retrospective dataset — Moore, Glenmullen & Furberg, PLoS ONE 2010; NOT a live query)',
     comparatorDefinition:
-      'All other eligible FAERS reports excluding the target drug (voluntary reporting proportion comparator only; NOT prescription volume, patient exposure, or incidence rate)',
-    suspectDrugCriteria: 'Primary suspect drug only (drugcharacterization = 1), per Moore et al. 2010 methodology',
-    contingencyTable: {
-      a,
-      b,
-      c,
-      d,
-      targetTotal: a + b,
-      comparatorTotal: c + d,
-      totalEvaluated: a + b + c + d,
-    },
+      'All other eligible FDA AERS reports excluding the target drug (voluntary reporting proportion comparator only; NOT prescription volume, patient exposure, or incidence rate)',
+    suspectDrugCriteria: 'Historical FDA AERS primary-suspect role code (PS), per Moore et al. 2010 published methodology',
+    contingencyTable: validCells && d >= 0
+      ? {
+          a,
+          b,
+          c,
+          d,
+          targetTotal: a + b,
+          comparatorTotal: c + d,
+          totalEvaluated: a + b + c + d,
+        }
+      : null,
     calculationMethod:
-      'Evans Proportional Reporting Ratio PRR = [a/(a+b)] / [c/(c+d)], Reporting Odds Ratio ROR = (a*d)/(b*c), log-space 95% confidence intervals, and Yates-corrected chi-square',
+      'Evans Proportional Reporting Ratio PRR = [a/(a+b)] / [c/(c+d)], Reporting Odds Ratio ROR = (a*d)/(b*c), log-space 95% confidence intervals, and Yates-corrected chi-square (no genetic multipliers)',
     interpretationGuardrail: FAERS_POPULATION_DISCLAIMER,
   };
 }
@@ -333,21 +361,52 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
       }
     }
 
-    // Category 3: Official FDA Labeling Warnings
+    // Category 3: Official FDA Labeling Warnings (strictly separated by regulatory warning class)
     const catalogDrug = PAN_PHARMACOPEIA_DRUGS[genericKey];
     const openFdaWarning =
       input.fdaLabelWarningsByMedication?.[genericKey] ??
       input.fdaLabelWarningsByMedication?.[displayName.toLowerCase()];
-    const warningText = openFdaWarning || med.boxedWarningSummary || catalogDrug?.boxedWarningSummary;
+    const boxedWarningText = openFdaWarning || med.boxedWarningSummary || catalogDrug?.boxedWarningSummary;
 
-    if (warningText && warningText.trim().length > 0) {
+    if (boxedWarningText && boxedWarningText.trim().length > 0) {
       fdaLabelingWarnings.push({
         medicationName: displayName,
         genericKey,
         warningType: 'FDA Boxed Warning',
-        summary: warningText.trim(),
-        sourceCitation: `FDA Prescribing Information (Structured Product Labeling) for ${displayName}`,
+        summary: boxedWarningText.trim(),
+        sourceCitation: catalogDrug?.authoritativeLabelSource
+          ? `${catalogDrug.authoritativeLabelSource}${catalogDrug.labelRevision ? ` (${catalogDrug.labelRevision})` : ''}`
+          : `FDA Prescribing Information (Structured Product Labeling) for ${displayName}`,
+        sectionReference: 'Boxed Warning',
+        labelRevision: catalogDrug?.labelRevision,
       });
+    }
+
+    if (catalogDrug?.fdaLabelWarnings && catalogDrug.fdaLabelWarnings.length > 0) {
+      for (const structuredWarn of catalogDrug.fdaLabelWarnings) {
+        const mappedWarningType: FdaWarningDisplayType =
+          structuredWarn.category === 'boxed_warning'
+            ? 'FDA Boxed Warning'
+            : structuredWarn.category === 'contraindication'
+              ? 'FDA Contraindication'
+              : structuredWarn.category === 'dosage_restriction'
+                ? 'FDA Dosage Restriction'
+                : structuredWarn.category === 'drug_interaction'
+                  ? 'FDA Drug Interaction Warning'
+                  : structuredWarn.category === 'safety_communication'
+                    ? 'FDA Drug Safety Communication'
+                    : 'FDA Warning & Precaution';
+
+        fdaLabelingWarnings.push({
+          medicationName: displayName,
+          genericKey,
+          warningType: mappedWarningType,
+          summary: structuredWarn.summary,
+          sourceCitation: `${structuredWarn.authoritativeLabel} (${structuredWarn.labelRevision})`,
+          sectionReference: structuredWarn.sectionReference,
+          labelRevision: structuredWarn.labelRevision,
+        });
+      }
     }
 
     // Category 4: Statistical Pharmacovigilance Signals (FAERS PRR/ROR)
@@ -381,36 +440,48 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
       const isVerifiedLive = Boolean(liveFaers.isVerifiedLiveFaers && liveProvenance === 'verified_live_faers');
       const a = Number(liveFaers.liveA ?? liveFaers.caseCount ?? 0);
       const totalDrug = Number(liveFaers.liveTotalDrug ?? 0);
-      const b = typeof liveFaers.liveB === 'number' ? liveFaers.liveB : Math.max(0, totalDrug - a);
+      const b = typeof liveFaers.liveB === 'number' ? liveFaers.liveB : totalDrug - a;
       const c = Number(liveFaers.liveC ?? 0);
       const totalOther = Number(liveFaers.liveTotalOther ?? 0);
-      const d = typeof liveFaers.liveD === 'number' ? liveFaers.liveD : Math.max(0, totalOther - c);
+      const d = typeof liveFaers.liveD === 'number' ? liveFaers.liveD : totalOther - c;
+      const hasValidContingency =
+        Number.isSafeInteger(a) &&
+        Number.isSafeInteger(b) &&
+        Number.isSafeInteger(c) &&
+        Number.isSafeInteger(d) &&
+        a >= 0 &&
+        b >= 0 &&
+        c >= 0 &&
+        d >= 0 &&
+        a + b > 0 &&
+        c + d > 0;
 
       const disclosure: FaersStatisticalDisclosure = liveFaers.statisticalDisclosure ?? {
         dataProvenance: isVerifiedLive ? 'verified_live_faers' : 'published_literature_benchmark',
         isVerifiedLiveFaers: isVerifiedLive,
         adverseEventDefinition:
-          'MedDRA Preferred Terms: Homicide, Homicidal Ideation, Aggression, Physical Assault, Akathisia',
+          'Reported Aggression / Violence MedDRA Preferred Terms: Homicide, Homicidal Ideation, Aggression, Physical Assault (Akathisia is excluded and tracked separately)',
         dataPeriod: isVerifiedLive
-          ? 'Cumulative openFDA FAERS public archive (2004 Q1 to retrieval date)'
-          : '2004 Q1 through 2009 Q3 (Published FDA FAERS dataset — Moore et al., PLoS ONE 2010)',
+          ? 'Cumulative openFDA exploratory FAERS public archive (2004 Q1 to retrieval date)'
+          : '2004 Q1 through 2009 Q3 (Published FDA AERS dataset — Moore et al., PLoS ONE 2010)',
         comparatorDefinition:
-          'All other eligible FAERS reports excluding the target drug (voluntary reporting proportion comparator only; NOT prescription volume, patient exposure, or incidence rate)',
-        suspectDrugCriteria: 'Primary suspect drug reports (drugcharacterization = 1)',
-        contingencyTable:
-          totalDrug > 0
-            ? {
-                a,
-                b,
-                c,
-                d,
-                targetTotal: a + b,
-                comparatorTotal: c + d,
-                totalEvaluated: a + b + c + d,
-              }
-            : null,
+          'All other eligible openFDA FAERS reports excluding the target drug (voluntary reporting proportion comparator only; NOT prescription volume, patient exposure, or incidence rate)',
+        suspectDrugCriteria: isVerifiedLive
+          ? 'Exploratory openFDA suspect-drug filter (patient.drug.drugcharacterization:1 — matches reports with at least one suspect drug; does NOT verify primary-suspect role of the named drug in multi-drug cases)'
+          : 'Historical FDA AERS primary-suspect role code (PS), per Moore et al. 2010 methodology',
+        contingencyTable: hasValidContingency
+          ? {
+              a,
+              b,
+              c,
+              d,
+              targetTotal: a + b,
+              comparatorTotal: c + d,
+              totalEvaluated: a + b + c + d,
+            }
+          : null,
         calculationMethod:
-          'Evans Proportional Reporting Ratio PRR = [a/(a+b)] / [c/(c+d)], Reporting Odds Ratio ROR = (a*d)/(b*c), log-space 95% confidence intervals, and Yates-corrected chi-square',
+          'Evans Proportional Reporting Ratio PRR = [a/(a+b)] / [c/(c+d)], Reporting Odds Ratio ROR = (a*d)/(b*c), log-space 95% confidence intervals, and Yates-corrected chi-square (no genetic multipliers)',
         interpretationGuardrail: FAERS_POPULATION_DISCLAIMER,
       };
 

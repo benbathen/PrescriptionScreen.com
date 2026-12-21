@@ -37,7 +37,7 @@ import {
   PMDA_JADER_TOTAL_REPORTS,
   PMDA_JADER_DATABASE,
 } from './app/utils/pharmacovigilance-dataset';
-import { calculatePrrDeterministic } from './app/utils/prr-math';
+import { calculatePrrDeterministic, totalsToCells } from './app/utils/prr-math';
 import {
   AutocompleteDrugRecord,
   formatDrugTitleCase,
@@ -60,6 +60,17 @@ const REPORT_PRICE_CURRENCY = PRICING_CONFIG.currency; // 'usd'
 const IS_PRODUCTION = process.env['NODE_ENV'] === 'production';
 const ALLOW_DEV_SIMULATED_PAYMENTS =
   !IS_PRODUCTION && process.env['ENABLE_DEV_SIMULATED_PAYMENTS'] === 'true';
+// External cloud OCR is disabled by default and unconditionally disabled in production
+// to prevent transmitting patient documents or images to third-party AI services.
+const ALLOW_EXTERNAL_OCR =
+  !IS_PRODUCTION && process.env['ENABLE_EXTERNAL_OCR'] === 'true';
+const ALLOWED_OCR_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+]);
+const MAX_OCR_DECODED_BYTES = 10 * 1024 * 1024; // 10 MB cap if ever enabled in non-prod
 
 const ENTITLEMENT_SECRET = (() => {
   const configured = process.env['ENTITLEMENT_SIGNING_SECRET']?.trim();
@@ -299,16 +310,55 @@ const angularApp = new AngularNodeAppEngine({
   ],
 });
 
-// SEO & security response headers
+// Security & privacy response headers (do not set X-Frame-Options to preserve embedded preview compatibility)
 app.use((_req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   next();
 });
 
-// Prevent search engines from indexing backend JSON API routes
-app.use('/api', (_req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+// Lightweight in-memory per-IP rate limiter for API routes
+const apiRateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+function checkApiRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const existing = apiRateLimitBuckets.get(key);
+  if (!existing || now >= existing.resetAt) {
+    if (apiRateLimitBuckets.size > 5000) {
+      for (const [k, v] of apiRateLimitBuckets.entries()) {
+        if (now >= v.resetAt) apiRateLimitBuckets.delete(k);
+      }
+    }
+    apiRateLimitBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (existing.count >= maxRequests) {
+    return false;
+  }
+  existing.count += 1;
+  return true;
+}
+
+// Prevent search engines & browser/proxy caches from storing backend JSON API responses
+app.use('/api', (req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+
+  const clientIp =
+    (typeof req.headers['x-forwarded-for'] === 'string'
+      ? req.headers['x-forwarded-for'].split(',')[0].trim()
+      : req.ip || 'unknown') || 'unknown';
+  const isSensitiveEndpoint =
+    req.path.startsWith('/stripe/') || req.path.startsWith('/ocr/');
+  const limit = isSensitiveEndpoint ? 30 : 180;
+  const bucketKey = `${clientIp}:${isSensitiveEndpoint ? 'sensitive' : 'general'}`;
+  if (!checkApiRateLimit(bucketKey, limit, 60_000)) {
+    res.status(429).json({
+      error: 'Too many requests. Please wait a moment and try again.',
+    });
+    return;
+  }
   next();
 });
 
@@ -423,9 +473,9 @@ app.post(
   }
 );
 
-// Body parser for all other routes
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+// Body parser for all other routes (tightened default cap to 2 MB; CSV import endpoint overrides to 5 MB)
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 /**
  * Exponential backoff fetch helper with bounded retries and timeouts
@@ -592,16 +642,14 @@ app.get('/api/openfda/reactions', async (req: ExpressRequest, res: ExpressRespon
 
     openFdaCache.set(cacheKey, { data: payload, timestamp: Date.now() });
     res.json(payload);
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to query openFDA';
+  } catch {
     res.status(502).json({
       drug,
-      error: 'Failed to retrieve adverse event data from openFDA.',
+      error: 'Failed to retrieve adverse event data from openFDA. Please try again later.',
       dataState: 'failed',
       matchingReportRecords: null,
       totalReports: null,
       reactions: [],
-      details: message.slice(0, 200),
       disclaimer: FAERS_DISCLAIMER,
     });
   }
@@ -663,11 +711,9 @@ app.get('/api/openfda/label', async (req: ExpressRequest, res: ExpressResponse) 
       sourceUrl: 'https://open.fda.gov/apis/drug/label/ and https://dailymed.nlm.nih.gov/',
       retrievedAt: new Date().toISOString(),
     });
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to query openFDA label';
+  } catch {
     res.status(502).json({
-      error: 'Failed to retrieve FDA label information from openFDA.',
-      details: message.slice(0, 200),
+      error: 'Failed to retrieve FDA label information from openFDA. Please try again later.',
     });
   }
 });
@@ -879,103 +925,127 @@ function isLikelyPlaceholderApiKey(key: string): boolean {
   );
 }
 
-app.post('/api/ocr/document', async (req: ExpressRequest, res: ExpressResponse) => {
-  try {
-    const fileBase64Raw = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64 : '';
-    const mimeType =
-      typeof req.body?.mimeType === 'string' && req.body.mimeType.trim()
-        ? req.body.mimeType.trim()
-        : 'application/pdf';
-    const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName : 'document.pdf';
-
-    if (!fileBase64Raw) {
-      res.status(400).json({ error: 'Missing fileBase64 payload for OCR processing.' });
-      return;
-    }
-
-    const geminiApiKey = process.env['GEMINI_API_KEY']?.trim() || '';
-    if (!geminiApiKey || isLikelyPlaceholderApiKey(geminiApiKey)) {
-      res.status(503).json({
+app.post(
+  '/api/ocr/document',
+  express.json({ limit: '15mb' }),
+  async (req: ExpressRequest, res: ExpressResponse) => {
+    // Privacy safeguard: external cloud OCR is disabled by default and never enabled in production.
+    if (!ALLOW_EXTERNAL_OCR) {
+      res.status(403).json({
         error:
-          'Scanned-image OCR requires a valid Gemini API key in Settings > Secrets. Selectable-text PDFs continue to extract locally without an API key.',
-        code: 'GEMINI_API_KEY_REQUIRED',
+          'External cloud OCR is disabled to protect your privacy. Your documents stay in your browser. Please upload a digital selectable-text PDF, CSV, or TXT file, or enter medications and genetic results manually.',
+        code: 'EXTERNAL_OCR_DISABLED',
       });
       return;
     }
 
-    const base64Content = fileBase64Raw.includes(',')
-      ? fileBase64Raw.slice(fileBase64Raw.indexOf(',') + 1)
-      : fileBase64Raw;
+    try {
+      if (req.body?.explicitConsentConfirmed !== true) {
+        res.status(400).json({
+          error:
+            'Explicit informed consent is required before transmitting any document to external OCR.',
+          code: 'EXPLICIT_CONSENT_REQUIRED',
+        });
+        return;
+      }
 
-    const ai = new GoogleGenAI({
-      apiKey: geminiApiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
+      const fileBase64Raw = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64 : '';
+      const mimeType =
+        typeof req.body?.mimeType === 'string' && req.body.mimeType.trim()
+          ? req.body.mimeType.trim().toLowerCase()
+          : '';
+
+      if (!fileBase64Raw) {
+        res.status(400).json({ error: 'Missing file payload for OCR processing.' });
+        return;
+      }
+
+      if (!ALLOWED_OCR_MIME_TYPES.has(mimeType)) {
+        res.status(400).json({
+          error: 'Unsupported document MIME type. Allowed types: PDF, PNG, JPEG, or WebP.',
+          code: 'UNSUPPORTED_MIME_TYPE',
+        });
+        return;
+      }
+
+      const base64Content = fileBase64Raw.includes(',')
+        ? fileBase64Raw.slice(fileBase64Raw.indexOf(',') + 1)
+        : fileBase64Raw;
+      const estimatedDecodedBytes = Math.floor((base64Content.length * 3) / 4);
+      if (estimatedDecodedBytes <= 0 || estimatedDecodedBytes > MAX_OCR_DECODED_BYTES) {
+        res.status(413).json({
+          error: 'Document exceeds the 10 MB maximum size limit.',
+          code: 'PAYLOAD_TOO_LARGE',
+        });
+        return;
+      }
+
+      const geminiApiKey = process.env['GEMINI_API_KEY']?.trim() || '';
+      if (!geminiApiKey || isLikelyPlaceholderApiKey(geminiApiKey)) {
+        res.status(503).json({
+          error:
+            'External OCR service is not configured. Selectable-text PDFs continue to extract locally in your browser.',
+          code: 'OCR_SERVICE_UNAVAILABLE',
+        });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
         },
-      },
-    });
+      });
 
-    const prompt = [
-      'Transcribe all readable clinical text from this medical or pharmacogenomic document accurately.',
-      'Preserve page boundaries using "--- PAGE N ---" markers.',
-      'Include patient name, date of birth, prescribed/historical medications with doses, and any pharmacogenomic gene/genotype/phenotype tables verbatim.',
-      'If pharmacogenomic gene results are present, also append a block at the end formatted strictly as:',
-      '[PHARMACOGENOMIC_PROFILE]',
-      'GENE: <gene> | GENOTYPE: <genotype> | PHENOTYPE: <phenotype>',
-      '[/PHARMACOGENOMIC_PROFILE]',
-    ].join('\n');
+      const prompt = [
+        'Transcribe readable medication and pharmacogenomic table text from this document accurately.',
+        'Preserve page boundaries using "--- PAGE N ---" markers.',
+        'Include medications with doses and pharmacogenomic gene/genotype/phenotype results.',
+        'If pharmacogenomic gene results are present, also append a block at the end formatted strictly as:',
+        '[PHARMACOGENOMIC_PROFILE]',
+        'GENE: <gene> | GENOTYPE: <genotype> | PHENOTYPE: <phenotype>',
+        '[/PHARMACOGENOMIC_PROFILE]',
+      ].join('\n');
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
-            {
-              inlineData: {
-                mimeType,
-                data: base64Content,
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Content,
+                },
               },
-            },
-          ],
-        },
-      ],
-    });
-
-    const fullText = (response.text || '').trim();
-    const pageMarkers = fullText.match(/---\s*PAGE\s*\d+\s*---/gi);
-    const pageCount = pageMarkers && pageMarkers.length > 0 ? pageMarkers.length : 1;
-
-    res.json({
-      fileName,
-      fullText,
-      pageCount,
-      characterCount: fullText.length,
-      ocrEngine: 'Gemini 4 Flash Multimodal OCR',
-    });
-  } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
-    const isInvalidKey =
-      /API_KEY_INVALID|API key not valid|PERMISSION_DENIED|403/i.test(errorMsg);
-
-    if (isInvalidKey) {
-      res.status(503).json({
-        error:
-          'Gemini API key was rejected. Please select or update a valid GEMINI_API_KEY in Settings > Secrets to enable scanned-image OCR.',
-        code: 'GEMINI_API_KEY_INVALID',
+            ],
+          },
+        ],
       });
-      return;
-    }
 
-    console.error('[Server OCR] Error processing document:', errorMsg.slice(0, 300));
-    res.status(500).json({
-      error: 'OCR transcription failed on server.',
-      details: errorMsg.slice(0, 200),
-    });
+      const fullText = (response.text || '').trim();
+      const pageMarkers = fullText.match(/---\s*PAGE\s*\d+\s*---/gi);
+      const pageCount = pageMarkers && pageMarkers.length > 0 ? pageMarkers.length : 1;
+
+      res.json({
+        fullText,
+        pageCount,
+        characterCount: fullText.length,
+        ocrEngine: 'Opt-In Non-Production Cloud OCR',
+      });
+    } catch {
+      // Never log document filenames, contents, or raw upstream exception payloads
+      res.status(502).json({
+        error: 'OCR transcription could not be completed. Please try manual entry or upload a selectable-text PDF.',
+        code: 'OCR_PROCESSING_FAILED',
+      });
+    }
   }
-});
+);
 
 // ============================================================================
 // MULTI-SOURCE PHARMACOVIGILANCE ENDPOINTS (Canada Vigilance, PMDA JADER, Compare)
@@ -1022,9 +1092,9 @@ function buildCanadaVigilanceResult(
           : role === 'concomitant'
             ? rx.concomitant
             : rx.cases;
-      const b = Math.max(0, entry.totalReports - a);
+      const b = entry.totalReports - a;
       const c = rx.comparatorCases;
-      const d = Math.max(0, CANADA_VIGILANCE_TOTAL_REPORTS - entry.totalReports - c);
+      const d = CANADA_VIGILANCE_TOTAL_REPORTS - entry.totalReports - c;
       const metrics = calculateContingencyMetrics({ a, b, c, d });
 
       reactions.push({
@@ -1093,9 +1163,9 @@ function buildPmdaJaderResult(rawDrug: string, reactionFilter: string): SourceQu
         continue;
       }
       const a = rx.cases;
-      const b = Math.max(0, entry.totalReports - a);
+      const b = entry.totalReports - a;
       const c = rx.comparatorCases;
-      const d = Math.max(0, PMDA_JADER_TOTAL_REPORTS - entry.totalReports - c);
+      const d = PMDA_JADER_TOTAL_REPORTS - entry.totalReports - c;
       const metrics = calculateContingencyMetrics({ a, b, c, d });
 
       reactions.push({
@@ -1114,8 +1184,8 @@ function buildPmdaJaderResult(rawDrug: string, reactionFilter: string): SourceQu
         rorUpperCi: metrics.rorUpperCi,
         chiSquare: metrics.chiSquare,
         isSignalSignificant: metrics.isSignalSignificant,
-        suspectCaseCount: Math.round(a * 0.85),
-        concomitantCaseCount: Math.max(0, a - Math.round(a * 0.85)),
+        suspectCaseCount: null,
+        concomitantCaseCount: null,
         reactionTermJapanese: rx.ptJa,
       });
     }
@@ -1210,13 +1280,7 @@ app.get('/api/pharmacovigilance/compare', (req: ExpressRequest, res: ExpressResp
         chiSquare: rx.chiSquare,
         isSignal: rx.isSignalSignificant,
       },
-      fdaStats: {
-        cases: rx.distinctCaseCount * 8,
-        prr: rx.prr,
-        ror: rx.ror,
-        chiSquare: rx.chiSquare,
-        isSignal: rx.isSignalSignificant,
-      },
+      // Do NOT simulate or fabricate FDA FAERS counts from Canada Vigilance counts
     });
   }
 
@@ -1263,7 +1327,10 @@ app.get('/api/pharmacovigilance/compare', (req: ExpressRequest, res: ExpressResp
   });
 });
 
-app.post('/api/pharmacovigilance/canada-vigilance/import', (req: ExpressRequest, res: ExpressResponse) => {
+app.post(
+  '/api/pharmacovigilance/canada-vigilance/import',
+  express.json({ limit: '5mb' }),
+  (req: ExpressRequest, res: ExpressResponse) => {
   const csvContent: string = typeof req.body?.csvContent === 'string' ? req.body.csvContent : '';
   const fileName: string =
     typeof req.body?.fileName === 'string' && req.body.fileName.trim()
@@ -1354,16 +1421,18 @@ app.post('/api/pharmacovigilance/canada-vigilance/import', (req: ExpressRequest,
 // ============================================================================
 // OPENFDA LIVE FAERS PRR, BENCHMARKS & DATABASE STATS ENDPOINTS
 // ============================================================================
+// Separate MedDRA event definition for exploratory reported aggression/violence surveillance.
+// CRITICAL: Akathisia is a motor restlessness syndrome and is NEVER grouped into violence/aggression terms.
 const FAERS_ADVERSE_EVENT_MEDDRA_TERMS =
-  'MedDRA Preferred Terms: "HOMICIDE", "HOMICIDAL IDEATION", "AGGRESSION", "PHYSICAL ASSAULT", "AKATHISIA"';
+  'Reported Aggression / Violence MedDRA Preferred Terms: "HOMICIDE", "HOMICIDAL IDEATION", "AGGRESSION", "PHYSICAL ASSAULT" (Akathisia is tracked separately as a motor-restlessness syndrome and is excluded from aggression counts)';
 const FAERS_MEDDRA_QUERY_CLAUSE =
-  '(%22HOMICIDE%22+OR+%22HOMICIDAL+IDEATION%22+OR+%22AGGRESSION%22+OR+%22PHYSICAL+ASSAULT%22+OR+%22AKATHISIA%22)';
+  '(%22HOMICIDE%22+OR+%22HOMICIDAL+IDEATION%22+OR+%22AGGRESSION%22+OR+%22PHYSICAL+ASSAULT%22)';
 const FAERS_PRIMARY_SUSPECT_CRITERIA =
-  'Primary suspect drug reports only (openFDA patient.drug.drugcharacterization:1). Concomitant and interacting drug roles are excluded from the suspect numerator.';
+  'Exploratory openFDA suspect-drug filter (patient.drug.drugcharacterization:1). This matches reports containing at least one suspect drug and does NOT verify a primary-suspect (PS) role specifically for the named drug in multi-drug cases. Deduplicated FDA quarterly FAERS/AEMS primary-suspect (PS) cohort analysis is currently unavailable.';
 const FAERS_CALCULATION_METHOD =
-  '2x2 contingency table: PRR = [a / (a + b)] / [c / (c + d)], ROR = (a * d) / (b * c), 95% Woolf log-normal confidence intervals, and Yates-corrected Pearson chi-square (1 df). Evans et al. screening threshold: PRR >= 2.0, Yates chi-square >= 4.0, and a >= 3.';
+  '2x2 contingency table: PRR = [a / (a + b)] / [c / (c + d)], ROR = (a * d) / (b * c), 95% Woolf log-normal confidence intervals, and Yates-corrected Pearson chi-square (1 df). Unrounded screening thresholds: PRR >= 2.0, Yates chi-square >= 4.0, a >= 3, and ROR >= 2.0 with lower 95% CI > 1.0. No genetic multipliers are applied.';
 const FAERS_INTERPRETATION_GUARDRAIL =
-  'Statistical pharmacovigilance signal only. PRR and ROR are NOT incidence rates, do NOT adjust for prescription volume or patient exposure without validated exposure data, do NOT measure individual clinical risk, and NEVER alone establish a clinical contraindication.';
+  'Exploratory statistical pharmacovigilance signal only. PRR and ROR are NOT incidence rates, do NOT adjust for prescription volume or patient exposure without validated exposure data, do NOT measure individual clinical risk, are NEVER modified by patient genetics, and NEVER alone establish a clinical contraindication.';
 
 const faersPrrCache = new Map<string, { data: unknown; timestamp: number }>();
 
@@ -1424,16 +1493,25 @@ async function fetchLiveFaersGlobalDenominators(
 
 function buildBenchmarkLiveResult(
   key: string,
-  b: (typeof VERIFIED_HISTORICAL_BENCHMARKS)[string],
-  pgxOptions?: { gene?: string; phenotype?: string; customMultiplier?: number }
+  b: (typeof VERIFIED_HISTORICAL_BENCHMARKS)[string]
 ) {
   const a = Number(b['violenceCases'] ?? 0);
   const totalDrug = Number(b['allCauseCases'] ?? 0);
-  const bCell = Math.max(0, totalDrug - a);
-  const c = Math.max(0, MOORE_2010_DATASET_TOTALS.totalViolenceCases - a);
-  const d = Math.max(0, MOORE_2010_DATASET_TOTALS.totalAllCauseCases - totalDrug - c);
+  const comparatorEventCount = MOORE_2010_DATASET_TOTALS.totalViolenceCases - a;
+  const comparatorTotalReports = MOORE_2010_DATASET_TOTALS.totalAllCauseCases - totalDrug;
+  const adapted = totalsToCells({
+    targetEventCount: a,
+    targetTotalReports: totalDrug,
+    comparatorEventCount,
+    comparatorTotalReports,
+  });
 
-  const calc = calculatePrrDeterministic({ a, b: bCell, c, d }, pgxOptions);
+  if (!adapted.valid) {
+    throw new Error(`Invalid historical benchmark contingency table for ${key}: ${adapted.error}`);
+  }
+
+  const { b: bCell, c, d } = adapted.cells;
+  const calc = calculatePrrDeterministic(adapted.cells);
   const targetTotal = a + bCell;
   const comparatorTotal = c + d;
 
@@ -1463,9 +1541,9 @@ function buildBenchmarkLiveResult(
     isRedFlag: calc.is_high_risk_signal || Boolean(b.isRedFlag),
     signalDetected: calc.is_high_risk_signal || Boolean(b.isRedFlag),
     signalCriteriaMet: {
-      prrGe2: (calc.prr ?? b.publishedPrr) >= 2.0,
-      chiSquareGe4: (calc.chiSquare ?? b.publishedChiSquare ?? 0) >= 4.0,
-      casesGe3: a >= 3,
+      prrGe2: calc.dual_signal_criteria_met.prr_threshold_met,
+      chiSquareGe4: calc.dual_signal_criteria_met.chi_square_threshold_met,
+      casesGe3: calc.dual_signal_criteria_met.case_count_threshold_met,
     },
     dataProvenance: 'published_literature_benchmark' as const,
     isVerifiedLiveFaers: false,
@@ -1587,10 +1665,22 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
     const liveA = violRes.ok ? Number((await violRes.json())?.meta?.results?.total || 0) : 0;
 
     if (liveTotalDrug > 0) {
-      const bCell = Math.max(0, liveTotalDrug - liveA);
-      const c = Math.max(0, liveDenom.totalViolencePrimarySuspectReports - liveA);
-      const d = Math.max(0, liveDenom.totalPrimarySuspectReports - liveTotalDrug - c);
-      const calc = calculatePrrDeterministic({ a: liveA, b: bCell, c, d });
+      // Strictly validate contingency counts via totalsToCells; NEVER clamp impossible counts to zero.
+      const comparatorEventCount = liveDenom.totalViolencePrimarySuspectReports - liveA;
+      const comparatorTotalReports = liveDenom.totalPrimarySuspectReports - liveTotalDrug;
+      const adapted = totalsToCells({
+        targetEventCount: liveA,
+        targetTotalReports: liveTotalDrug,
+        comparatorEventCount,
+        comparatorTotalReports,
+      });
+
+      if (!adapted.valid) {
+        throw new Error(`Inconsistent openFDA contingency counts rejected: ${adapted.error}`);
+      }
+
+      const { b: bCell, c, d } = adapted.cells;
+      const calc = calculatePrrDeterministic(adapted.cells);
       const targetTotal = liveA + bCell;
       const comparatorTotal = c + d;
 
@@ -1619,19 +1709,20 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
         isRedFlag: calc.is_high_risk_signal,
         signalDetected: calc.is_high_risk_signal,
         signalCriteriaMet: {
-          prrGe2: (calc.prr ?? 0) >= 2.0,
-          chiSquareGe4: (calc.chiSquare ?? 0) >= 4.0,
-          casesGe3: liveA >= 3,
+          prrGe2: calc.dual_signal_criteria_met.prr_threshold_met,
+          chiSquareGe4: calc.dual_signal_criteria_met.chi_square_threshold_met,
+          casesGe3: calc.dual_signal_criteria_met.case_count_threshold_met,
         },
         dataProvenance: 'verified_live_faers' as const,
         isVerifiedLiveFaers: true,
+        primarySuspectQuarterlyCohortAvailable: false,
         statisticalDisclosure: {
           dataProvenance: 'verified_live_faers' as const,
           isVerifiedLiveFaers: true,
           adverseEventDefinition: FAERS_ADVERSE_EVENT_MEDDRA_TERMS,
-          dataPeriod: `2004-01-01 through ${liveDenom.lastUpdated} (openFDA FAERS cumulative)`,
+          dataPeriod: `2004-01-01 through ${liveDenom.lastUpdated} (openFDA exploratory FAERS cumulative)`,
           comparatorDefinition:
-            'All other primary-suspect drug adverse event reports in openFDA FAERS excluding the target drug',
+            'All other exploratory suspect-drug reports in openFDA FAERS excluding the target drug query',
           suspectDrugCriteria: FAERS_PRIMARY_SUSPECT_CRITERIA,
           contingencyTable: {
             a: liveA,
@@ -1645,7 +1736,7 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
           calculationMethod: FAERS_CALCULATION_METHOD,
           interpretationGuardrail: FAERS_INTERPRETATION_GUARDRAIL,
         },
-        source: 'openFDA FAERS Live REST API (Primary Suspect Reports)',
+        source: 'openFDA FAERS Live REST API (Exploratory Suspect-Drug Query — Not Deduplicated Quarterly PS Cohort)',
         disclaimer: FAERS_DISCLAIMER,
         retrievedAt: new Date().toISOString(),
       };
@@ -1654,16 +1745,21 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
       return;
     }
 
-    // Verified zero primary-suspect reports found in live openFDA (distinct from network failure)
+    // Verified zero matching suspect-drug reports in live openFDA (distinct from network failure)
+    const zeroComparatorTotal = liveDenom.totalPrimarySuspectReports;
+    const zeroComparatorEvents = liveDenom.totalViolencePrimarySuspectReports;
+    if (zeroComparatorEvents > zeroComparatorTotal) {
+      throw new Error('Inconsistent openFDA global denominator counts.');
+    }
     const zeroPayload = {
       drug: norm.brandNames[0] || norm.activeIngredientName,
       generic: norm.activeIngredientName,
       liveA: 0,
       liveB: 0,
-      liveC: liveDenom.totalViolencePrimarySuspectReports,
-      liveD: Math.max(0, liveDenom.totalPrimarySuspectReports - liveDenom.totalViolencePrimarySuspectReports),
+      liveC: zeroComparatorEvents,
+      liveD: zeroComparatorTotal - zeroComparatorEvents,
       liveTotalDrug: 0,
-      liveTotalOther: liveDenom.totalPrimarySuspectReports,
+      liveTotalOther: zeroComparatorTotal,
       caseCount: 0,
       case_count_a: 0,
       prr: null,
@@ -1682,12 +1778,13 @@ app.get('/api/openfda/faers-prr', async (req: ExpressRequest, res: ExpressRespon
       signalCriteriaMet: { prrGe2: false, chiSquareGe4: false, casesGe3: false },
       dataProvenance: 'verified_live_faers' as const,
       isVerifiedLiveFaers: true,
+      primarySuspectQuarterlyCohortAvailable: false,
       statisticalDisclosure: {
         dataProvenance: 'verified_live_faers' as const,
         isVerifiedLiveFaers: true,
         adverseEventDefinition: FAERS_ADVERSE_EVENT_MEDDRA_TERMS,
-        dataPeriod: `2004-01-01 through ${liveDenom.lastUpdated} (openFDA FAERS cumulative)`,
-        comparatorDefinition: 'All other primary-suspect drug adverse event reports in openFDA FAERS',
+        dataPeriod: `2004-01-01 through ${liveDenom.lastUpdated} (openFDA exploratory FAERS cumulative)`,
+        comparatorDefinition: 'All other exploratory suspect-drug reports in openFDA FAERS',
         suspectDrugCriteria: FAERS_PRIMARY_SUSPECT_CRITERIA,
         contingencyTable: null,
         calculationMethod: FAERS_CALCULATION_METHOD,
@@ -1766,15 +1863,15 @@ const CURATED_CPIC_GUIDELINES = [
   },
   {
     id: 'cpic-cyp2b6-bupropion',
-    name: 'CPIC & PharmGKB Clinical Annotation for CYP2B6 and Bupropion (Wellbutrin)',
+    name: 'PharmGKB & FDA Clinical Pharmacology Annotation for CYP2B6 and Bupropion (Informational PK Association)',
     gene: 'CYP2B6',
     drug: 'Bupropion',
-    status: 'Actionable',
+    status: 'Informational',
     recommendation:
-      'CYP2B6 reduced-function alleles (*6/*6 or intermediate/poor phenotypes) reduce conversion of bupropion to its active metabolite hydroxybupropion and alter parent/metabolite ratios; monitor clinical response and adverse effects closely.',
+      'Informational pharmacokinetic association only: CYP2B6 converts bupropion to its active metabolite hydroxybupropion, and CYP2B6 reduced-function alleles (*6) can alter parent-to-metabolite ratios. No CPIC actionable prescribing guideline or FDA genotype-guided dosing recommendation currently exists for CYP2B6 and bupropion.',
     summaryMarkdown:
-      'Bupropion is primarily metabolized by CYP2B6 to its active metabolite hydroxybupropion; CYP2B6 variants alter parent-to-metabolite exposure.',
-    sourceUrl: 'https://www.pharmgkb.org/chemical/PA448687',
+      'Bupropion is metabolized by CYP2B6 to hydroxybupropion; pharmacokinetic variation does not constitute an actionable CPIC prescribing recommendation.',
+    sourceUrl: 'https://www.clinpgx.org/chemical/PA448687',
   },
   {
     id: 'cpic-cyp2c19-clopidogrel',

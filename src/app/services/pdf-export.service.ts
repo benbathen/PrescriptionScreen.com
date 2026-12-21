@@ -9,8 +9,16 @@ import {
 import { calculateMedicationRiskScore, isWarningOnlyFlag } from '../utils/medication-risk-score';
 import type { ClinicalEvidenceSummary } from '../utils/clinical-evidence-summary';
 import {
+  buildClinicalTierClassification,
+  type ClinicalTierClassificationReport,
+  URGENT_SYMPTOM_EVALUATION_NOTICE,
+  EXTRACTED_RECORD_REVIEW_NOTICE,
+  SCOPE_AND_LIMITATIONS_NOTICE,
+} from '../utils/clinical-tier-classifier';
+import {
   evaluateDrugSpecificPgx,
   resolveCanonicalGenePhenotype,
+  type ClinicalActionTier,
   type ResolvedGeneStatus,
 } from '../utils/clinical-pgx-rules';
 
@@ -29,6 +37,7 @@ export interface DiscussionPacketExportData {
   >;
   hasGeneticData?: boolean;
   clinicalEvidenceSummary?: ClinicalEvidenceSummary;
+  clinicalTierReport?: ClinicalTierClassificationReport;
 }
 
 interface NormalizedRedFlagCard {
@@ -736,9 +745,105 @@ export class PdfExportService {
     y += totalBriefBoxH + 5;
 
     // =========================================================================
-    // 3B. SEPARATED CLINICAL EVIDENCE SUMMARY (5 CATEGORIES — DASHBOARD PARITY)
+    // 3B. SEPARATED CLINICAL EVIDENCE SUMMARY (5-TIER MODEL + 5 CATEGORIES)
     // =========================================================================
     const evSummary = data.clinicalEvidenceSummary;
+    const tierReport: ClinicalTierClassificationReport | null =
+      data.clinicalTierReport ??
+      (evSummary
+        ? buildClinicalTierClassification({
+            medications: safeMeds.map((m) => ({
+              name: m.name,
+              genericName: m.genericName,
+              dosage: m.dose,
+              status: (m as any).status,
+              indication: m.indication,
+            })),
+            evidenceSummary: evSummary,
+            hasUploadedGeneticData: hasGeneticData,
+          })
+        : null);
+
+    if (tierReport && tierReport.medications.length > 0) {
+      ensureSpace(46);
+      drawSectionHeader(
+        '5-TIER EVIDENCE CLASSIFICATION (EXPLAINABLE MEDICATION REVIEW)',
+        'RED Contraindication · ORANGE Actionable Warning · YELLOW Surveillance/Research · GRAY Missing/Uncertain · GREEN No Conflict in Coverage (NOT a guarantee of safety)'
+      );
+
+      const tColW = (contentWidth - 8) / 5;
+      const tierStrip: Array<{
+        key: 'RED' | 'ORANGE' | 'YELLOW' | 'GRAY' | 'GREEN';
+        label: string;
+        count: number;
+        sub: string;
+        accent: RgbColor;
+      }> = [
+        {
+          key: 'RED',
+          label: 'RED · CONTRA.',
+          count: tierReport.tierCounts.RED,
+          sub: 'Applicable only',
+          accent: CRIMSON,
+        },
+        {
+          key: 'ORANGE',
+          label: 'ORANGE · ACTION',
+          count: tierReport.tierCounts.ORANGE,
+          sub: 'Clinical review',
+          accent: [194, 65, 12],
+        },
+        {
+          key: 'YELLOW',
+          label: 'YELLOW · SIGNAL',
+          count: tierReport.tierCounts.YELLOW,
+          sub: 'Not contraind.',
+          accent: AMBER,
+        },
+        {
+          key: 'GRAY',
+          label: 'GRAY · GAPS',
+          count: tierReport.tierCounts.GRAY,
+          sub: 'Untested/conflict',
+          accent: [71, 85, 105],
+        },
+        {
+          key: 'GREEN',
+          label: 'GREEN · COVERAGE',
+          count: tierReport.tierCounts.GREEN,
+          sub: 'Not safety guar.',
+          accent: EMERALD,
+        },
+      ];
+
+      tierStrip.forEach((item, idx) => {
+        const bx = margin + idx * (tColW + 2);
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(...BORDER_SUBTLE);
+        doc.setLineWidth(0.25);
+        doc.roundedRect(bx, y, tColW, 15.5, 1.3, 1.3, 'FD');
+
+        doc.setFillColor(...item.accent);
+        doc.roundedRect(bx, y, tColW, 1.6, 0.6, 0.6, 'F');
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(5.5);
+        doc.setTextColor(...item.accent);
+        putText(item.label, bx + 2.0, y + 5.2);
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...INK_PRIMARY);
+        putText(String(item.count), bx + 2.0, y + 10.6);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(5.4);
+        doc.setTextColor(...INK_MUTED);
+        putText(item.sub, bx + 2.0, y + 14.0);
+      });
+      y += 19.0;
+    }
+
     if (evSummary) {
       ensureSpace(44);
       drawSectionHeader(
@@ -1339,15 +1444,7 @@ export class PdfExportService {
             (m.genericName && rc.genericName.trim().toLowerCase() === m.genericName.trim().toLowerCase())
         );
         const interSevs = this.getMatchingInteractionSeverities(m.name, m.genericName, safeInteractions);
-        let rowPgxActionTier:
-          | 'contraindicated'
-          | 'avoid_or_alternative'
-          | 'dose_adjustment_or_alternative'
-          | 'caution_monitor'
-          | 'standard_use'
-          | 'untested'
-          | 'conflicting_results'
-          | undefined = undefined;
+        let rowPgxActionTier: ClinicalActionTier | undefined = undefined;
         if (hasGeneticData && cs?.hasMetabolizerDefect && cs?.gene) {
           const gKey = String(cs.gene).trim().toUpperCase();
           const canon = resolveCanonicalGenePhenotype(gKey, cs.phenotype, undefined);
@@ -1671,6 +1768,8 @@ export class PdfExportService {
       hasGeneticData
         ? 'Clinical Alternatives: If ongoing therapy is indicated, discuss alternative medications that bypass impaired CYP clearance pathways alongside evidence-based non-pharmacological options.'
         : 'Clinical Alternatives: If ongoing therapy is indicated, discuss alternative medications with a more favorable side-effect profile or evidence-based non-pharmacological options under physician supervision.',
+      `Urgent Symptoms: ${URGENT_SYMPTOM_EVALUATION_NOTICE}`,
+      `Record Verification: ${EXTRACTED_RECORD_REVIEW_NOTICE}`,
     ];
     const wrappedTaperBullets = taperBullets.map((b) => splitLines(b, taperInnerW - 4));
 
@@ -1748,8 +1847,8 @@ export class PdfExportService {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(6.8);
     const citations = hasGeneticData
-      ? 'Sources Consulted: Clinical Pharmacogenetics Implementation Consortium (CPIC Level A Guidelines), PharmGKB Knowledgebase, FDA FAERS Adverse Event Reporting System (US), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), DPWG Dutch Pharmacogenetics Working Group.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.'
-      : 'Sources Consulted: FDA FAERS Adverse Event Reporting System (US), openFDA Drug Product Labeling (SPL), Health Canada Canada Vigilance Database, PMDA Pharmaceuticals and Medical Devices Agency (Japan), and peer-reviewed pharmacovigilance disproportionality literature.\n\nLegal & Scope Statement: This discussion packet is an evidence compilation designed solely to facilitate informed dialogue between a patient and licensed healthcare professional. It is not an automated medical diagnosis, clinical directive, or prescription modification. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.';
+      ? `Sources Consulted: Clinical Pharmacogenetics Implementation Consortium (CPIC Guidelines), ClinPGx / PharmGKB Knowledgebase, PharmVar, FDA FAERS Adverse Event Reporting System (US), DailyMed FDA Labeling (SPL), Health Canada Canada Vigilance Database, PMDA Japan, DPWG.\n\nScope & Limitations Notice: ${SCOPE_AND_LIMITATIONS_NOTICE} This Physician Discussion Packet does not claim HIPAA certification, FDA medical-device clearance, or exemption from applicable regulatory requirements. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.`
+      : `Sources Consulted: FDA FAERS Adverse Event Reporting System (US), openFDA / DailyMed Drug Product Labeling (SPL), Health Canada Canada Vigilance Database, PMDA Japan, and peer-reviewed pharmacovigilance disproportionality literature.\n\nScope & Limitations Notice: ${SCOPE_AND_LIMITATIONS_NOTICE} This Physician Discussion Packet does not claim HIPAA certification, FDA medical-device clearance, or exemption from applicable regulatory requirements. Only a qualified physician or pharmacist can adjust medication dosages or prescribe therapies.`;
     const cLines = splitLines(citations, contentWidth);
     const citationsH = cLines.length * 3.4 + 4;
     ensureSpace(citationsH + 18);
@@ -1865,15 +1964,7 @@ export class PdfExportService {
       let recommendation = useGeneticDefect
         ? 'Review drug-specific CPIC/FDA prescribing guidance with your prescriber or pharmacist; do not discontinue abruptly without medical supervision.'
         : 'Monitor closely for reported adverse reactions and review risk-benefit profile and symptom history with prescribing physician; do not discontinue abruptly without medical supervision.';
-      let evaluatedPgxTier:
-        | 'contraindicated'
-        | 'avoid_or_alternative'
-        | 'dose_adjustment_or_alternative'
-        | 'caution_monitor'
-        | 'standard_use'
-        | 'untested'
-        | 'conflicting_results'
-        | undefined = undefined;
+      let evaluatedPgxTier: ClinicalActionTier | undefined = undefined;
       if (useGeneticDefect && cs?.gene) {
         const geneKey = String(cs.gene).trim().toUpperCase();
         const canonical = resolveCanonicalGenePhenotype(geneKey, cs.phenotype, undefined);

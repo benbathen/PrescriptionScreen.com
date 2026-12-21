@@ -231,6 +231,116 @@ export const PHARMACOVIGILANCE_SOURCES_REGISTRY: Record<
   },
 };
 
+export interface MeddraEventCategoryDefinition {
+  id:
+    | 'akathisia'
+    | 'tardive_dyskinesia'
+    | 'mania'
+    | 'psychosis'
+    | 'agitation'
+    | 'suicidal_ideation'
+    | 'reported_aggression'
+    | 'serotonin_syndrome'
+    | 'cardiac_qt'
+    | 'allergy_hypersensitivity'
+    | 'hepatic_renal_toxicity';
+  label: string;
+  meddraPreferredTerms: string[];
+  clinicalDistinctionNote: string;
+}
+
+/**
+ * Documented, strictly separated MedDRA adverse-event definitions.
+ * CRITICAL: Akathisia (motor restlessness) is NOT violent behavior and is never grouped with violence/homicide terms.
+ */
+export const MEDDRA_ADVERSE_EVENT_DEFINITIONS: Record<
+  MeddraEventCategoryDefinition['id'],
+  MeddraEventCategoryDefinition
+> = {
+  akathisia: {
+    id: 'akathisia',
+    label: 'Akathisia (Inner Motor Restlessness)',
+    meddraPreferredTerms: ['AKATHISIA', 'RESTLESSNESS', 'PSYCHOMOTOR HYPERACTIVITY'],
+    clinicalDistinctionNote:
+      'Akathisia is a distressing drug-induced movement and inner restlessness syndrome; it is NOT violent behavior and must be evaluated independently from aggression reports.',
+  },
+  tardive_dyskinesia: {
+    id: 'tardive_dyskinesia',
+    label: 'Tardive Dyskinesia & Extrapyramidal Movement Disorders',
+    meddraPreferredTerms: ['TARDIVE DYSKINESIA', 'DYSKINESIA', 'DYSTONIA', 'EXTRAPYRAMIDAL DISORDER'],
+    clinicalDistinctionNote:
+      'Involuntary choreoathetoid or dystonic movement syndromes associated primarily with dopamine-receptor antagonists.',
+  },
+  mania: {
+    id: 'mania',
+    label: 'Mania & Hypomania',
+    meddraPreferredTerms: ['MANIA', 'HYPOMANIA', 'BIPOLAR I DISORDER', 'ELEVATED MOOD'],
+    clinicalDistinctionNote:
+      'Distinguish patient-reported symptom history from clinician-diagnosed manic/hypomanic switch or underlying bipolar spectrum disorder.',
+  },
+  psychosis: {
+    id: 'psychosis',
+    label: 'Psychosis & Hallucinations',
+    meddraPreferredTerms: ['PSYCHOTIC DISORDER', 'HALLUCINATION', 'DELUSION', 'PARANOIA'],
+    clinicalDistinctionNote:
+      'Evaluate separately from agitation, delirium, or underlying psychiatric illness; spontaneous reports do not prove causality.',
+  },
+  agitation: {
+    id: 'agitation',
+    label: 'Agitation & Psychomotor Activation',
+    meddraPreferredTerms: ['AGITATION', 'IRRITABILITY', 'ANXIETY', 'INSOMNIA'],
+    clinicalDistinctionNote:
+      'Nonspecific activation symptoms that may overlap with underlying illness, dose titration, or withdrawal.',
+  },
+  suicidal_ideation: {
+    id: 'suicidal_ideation',
+    label: 'Suicidal Ideation & Behavior',
+    meddraPreferredTerms: ['SUICIDAL IDEATION', 'SUICIDE ATTEMPT', 'SUICIDAL BEHAVIOUR', 'COMPLETED SUICIDE'],
+    clinicalDistinctionNote:
+      'Tracked separately per FDA antidepressant boxed-warning class monitoring; urgent suicidal thoughts require immediate professional or emergency evaluation.',
+  },
+  reported_aggression: {
+    id: 'reported_aggression',
+    label: 'Reported Aggression / Interpersonal Violence (Exploratory Surveillance)',
+    meddraPreferredTerms: ['HOMICIDE', 'HOMICIDAL IDEATION', 'AGGRESSION', 'PHYSICAL ASSAULT'],
+    clinicalDistinctionNote:
+      'Spontaneous post-marketing reports only; does NOT include akathisia and NEVER establishes individual probability of violence, causality, or a clinical contraindication.',
+  },
+  serotonin_syndrome: {
+    id: 'serotonin_syndrome',
+    label: 'Serotonin Syndrome / Serotonergic Toxicity',
+    meddraPreferredTerms: ['SEROTONIN SYNDROME', 'MYOCLONUS', 'HYPERREFLEXIA', 'HYPERTHERMIA'],
+    clinicalDistinctionNote:
+      'Potentially life-threatening toxidrome typically involving overlapping serotonergic drugs (e.g., MAOIs, SSRIs/SNRIs, linezolid, tramadol).',
+  },
+  cardiac_qt: {
+    id: 'cardiac_qt',
+    label: 'Cardiac Arrhythmia & QT Prolongation',
+    meddraPreferredTerms: ['ELECTROCARDIOGRAM QT PROLONGED', 'TORSADE DE POINTES', 'VENTRICULAR ARRHYTHMIA'],
+    clinicalDistinctionNote:
+      'Dose- and exposure-sensitive repolarization risk modulated by electrolytes, structural heart disease, and co-prescribed QT-prolonging drugs.',
+  },
+  allergy_hypersensitivity: {
+    id: 'allergy_hypersensitivity',
+    label: 'Severe Hypersensitivity & Cutaneous Reactions (SCAR / Anaphylaxis)',
+    meddraPreferredTerms: [
+      'STEVENS-JOHNSON SYNDROME',
+      'TOXIC EPIDERMAL NECROLYSIS',
+      'DRUG REACTION WITH EOSINOPHILIA AND SYSTEMIC SYMPTOMS',
+      'ANAPHYLACTIC REACTION',
+    ],
+    clinicalDistinctionNote:
+      'Includes HLA-associated severe cutaneous adverse reactions (e.g., abacavir HLA-B*57:01, carbamazepine HLA-B*15:02) and IgE-mediated allergy.',
+  },
+  hepatic_renal_toxicity: {
+    id: 'hepatic_renal_toxicity',
+    label: 'Hepatic & Renal Toxicity',
+    meddraPreferredTerms: ['DRUG-INDUCED LIVER INJURY', 'HEPATOTOXICITY', 'ACUTE KIDNEY INJURY', 'RHABDOMYOLYSIS'],
+    clinicalDistinctionNote:
+      'Requires organ-function laboratory correlation (AST/ALT, bilirubin, eGFR/creatinine, CK) by a prescribing clinician.',
+  },
+};
+
 export const CLINICAL_LITERATURE_EVIDENCE_ITEMS: ClinicalLiteratureEvidence[] = [
   {
     id: 'moore_plos_2010',
@@ -242,13 +352,36 @@ export const CLINICAL_LITERATURE_EVIDENCE_ITEMS: ClinicalLiteratureEvidence[] = 
     keyMedications: ['Varenicline', 'Fluoxetine', 'Paroxetine', 'Duloxetine', 'Sertraline', 'Escitalopram', 'Venlafaxine'],
     drug: 'Varenicline, Fluoxetine, Paroxetine, Duloxetine, Sertraline, Escitalopram',
     gene: 'CYP2D6, CYP2C19',
-    adverseReactionsAddressed: ['Aggression', 'Violence', 'Suicidal Ideation', 'Akathisia', 'Homicidal Ideation'],
-    pharmacogenomicLinks: ['CYP2D6 Poor Metabolizer phenotype', 'CYP2C19 extensive clearance variations'],
-    clinicalSummary: 'Seminal 5-year disproportionality study of 1,937 violence reports across 484 prescription medications in the FDA AEMS/FAERS database.',
-    biologicalMechanism: 'Selective serotonin and dopamine transmission alterations, akathisia-induced agitation, and neuroplastic agitation cascades.',
-    clinicalActionability: 'Strict psychiatric surveillance during initiation and dose titration; evaluate pharmacogenomic metabolizer status.',
+    adverseReactionsAddressed: ['Aggression', 'Violence', 'Homicidal Ideation'],
+    pharmacogenomicLinks: ['Historical 2004-2009 FDA AERS spontaneous reporting disproportionality study (no patient-level genotyping)'],
+    clinicalSummary:
+      'Historical 2004–2009 FDA AERS disproportionality study of 1,937 violence-towards-others reports across 484 drugs. Measures reporting imbalance only—NOT incidence, causality, or individual risk.',
+    biologicalMechanism:
+      'Hypothesized neurobehavioral activation mechanisms in spontaneous reports; causal mechanisms were not established by this observational FAERS analysis.',
+    clinicalActionability:
+      'Historical pharmacovigilance signal only (NOT a clinical contraindication). Discuss any new agitation, akathisia, or behavioral changes with a prescribing clinician.',
     localPdfAssetPath: '/assets/evidence/moore_plos_one_2010.pdf',
     provenanceTag: 'Peer-Reviewed Literature Benchmark (PLoS ONE 2010; 5(12): e15337)',
+  },
+  {
+    id: 'preda_jcp_2001',
+    title: 'Antidepressant-Associated Mania and Psychosis Resulting in Psychiatric Admissions',
+    authors: 'Preda A, MacLean RW, Mazure CM, Bowers MB Jr',
+    journal: 'Journal of Clinical Psychiatry',
+    year: 2001,
+    doiOrUrl: 'https://pubmed.ncbi.nlm.nih.gov/11235925/',
+    keyMedications: ['Fluoxetine', 'Sertraline', 'Paroxetine', 'Citalopram', 'Venlafaxine', 'Bupropion'],
+    drug: 'Antidepressants (SSRIs, SNRIs, TCAs, Bupropion)',
+    gene: 'Non-genotyped retrospective clinical series',
+    adverseReactionsAddressed: ['Mania', 'Psychosis'],
+    pharmacogenomicLinks: ['Retrospective inpatient psychiatric admission chart series without control group'],
+    clinicalSummary:
+      'Retrospective chart review of 533 consecutive psychiatric hospital admissions in which 43/533 admissions were judged to involve apparent antidepressant-associated mania or psychosis. Because this is an uncontrolled inpatient admission series, 43/533 CANNOT be used as the probability or incidence of mania or psychosis among antidepressant users in the community.',
+    biologicalMechanism:
+      'Clinical observation of mood elevation or psychotic symptoms temporally associated with antidepressant exposure in vulnerable psychiatric inpatients; confounding by underlying bipolar or psychotic illness cannot be excluded without controls.',
+    clinicalActionability:
+      'Historical clinical research observation only. Supports screening for bipolar spectrum history and clinician monitoring during antidepressant initiation or dose changes; NOT a probability estimate or contraindication.',
+    provenanceTag: 'Peer-Reviewed Retrospective Series (J Clin Psychiatry 2001;62(1):30–33 — Uncontrolled Admissions Series)',
   },
   {
     id: 'cpic_cyp2c19_clopidogrel_2022',
@@ -528,28 +661,27 @@ export function calculateContingencyMetrics(
   cParam?: number,
   dParam?: number
 ) {
-  let a: number;
-  let b: number;
-  let c: number;
-  let d: number;
+  let rawA: unknown;
+  let rawB: unknown;
+  let rawC: unknown;
+  let rawD: unknown;
 
   if (typeof inputOrA === 'object' && inputOrA !== null) {
-    a = Number(inputOrA.a) || 0;
-    b = Number(inputOrA.b) || 0;
-    c = Number(inputOrA.c) || 0;
-    d = Number(inputOrA.d) || 0;
+    rawA = inputOrA.a;
+    rawB = inputOrA.b;
+    rawC = inputOrA.c;
+    rawD = inputOrA.d;
   } else {
-    a = Number(inputOrA) || 0;
-    b = Number(bParam) || 0;
-    c = Number(cParam) || 0;
-    d = Number(dParam) || 0;
+    rawA = inputOrA;
+    rawB = bParam;
+    rawC = cParam;
+    rawD = dParam;
   }
 
-  const totalTarget = a + b;
-  const totalComparator = c + d;
-  const N = totalTarget + totalComparator;
+  const isSafeNonNegInt = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
-  if (totalTarget === 0 || totalComparator === 0 || c === 0 || a === 0) {
+  if (!isSafeNonNegInt(rawA) || !isSafeNonNegInt(rawB) || !isSafeNonNegInt(rawC) || !isSafeNonNegInt(rawD)) {
     return {
       prr: null,
       prrLowerCi: null,
@@ -563,39 +695,80 @@ export function calculateContingencyMetrics(
     };
   }
 
-  const prr = (a / totalTarget) / (c / totalComparator);
+  const a = rawA;
+  const b = rawB;
+  const c = rawC;
+  const d = rawD;
+
+  const totalTarget = a + b;
+  const totalComparator = c + d;
+  const N = totalTarget + totalComparator;
+
+  if (totalTarget === 0 || totalComparator === 0 || c === 0) {
+    return {
+      prr: null,
+      prrLowerCi: null,
+      prrUpperCi: null,
+      ror: null,
+      rorLowerCi: null,
+      rorUpperCi: null,
+      chiSquare: null,
+      isEstimable: false,
+      isSignalSignificant: false,
+    };
+  }
+
+  if (a === 0) {
+    return {
+      prr: 0,
+      prrLowerCi: null,
+      prrUpperCi: null,
+      ror: 0,
+      rorLowerCi: null,
+      rorUpperCi: null,
+      chiSquare: null,
+      isEstimable: true,
+      isSignalSignificant: false,
+    };
+  }
+
+  const rawPrr = (a / totalTarget) / (c / totalComparator);
   const varianceLnPrr = 1 / a - 1 / totalTarget + 1 / c - 1 / totalComparator;
   let prrLowerCi: number | null = null;
   let prrUpperCi: number | null = null;
   if (varianceLnPrr >= 0) {
     const se = Math.sqrt(varianceLnPrr);
-    prrLowerCi = Math.round(Math.exp(Math.log(prr) - 1.96 * se) * 100) / 100;
-    prrUpperCi = Math.round(Math.exp(Math.log(prr) + 1.96 * se) * 100) / 100;
+    prrLowerCi = Math.round(Math.exp(Math.log(rawPrr) - 1.96 * se) * 100) / 100;
+    prrUpperCi = Math.round(Math.exp(Math.log(rawPrr) + 1.96 * se) * 100) / 100;
   }
 
-  let ror: number | null = null;
+  let rawRor: number | null = null;
   let rorLowerCi: number | null = null;
   let rorUpperCi: number | null = null;
   if (b > 0 && d > 0) {
-    ror = (a * d) / (b * c);
+    rawRor = (a * d) / (b * c);
     const varianceLnRor = 1 / a + 1 / b + 1 / c + 1 / d;
     const seRor = Math.sqrt(varianceLnRor);
-    rorLowerCi = Math.round(Math.exp(Math.log(ror) - 1.96 * seRor) * 100) / 100;
-    rorUpperCi = Math.round(Math.exp(Math.log(ror) + 1.96 * seRor) * 100) / 100;
+    rorLowerCi = Math.round(Math.exp(Math.log(rawRor) - 1.96 * seRor) * 100) / 100;
+    rorUpperCi = Math.round(Math.exp(Math.log(rawRor) + 1.96 * seRor) * 100) / 100;
   }
 
   const denomChi2 = totalTarget * totalComparator * (a + c) * (b + d);
+  let rawChiSquare: number | null = null;
   let chiSquare: number | null = null;
   if (denomChi2 > 0) {
     const diff = Math.max(0, Math.abs(a * d - b * c) - N / 2);
-    chiSquare = Math.round(((N * diff * diff) / denomChi2) * 100) / 100;
+    rawChiSquare = (N * diff * diff) / denomChi2;
+    chiSquare = Math.round(rawChiSquare * 100) / 100;
   }
 
-  const roundedPrr = Math.round(prr * 100) / 100;
-  const roundedRor = ror !== null ? Math.round(ror * 100) / 100 : null;
+  const roundedPrr = Math.round(rawPrr * 100) / 100;
+  const roundedRor = rawRor !== null ? Math.round(rawRor * 100) / 100 : null;
+  // Threshold evaluation strictly on UNROUNDED statistics
   const isSignalSignificant =
-    roundedPrr >= 2.0 &&
-    (chiSquare === null || chiSquare >= 4.0) &&
+    rawPrr >= 2.0 &&
+    rawChiSquare !== null &&
+    rawChiSquare >= 4.0 &&
     a >= 3;
 
   return {

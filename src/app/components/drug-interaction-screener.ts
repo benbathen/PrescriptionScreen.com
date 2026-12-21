@@ -552,10 +552,22 @@ import { ComprehensiveContraindicationDetail } from '../models/contraindication-
               <div class="p-3 rounded-lg bg-black text-white text-xs flex items-start space-x-2">
                 <mat-icon class="text-rose-400 text-sm mt-0.5 shrink-0">shield</mat-icon>
                 <div>
-                  <strong class="font-bold text-rose-300">FDA Black Box Warning Summary:</strong>
+                  <strong class="font-bold text-rose-300">FDA Boxed Warning:</strong>
                   <p class="text-[11px] text-slate-200 mt-0.5 leading-relaxed">{{ drug.boxedWarningSummary }}</p>
                 </div>
               </div>
+            }
+            @if (drug.fdaLabelWarnings && drug.fdaLabelWarnings.length > 0) {
+              @for (warn of drug.fdaLabelWarnings; track warn.sectionReference + warn.category) {
+                <div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-slate-900 text-xs flex items-start space-x-2">
+                  <mat-icon class="text-amber-700 text-sm mt-0.5 shrink-0">warning_amber</mat-icon>
+                  <div>
+                    <strong class="font-bold text-amber-900">{{ warn.categoryLabel }} ({{ warn.sectionReference }}):</strong>
+                    <p class="text-[11px] text-slate-700 mt-0.5 leading-relaxed">{{ warn.summary }}</p>
+                    <p class="text-[10px] text-slate-500 mt-1">{{ warn.authoritativeLabel }} · {{ warn.labelRevision }}</p>
+                  </div>
+                </div>
+              }
             }
           </div>
         }

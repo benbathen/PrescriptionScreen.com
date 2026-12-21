@@ -55,6 +55,13 @@ import {
   buildClinicalEvidenceSummary,
   type ClinicalEvidenceSummary,
 } from './utils/clinical-evidence-summary';
+import {
+  buildClinicalTierClassification,
+  type ClinicalEvidenceTier,
+  type ClinicalTierClassificationReport,
+  type MedicationTierSummary,
+  TIER_METADATA,
+} from './utils/clinical-tier-classifier';
 import { searchLocalMedicationAutocomplete } from './utils/medication-autocomplete';
 import {
   PrrCalculatorService,
@@ -305,43 +312,6 @@ export class App implements OnInit {
   readonly calcC = signal<number>(1760);
   readonly calcTotalOther = signal<number>(772661);
   readonly calcPrrResult = computed(() => {
-    const drug = this.calcDrugName().toLowerCase();
-    const enzymeMeta = this.patientEnzymeMetabolism();
-    let gene = 'CYP2C19';
-    let phenotype = 'Normal Metabolizer';
-
-    if (
-      drug.includes('paroxetine') ||
-      drug.includes('paxil') ||
-      drug.includes('fluoxetine') ||
-      drug.includes('prozac') ||
-      drug.includes('codeine') ||
-      drug.includes('tramadol') ||
-      drug.includes('venlafaxine')
-    ) {
-      gene = 'CYP2D6';
-      phenotype = enzymeMeta['CYP2D6']?.phenotype || 'Normal Metabolizer';
-    } else if (
-      drug.includes('lexapro') ||
-      drug.includes('escitalopram') ||
-      drug.includes('celexa') ||
-      drug.includes('citalopram') ||
-      drug.includes('sertraline') ||
-      drug.includes('zoloft')
-    ) {
-      gene = 'CYP2C19';
-      phenotype = enzymeMeta['CYP2C19']?.phenotype || 'Normal Metabolizer';
-    } else if (drug.includes('warfarin') || drug.includes('coumadin') || drug.includes('celecoxib')) {
-      gene = 'CYP2C9';
-      phenotype = enzymeMeta['CYP2C9']?.phenotype || 'Normal Metabolizer';
-    } else if (drug.includes('simvastatin') || drug.includes('zocor') || drug.includes('atorvastatin')) {
-      gene = 'SLCO1B1';
-      phenotype = enzymeMeta['SLCO1B1']?.phenotype || 'Normal Metabolizer';
-    } else if (drug.includes('capecitabine') || drug.includes('xeloda') || drug.includes('5-fu')) {
-      gene = 'DPYD';
-      phenotype = enzymeMeta['DPYD']?.phenotype || 'Normal Metabolizer';
-    }
-
     return this.prrService.calculatePrrFromTotals(
       {
         targetEventCount: this.calcA(),
@@ -350,8 +320,7 @@ export class App implements OnInit {
         comparatorTotalReports: this.calcTotalOther(),
       },
       this.calcDrugName(),
-      'Violence Towards Others',
-      { gene, phenotype }
+      'Reported Aggression / Violence (MedDRA PT Set)'
     );
   });
 
@@ -617,7 +586,7 @@ export class App implements OnInit {
       return {
         ...raw,
         phenotype: norm.phenotype,
-        genotype: norm.genotype || (gene.toUpperCase() === 'SLCO1B1' ? '*1/*1' : norm.isDefective ? '*2/*2' : '*1/*1'),
+        genotype: norm.genotype || '',
         isDefective: norm.isDefective,
         geneRoleLabel: roleLabel,
       };
@@ -945,6 +914,104 @@ export class App implements OnInit {
       fdaLabelWarningsByMedication,
     });
   });
+
+  readonly clinicalTierReport = computed<ClinicalTierClassificationReport>(() => {
+    const meds = this.currentMedications();
+    const resolvedGenes = this.pgx.resolvedPharmacogenes();
+    const hasUploadedGeneticData = this.hasGeneticProfile();
+    const evidenceSummary = this.clinicalEvidenceSummary();
+    return buildClinicalTierClassification({
+      medications: meds.map((m) => ({
+        name: m.name,
+        genericName: m.genericName,
+        dosage: m.dose,
+        status: (m as any).status,
+        indication: m.indication,
+      })),
+      evidenceSummary,
+      resolvedGenes,
+      hasUploadedGeneticData,
+    });
+  });
+
+  readonly extractedRecordsConfirmed = signal<boolean>(false);
+  readonly expandedTierMedKey = signal<string | null>(null);
+
+  toggleTierMedDetails(drugKey: string): void {
+    this.expandedTierMedKey.update((cur) => (cur === drugKey ? null : drugKey));
+  }
+
+  confirmExtractedRecords(): void {
+    this.extractedRecordsConfirmed.set(true);
+  }
+
+  getMedicationTierSummary(med: Medication): MedicationTierSummary | null {
+    const norm = normalizeDrugGenericKey(med.genericName || med.name);
+    const nameLow = med.name.toLowerCase().trim();
+    return (
+      this.clinicalTierReport().medications.find(
+        (m) =>
+          (norm && m.activeIngredient.toLowerCase() === norm.toLowerCase()) ||
+          m.drugName.toLowerCase().trim() === nameLow
+      ) ?? null
+    );
+  }
+
+  getTierBadgeClasses(tier: ClinicalEvidenceTier): {
+    badge: string;
+    border: string;
+    bg: string;
+    text: string;
+    dot: string;
+  } {
+    switch (tier) {
+      case 'RED':
+        return {
+          badge: 'bg-red-700 text-white border-red-800',
+          border: 'border-red-300',
+          bg: 'bg-red-50/70',
+          text: 'text-red-800',
+          dot: 'bg-red-600',
+        };
+      case 'ORANGE':
+        return {
+          badge: 'bg-orange-600 text-white border-orange-700',
+          border: 'border-orange-300',
+          bg: 'bg-orange-50/70',
+          text: 'text-orange-900',
+          dot: 'bg-orange-500',
+        };
+      case 'YELLOW':
+        return {
+          badge: 'bg-amber-500 text-slate-950 border-amber-600',
+          border: 'border-amber-300',
+          bg: 'bg-amber-50/70',
+          text: 'text-amber-900',
+          dot: 'bg-amber-500',
+        };
+      case 'GRAY':
+        return {
+          badge: 'bg-slate-600 text-white border-slate-700',
+          border: 'border-slate-300',
+          bg: 'bg-slate-50',
+          text: 'text-slate-700',
+          dot: 'bg-slate-500',
+        };
+      case 'GREEN':
+      default:
+        return {
+          badge: 'bg-emerald-700 text-white border-emerald-800',
+          border: 'border-emerald-300',
+          bg: 'bg-emerald-50/60',
+          text: 'text-emerald-900',
+          dot: 'bg-emerald-600',
+        };
+    }
+  }
+
+  getTierMeta(tier: ClinicalEvidenceTier) {
+    return TIER_METADATA[tier];
+  }
 
   readonly patientDnaFindings = computed<PatientFriendlyDnaFinding[]>(() => {
     if (!this.hasGeneticProfile()) return [];
@@ -1650,6 +1717,30 @@ export class App implements OnInit {
     this.auditLog.clearLogs();
   }
 
+  /**
+   * Deletes all local patient records, medications, genetic profiles, staged files,
+   * browser session storage snapshots, and resets the session audit log.
+   */
+  deleteAllLocalSessionData() {
+    this.pgx.clearPatientProfileAndMedicalRecords();
+    this.pgx.clearClinicalSessionSnapshot();
+    this.payment.setDemoReportAccess(false);
+    this.clearStagedFiles();
+    this.syncPatientToAllServices();
+    this.auditLog.clearLogs();
+    if (isPlatformBrowser(this.platformId)) {
+      try {
+        sessionStorage.clear();
+      } catch {
+        // Ignore storage errors in restricted browser environments
+      }
+    }
+    this.sessionSecurity.closeSecurityModal();
+    this.uploadSuccessMsg.set(
+      'All local session data (medications, uploaded files, and genetic results) has been deleted from this browser.'
+    );
+  }
+
   quickAddMedicine(entryMethod: 'manual' | 'quick_suggestion' = 'manual') {
     const name = this.quickMedName().trim();
     if (!name) return;
@@ -2217,12 +2308,26 @@ export class App implements OnInit {
         if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
           const pdfRes = await this.pdfExtractor.extractPdf(file);
           text = pdfRes.combinedText || '';
-          if (pdfRes.status === 'failed' || pdfRes.status === 'corrupt' || pdfRes.status === 'password_protected') {
-            extractionWarnings.push(`${file.name}: ${pdfRes.errorMessage || 'PDF extraction failed'}`);
+          if (
+            pdfRes.status === 'failed' ||
+            pdfRes.status === 'corrupt' ||
+            pdfRes.status === 'password_protected' ||
+            pdfRes.status === 'needs_review'
+          ) {
+            extractionWarnings.push(
+              `${file.name}: ${
+                pdfRes.errorMessage ||
+                pdfRes.reviewReasons?.[0] ||
+                'Local browser text extraction was incomplete; please review or enter items manually.'
+              }`
+            );
           }
         } else if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|tiff?)$/i.test(file.name)) {
-          const ocrRes = await this.pdfExtractor.runOcrOnDocument(file, file.type || 'image/jpeg');
-          text = ocrRes?.fullText || '';
+          // Privacy-first: never automatically send image scans to external cloud OCR.
+          extractionWarnings.push(
+            `${file.name}: Image-only scans are kept locally and are not sent to external cloud OCR. Please upload a digital selectable-text PDF/CSV/TXT file or enter your medications and genetic results manually.`
+          );
+          text = '';
         } else {
           text = await this.readFileAsText(file);
         }
@@ -2380,47 +2485,12 @@ export class App implements OnInit {
   }
 
   async forceOcrOnDocument(fileName: string) {
-    const item = this.stagedFiles().find((f) => f.name === fileName);
-    if (!item || !item.file) return;
-
-    this.isParsingDocuments.set(true);
-    this.parseError.set(null);
-    this.extractionProgress.set({
-      page: 1,
-      total: 1,
-      stage: `Running Gemini 4 Flash Multimodal OCR on ${item.name}...`,
-    });
-
-    try {
-      const ocrRes = await this.pdfExtractor.runOcrOnDocument(
-        item.file,
-        item.file.type || 'application/pdf',
-        (p, t, stage) => {
-          this.extractionProgress.set({ page: p, total: t, stage });
-        }
-      );
-
-      if (ocrRes && ocrRes.fullText) {
-        item.textContent = ocrRes.fullText;
-        if (item.pdfExtraction) {
-          item.pdfExtraction.combinedText = ocrRes.fullText;
-          item.pdfExtraction.ocrApplied = true;
-          item.pdfExtraction.ocrEngine = ocrRes.ocrEngine;
-          item.pdfExtraction.unreadablePageNumbers = [];
-        }
-        this.pdfExtractionReviewNeeded.update((list) =>
-          list.filter((i) => i.fileName !== fileName)
-        );
-        // Re-execute parsing now that OCR text is ready
-        await this.executeParseDocuments();
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.parseError.set(`OCR failed for ${fileName}: ${msg}`);
-    } finally {
-      this.isParsingDocuments.set(false);
-      this.extractionProgress.set(null);
-    }
+    // Privacy safeguard: external cloud OCR is disabled by default so patient documents never leave the browser.
+    this.isParsingDocuments.set(false);
+    this.extractionProgress.set(null);
+    this.parseError.set(
+      `External cloud OCR is disabled to protect your privacy (${fileName} was NOT uploaded). Please upload a digital selectable-text PDF, CSV, or TXT export from your portal, or enter your medications and genetic results manually.`
+    );
   }
 
   async executeParseDocuments() {
@@ -2445,12 +2515,12 @@ export class App implements OnInit {
 
         let text = item.textContent || '';
 
-        // If file is PDF, execute client-side PDF.js text extraction with automated OCR for scanned pages
+        // If file is PDF, execute strictly local client-side PDF.js text extraction
         if (item.file && (item.file.name.toLowerCase().endsWith('.pdf') || item.file.type === 'application/pdf')) {
           this.extractionProgress.set({
             page: 1,
             total: 1,
-            stage: `Processing ${item.name} with Multimodal OCR & layout analysis...`,
+            stage: `Extracting selectable text locally from ${item.name}...`,
           });
 
           const pdfRes = await this.pdfExtractor.extractPdf(
@@ -2490,23 +2560,19 @@ export class App implements OnInit {
           item.textContent = text;
           item.pdfExtraction = pdfRes;
         } else if (item.file && (item.file.type.startsWith('image/') || /\.(png|jpe?g|webp|tiff?)$/i.test(item.name))) {
-          // If file is an image scan, run Multimodal AI OCR directly
-          this.extractionProgress.set({
-            page: 1,
-            total: 1,
-            stage: `Running Optical Character Recognition (OCR) on image ${item.name}...`,
-          });
-          const ocrRes = await this.pdfExtractor.runOcrOnDocument(
-            item.file,
-            item.file.type || 'image/jpeg',
-            (page, total, stage) => {
-              this.extractionProgress.set({ page, total, stage });
-            }
-          );
-          if (ocrRes && ocrRes.fullText) {
-            text = ocrRes.fullText;
-            item.textContent = text;
-          }
+          // Privacy safeguard: do not upload image scans to external cloud OCR
+          this.pdfExtractionReviewNeeded.update((curr) => [
+            ...curr,
+            {
+              fileName: item.name,
+              unreadablePages: [1],
+              reasons: [
+                'Image scans stay in your browser and are not transmitted to external cloud OCR. Please upload a digital selectable-text PDF/CSV/TXT file or enter medications and genetic results manually.',
+              ],
+            },
+          ]);
+          text = '';
+          item.textContent = '';
         } else if (item.file && !text) {
           text = await this.readFileAsText(item.file);
           item.textContent = text;
@@ -3196,6 +3262,7 @@ export class App implements OnInit {
       const patient = this.patient();
 
       const clinicalEvidenceSummary = this.clinicalEvidenceSummary();
+      const clinicalTierReport = this.clinicalTierReport();
 
       await this.pdfExport.exportDiscussionPacketPdf({
         packet,
@@ -3209,6 +3276,7 @@ export class App implements OnInit {
         patient,
         hasGeneticData: hasDna,
         clinicalEvidenceSummary,
+        clinicalTierReport,
       });
 
       this.pdfDownloadSuccess.set(true);

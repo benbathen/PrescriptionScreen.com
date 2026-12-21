@@ -96,6 +96,23 @@ export interface MultiDrugScreeningReport {
   clinicalGovernanceNotice: string;
 }
 
+export type FdaLabelWarningCategory =
+  | 'boxed_warning'
+  | 'contraindication'
+  | 'dosage_restriction'
+  | 'warning_precaution'
+  | 'drug_interaction'
+  | 'safety_communication';
+
+export interface StructuredFdaLabelWarning {
+  category: FdaLabelWarningCategory;
+  categoryLabel: string;
+  summary: string;
+  sectionReference: string;
+  authoritativeLabel: string;
+  labelRevision: string;
+}
+
 export interface PanPharmacopeiaDrugSummary {
   id: string;
   name: string;
@@ -115,7 +132,12 @@ export interface PanPharmacopeiaDrugSummary {
   classDisplayName: string;
   atcCode: string;
   commonIndications: string[];
+  /** Present ONLY when the drug carries an actual FDA Boxed Warning in DailyMed / SPL prescribing information. */
   boxedWarningSummary?: string;
+  /** Structured FDA label warnings separated by authoritative regulatory category, section, and label revision. */
+  fdaLabelWarnings?: StructuredFdaLabelWarning[];
+  authoritativeLabelSource?: string;
+  labelRevision?: string;
   primaryClearancePathway: string;
   cypEnzymesInvolved: string[];
   transportersInvolved: string[];
