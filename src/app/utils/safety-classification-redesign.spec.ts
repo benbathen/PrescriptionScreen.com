@@ -9,6 +9,7 @@ import {
 import { buildClinicalEvidenceSummary } from './clinical-evidence-summary';
 import {
   buildClinicalTierClassification,
+  buildUnifiedDetailedSafetyFindings,
   TIER_PRIORITY_ORDER,
 } from './clinical-tier-classifier';
 import {
@@ -592,6 +593,106 @@ describe('Medication Safety Classification Redesign — Regression Suite', () =>
       expect(pdfText).toContain('Independent Research:');
       expect(pdfText).toContain('Jukic');
       expect(pdfText).toContain('NOT a formal FDA Section 4 contraindication');
+    });
+
+    it('keeps Detailed Safety Findings counts, tier badges, and cards strictly synchronized with Evidence-Based Medication Safety Classification', () => {
+      const cyp2c19Im = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'OneOme' },
+      ]);
+      const cyp2d6Conflict = resolveGeneStatusWithConflictDetection('CYP2D6', [
+        { gene: 'CYP2D6', reportedGenotype: '*4/*4', reportedPhenotype: 'Poor Metabolizer', source: 'OneOme' },
+        { gene: 'CYP2D6', reportedGenotype: '*1/*1', reportedPhenotype: 'Normal Metabolizer', source: 'Quest' },
+      ]);
+      const confirmedAdrs: ConfirmedAdverseReactionRecord[] = [
+        {
+          id: 'adr-sync-1',
+          drugName: 'Escitalopram',
+          genericName: 'escitalopram',
+          drugClass: 'SSRI',
+          reaction: 'Severe akathisia',
+          severity: 'serious',
+          confirmed: true,
+          sourceDocumentName: 'Discharge Summary',
+        },
+      ];
+
+      const medications = [
+        { name: 'Escitalopram (Lexapro)', genericName: 'escitalopram', dosage: '10 mg' },
+        { name: 'Codeine', genericName: 'codeine', dosage: '30 mg' },
+        { name: 'Amlodipine', genericName: 'amlodipine', dosage: '5 mg' },
+      ];
+
+      const ev = buildClinicalEvidenceSummary({
+        medications,
+        resolvedGenes: { CYP2C19: cyp2c19Im, CYP2D6: cyp2d6Conflict },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+        confirmedAdverseReactions: confirmedAdrs,
+        faersByMedication: { escitalopram: makeLiveFaers('escitalopram', 3.4, 280) },
+      });
+
+      const tierReport = buildClinicalTierClassification({
+        medications,
+        evidenceSummary: ev,
+        resolvedGenes: { CYP2C19: cyp2c19Im, CYP2D6: cyp2d6Conflict },
+        hasUploadedGeneticData: true,
+        confirmedAdverseReactions: confirmedAdrs,
+      });
+
+      const detailed = buildUnifiedDetailedSafetyFindings(tierReport);
+
+      // Exact count parity across all 6 tiers
+      expect(detailed.tierCounts).toEqual(tierReport.tierCounts);
+      expect(detailed.medicationTierCounts).toEqual(tierReport.medicationTierCounts);
+      expect(detailed.totalFlaggedFindings).toBe(
+        tierReport.tierCounts.RED +
+          tierReport.tierCounts.HIGH_PRIORITY_ALERT +
+          tierReport.tierCounts.ORANGE +
+          tierReport.tierCounts.YELLOW +
+          tierReport.tierCounts.GRAY
+      );
+      expect(detailed.cards.length).toBe(detailed.totalFlaggedFindings);
+      expect(detailed.greenControlCount).toBe(tierReport.tierCounts.GREEN);
+      expect(detailed.greenControlMedications.map((m) => m.drugName)).toEqual(
+        tierReport.medications.filter((m) => m.highestTier === 'GREEN').map((m) => m.drugName)
+      );
+
+      // Also verify a clean GREEN-only medication profile matches exactly
+      const greenEv = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Amlodipine', genericName: 'amlodipine', dosage: '5 mg' }],
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+      });
+      const greenTier = buildClinicalTierClassification({
+        medications: [{ name: 'Amlodipine', genericName: 'amlodipine', dosage: '5 mg' }],
+        evidenceSummary: greenEv,
+        resolvedGenes: { CYP2C19: cyp2c19Im },
+        hasUploadedGeneticData: true,
+      });
+      const greenDetailed = buildUnifiedDetailedSafetyFindings(greenTier);
+      expect(greenDetailed.cards.length).toBe(0);
+      expect(greenDetailed.greenControlCount).toBe(1);
+      expect(greenDetailed.greenControlMedications.map((m) => m.drugName)).toEqual(['Amlodipine']);
+
+      // High-Priority Safety Alert appears first and carries converging factors (never mislabeled as Formal Contraindication)
+      expect(detailed.cards[0].tier).toBe('HIGH_PRIORITY_ALERT');
+      expect(detailed.cards[0].drugName).toBe('Escitalopram (Lexapro)');
+      expect(detailed.cards[0].isHighPrioritySafetyAlert).toBe(true);
+      expect(detailed.cards[0].isContraindicated).toBe(false);
+      expect(detailed.cards[0].contributingAlertFactors.length).toBeGreaterThanOrEqual(2);
+
+      // GRAY conflict for Codeine (CYP2D6 conflict) is represented in Detailed Safety Findings too
+      expect(
+        detailed.cards.some((c) => c.tier === 'GRAY' && c.drugName === 'Codeine')
+      ).toBe(true);
+
+      // Cards are strictly ordered by TIER_PRIORITY_ORDER descending
+      for (let i = 1; i < detailed.cards.length; i++) {
+        expect(TIER_PRIORITY_ORDER[detailed.cards[i - 1].tier]).toBeGreaterThanOrEqual(
+          TIER_PRIORITY_ORDER[detailed.cards[i].tier]
+        );
+      }
     });
   });
 });

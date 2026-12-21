@@ -60,9 +60,11 @@ import {
 } from './utils/clinical-evidence-summary';
 import {
   buildClinicalTierClassification,
+  buildUnifiedDetailedSafetyFindings,
   type ClinicalEvidenceTier,
   type ClinicalTierClassificationReport,
   type MedicationTierSummary,
+  type UnifiedDetailedSafetyFindingsView,
   TIER_METADATA,
 } from './utils/clinical-tier-classifier';
 import { searchLocalMedicationAutocomplete } from './utils/medication-autocomplete';
@@ -1023,6 +1025,10 @@ export class App implements OnInit {
     });
   });
 
+  readonly unifiedDetailedFindings = computed<UnifiedDetailedSafetyFindingsView>(() => {
+    return buildUnifiedDetailedSafetyFindings(this.clinicalTierReport());
+  });
+
   readonly extractedRecordsConfirmed = signal<boolean>(false);
   readonly expandedTierMedKey = signal<string | null>(null);
 
@@ -1249,7 +1255,7 @@ export class App implements OnInit {
   });
 
   readonly totalAttentionCount = computed(() => {
-    return this.patientDnaFindings().length + this.patientInteractionFindings().length + this.patientPrrOnlyFindings().length;
+    return this.unifiedDetailedFindings().totalFlaggedFindings;
   });
 
   getDnaFindingRedFlag(finding: PatientFriendlyDnaFinding): {
@@ -1477,52 +1483,34 @@ export class App implements OnInit {
   });
 
   readonly hasAnyHighRiskFinding = computed(() => {
-    const highDna = this.patientDnaFindings().some(
-      (f) => this.getRiskScoreByName(f.medicineName, f.genericName).score >= 7
-    );
-    if (highDna) return true;
-    const highInter = this.patientInteractionFindings().some(
-      (i) => this.getInteractionRiskScore(i).score >= 7
-    );
-    if (highInter) return true;
-    return this.patientPrrOnlyFindings().some(
-      (p) => this.getRiskScoreByName(p.medicineName, p.genericName).score >= 7
-    );
+    return this.unifiedDetailedFindings().hasRedOrHighPriority;
   });
 
   readonly step3SafetySummary = computed(() => {
-    const dna = this.patientDnaFindings();
-    const inter = this.patientInteractionFindings();
-    const prr = this.patientPrrOnlyFindings();
+    const unified = this.unifiedDetailedFindings();
+    const totalAlerts = unified.totalFlaggedFindings;
+    const redCount = unified.tierCounts.RED;
+    const highPriorityCount = unified.tierCounts.HIGH_PRIORITY_ALERT;
+    const orangeCount = unified.tierCounts.ORANGE;
+    const yellowCount = unified.tierCounts.YELLOW;
+    const grayCount = unified.tierCounts.GRAY;
+    const greenCount = unified.tierCounts.GREEN;
 
-    const highDnaCount = dna.filter((f) => {
-      const risk = this.getRiskScoreByName(f.medicineName, f.genericName);
-      return risk.isDualMetabolicAdrContraindicated || risk.score >= 7;
-    }).length;
-    const highInterCount = inter.filter((i) => this.getInteractionRiskScore(i).score >= 7).length;
-    const highPrrCount = prr.filter(
-      (p) => this.getRiskScoreByName(p.medicineName, p.genericName).score >= 7
-    ).length;
-
-    const totalAlerts = dna.length + inter.length + prr.length;
-    const highRiskCount = highDnaCount + highInterCount + highPrrCount;
-    const cautionCount = Math.max(0, totalAlerts - highRiskCount);
-
-    let unlockedSlot: 'dna' | 'interaction' | 'prr' | null = null;
-    if (dna.length > 0) {
-      unlockedSlot = 'dna';
-    } else if (inter.length > 0) {
-      unlockedSlot = 'interaction';
-    } else if (prr.length > 0) {
-      unlockedSlot = 'prr';
-    }
-
-    const lockedFindingsCount = Math.max(0, totalAlerts - (unlockedSlot ? 1 : 0));
+    const highRiskCount = redCount + highPriorityCount;
+    const cautionCount = orangeCount + yellowCount + grayCount;
+    const unlockedSlot: 'unified' | null = unified.cards.length > 0 ? 'unified' : null;
+    const lockedFindingsCount = Math.max(0, unified.cards.length - (unlockedSlot ? 1 : 0));
 
     return {
       totalAlerts,
       highRiskCount,
       cautionCount,
+      redCount,
+      highPriorityCount,
+      orangeCount,
+      yellowCount,
+      grayCount,
+      greenCount,
       unlockedSlot,
       lockedFindingsCount,
     };

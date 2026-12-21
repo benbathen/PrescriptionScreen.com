@@ -889,3 +889,123 @@ export function buildClinicalTierClassification(
     scopeAndLimitationsNotice: SCOPE_AND_LIMITATIONS_NOTICE,
   };
 }
+
+export interface UnifiedDetailedSafetyFindingCard {
+  id: string;
+  tier: ClinicalEvidenceTier;
+  tierLabel: string;
+  tierShortLabel: string;
+  safetyClassification: MedicationSafetyClassification;
+  drugName: string;
+  activeIngredient: string;
+  evidenceType: ClinicalFindingEvidenceType;
+  exactFinding: string;
+  relevantPatientInputs: string[];
+  mechanism: string;
+  sourceAndVersion: string;
+  limitations: string;
+  clinicianQuestions: string[];
+  contributingAlertFactors: string[];
+  independentResearchCitations: ClinicalResearchCitation[];
+  isContraindicated: boolean;
+  isHighPrioritySafetyAlert: boolean;
+  medicationHighestTier: ClinicalEvidenceTier;
+  coexistingMedicationFindingCount: number;
+}
+
+export interface UnifiedDetailedSafetyFindingsView {
+  cards: UnifiedDetailedSafetyFindingCard[];
+  greenControlMedications: MedicationTierSummary[];
+  tierCounts: Record<ClinicalEvidenceTier, number>;
+  medicationTierCounts: Record<ClinicalEvidenceTier, number>;
+  totalFlaggedFindings: number;
+  criticalAndHighPriorityCount: number;
+  actionableWarningCount: number;
+  surveillanceCount: number;
+  missingOrConflictingCount: number;
+  greenControlCount: number;
+  hasRedOrHighPriority: boolean;
+}
+
+/**
+ * Derives the Detailed Safety Findings cards and summary counts directly from the
+ * canonical 6-tier ClinicalTierClassificationReport so that:
+ *   1. Evidence-Based Medication Safety Classification,
+ *   2. Detailed Safety Findings, and
+ *   3. The Physician Discussion Packet PDF
+ * share identical counts, severity tiers, badges, and underlying evidence with zero drift.
+ */
+export function buildUnifiedDetailedSafetyFindings(
+  report: ClinicalTierClassificationReport
+): UnifiedDetailedSafetyFindingsView {
+  const medByKey = new Map<string, MedicationTierSummary>();
+  for (const med of report.medications) {
+    medByKey.set(med.drugName.toLowerCase().trim(), med);
+  }
+
+  const cards: UnifiedDetailedSafetyFindingCard[] = [];
+  for (const med of report.medications) {
+    for (const f of med.findings) {
+      if (f.tier === 'GREEN') continue;
+
+      const findingCitations = f.independentResearchCitations ?? [];
+      cards.push({
+        id: f.id,
+        tier: f.tier,
+        tierLabel: f.tierLabel,
+        tierShortLabel: TIER_METADATA[f.tier].shortLabel,
+        safetyClassification: TIER_TO_SAFETY_CLASSIFICATION[f.tier],
+        drugName: f.drugName,
+        activeIngredient: f.activeIngredient,
+        evidenceType: f.evidenceType,
+        exactFinding: f.exactFinding,
+        relevantPatientInputs: f.relevantPatientInputs,
+        mechanism: f.mechanism,
+        sourceAndVersion: f.sourceAndVersion,
+        limitations: f.limitations,
+        clinicianQuestions: f.clinicianQuestions,
+        contributingAlertFactors:
+          f.tier === 'HIGH_PRIORITY_ALERT' ? med.contributingAlertFactors : [],
+        independentResearchCitations: findingCitations,
+        isContraindicated: f.tier === 'RED',
+        isHighPrioritySafetyAlert: f.tier === 'HIGH_PRIORITY_ALERT',
+        medicationHighestTier: med.highestTier,
+        coexistingMedicationFindingCount: med.findings.length,
+      });
+    }
+  }
+
+  // Strictly order cards RED > HIGH_PRIORITY_ALERT > ORANGE > YELLOW > GRAY
+  cards.sort((a, b) => {
+    const tierDiff = TIER_PRIORITY_ORDER[b.tier] - TIER_PRIORITY_ORDER[a.tier];
+    if (tierDiff !== 0) return tierDiff;
+    const medA = medByKey.get(a.drugName.toLowerCase().trim());
+    const medB = medByKey.get(b.drugName.toLowerCase().trim());
+    const medTierDiff =
+      (medB ? TIER_PRIORITY_ORDER[medB.highestTier] : 0) -
+      (medA ? TIER_PRIORITY_ORDER[medA.highestTier] : 0);
+    if (medTierDiff !== 0) return medTierDiff;
+    return a.drugName.localeCompare(b.drugName);
+  });
+
+  const greenControlMedications = report.medications.filter((m) => m.highestTier === 'GREEN');
+  const tc = report.tierCounts;
+  const totalFlaggedFindings =
+    tc.RED + tc.HIGH_PRIORITY_ALERT + tc.ORANGE + tc.YELLOW + tc.GRAY;
+  const criticalAndHighPriorityCount = tc.RED + tc.HIGH_PRIORITY_ALERT;
+
+  return {
+    cards,
+    greenControlMedications,
+    tierCounts: { ...tc },
+    medicationTierCounts: { ...report.medicationTierCounts },
+    totalFlaggedFindings,
+    criticalAndHighPriorityCount,
+    actionableWarningCount: tc.ORANGE,
+    surveillanceCount: tc.YELLOW,
+    missingOrConflictingCount: tc.GRAY,
+    greenControlCount: tc.GREEN,
+    hasRedOrHighPriority: criticalAndHighPriorityCount > 0,
+  };
+}
+
