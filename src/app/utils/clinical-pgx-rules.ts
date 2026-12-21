@@ -398,7 +398,7 @@ export function normalizeDrugGenericKey(nameOrGeneric: string, genericName?: str
   return cleanGen || cleanName;
 }
 
-const MISSING_TOKEN_RE = /^(?:|unknown|n\/a|na|none|not\s*tested|untested|nottested|unspecified|unspecified\s*genotype|not\s*evaluated|notevaluated|not\s*reported|not\s*available|not\s*applicable|not\s*performed|pending|in\s*progress|and|gene|reference|cyp|[-–—]+)$/i;
+const MISSING_TOKEN_RE = /^(?:|unknown|n\/a|na|none|not\s*tested|untested|nottested|unspecified|unspecified\s*genotype|not\s*evaluated|notevaluated|not\s*reported|not\s*available|not\s*applicable|not\s*performed|pending|in\s*progress|and|gene|reference|cyp|reported\s+by\s+lab(?:oratory)?|pharmacogenomic\s+reference|per\s+report|[-–—]+)$/i;
 
 /**
  * Matches clinical laboratory report deferral / placeholder tokens commonly printed in
@@ -408,7 +408,7 @@ const MISSING_TOKEN_RE = /^(?:|unknown|n\/a|na|none|not\s*tested|untested|nottes
  * These tokens carry NO clinical genotype or phenotype assertion and must NEVER be treated
  * as unrecognized conflicting alleles/phenotypes or override real results from another section/report.
  */
-const LAB_PLACEHOLDER_DEFERRAL_RE = /^(?:see\s+(?:below|above|report|attached|attachment|comment|comments|note|notes|text|summary|detail|details|interpretation|result|results|narrative|addendum|table|section|page\s*\d+)|refer\s+to\s+(?:below|report|comment|comments|note|notes|text|interpretation|attached|attachment|narrative|summary)|please\s+see\s+(?:below|report|comment|note|interpretation)|see|below|comment|comments|reported\s+below|attached|to\s+follow|pending\s+review)$/i;
+const LAB_PLACEHOLDER_DEFERRAL_RE = /^(?:see\s+(?:below|above|report|attached|attachment|comment|comments|note|notes|text|summary|detail|details|interpretation|result|results|narrative|addendum|table|section|clinical\s+report|page\s*\d+)|refer\s+to\s+(?:below|report|comment|comments|note|notes|text|interpretation|attached|attachment|narrative|summary)|please\s+see\s+(?:below|report|comment|note|interpretation)|see|below|comment|comments|reported\s+below|reported\s+by\s+lab(?:oratory)?|attached|to\s+follow|pending\s+review)$/i;
 
 export function isPlaceholderOrDeferredLabValue(val?: string | null): boolean {
   const cleaned = (val || '')
@@ -427,11 +427,57 @@ function isMissingValue(val?: string | null): boolean {
   return MISSING_TOKEN_RE.test(normalized) || isPlaceholderOrDeferredLabValue(normalized);
 }
 
-function parseReportedEnzymePhenotype(raw: string): CanonicalPhenotype | undefined {
+function isBareGeneToken(val: string | null | undefined, cleanGene: string): boolean {
+  const compact = (val || '').toUpperCase().replace(/\s+/g, '');
+  return Boolean(compact && cleanGene && compact === cleanGene);
+}
+
+interface ParsedPhenotypeResult {
+  canonical: CanonicalPhenotype;
+  /**
+   * When a laboratory prints a clinical range label (e.g., OneOme RightMed "Intermediate to Normal"
+   * or "Poor to Intermediate" or "Normal to Rapid"), any CPIC diplotype-derived phenotype inside
+   * `compatible` is treated as concordant with the lab label rather than a false contradiction.
+   */
+  compatible: CanonicalPhenotype[];
+}
+
+function parseReportedEnzymePhenotypeDetailed(raw: string): ParsedPhenotypeResult | undefined {
   const p = raw.toLowerCase().trim().replace(/\s+/g, ' ');
   if (!p || isMissingValue(p)) return undefined;
+
+  // OneOme / CLIA range phenotype labels (compatible with either boundary when paired with a verified diplotype)
+  if (/\b(?:poor\s+to\s+intermediate|intermediate\s+to\s+poor)\b/.test(p)) {
+    return {
+      canonical: 'Intermediate Metabolizer',
+      compatible: ['Poor Metabolizer', 'Intermediate Metabolizer'],
+    };
+  }
+  if (/\b(?:intermediate\s+to\s+normal|normal\s+to\s+intermediate|reduced\s+to\s+normal|decreased\s+to\s+normal)\b/.test(p)) {
+    return {
+      canonical: 'Intermediate Metabolizer',
+      compatible: ['Intermediate Metabolizer', 'Normal Metabolizer'],
+    };
+  }
+  if (/\b(?:normal\s+to\s+rapid|rapid\s+to\s+normal|normal\s+to\s+increased)\b/.test(p)) {
+    return {
+      canonical: 'Rapid Metabolizer',
+      compatible: ['Normal Metabolizer', 'Rapid Metabolizer'],
+    };
+  }
+  if (/\b(?:normal\s+to\s+ultra[\s-]?rapid|rapid\s+to\s+ultra[\s-]?rapid)\b/.test(p)) {
+    return {
+      canonical: 'Ultrarapid Metabolizer',
+      compatible: ['Normal Metabolizer', 'Rapid Metabolizer', 'Ultrarapid Metabolizer'],
+    };
+  }
+
   const exact: Record<string, CanonicalPhenotype> = {
     'normal metabolizer': 'Normal Metabolizer',
+    'normal activity': 'Normal Metabolizer',
+    'normal function': 'Normal Metabolizer',
+    'normal enzyme activity': 'Normal Metabolizer',
+    'normal dpd activity': 'Normal Metabolizer',
     normal: 'Normal Metabolizer',
     'extensive metabolizer': 'Normal Metabolizer',
     extensive: 'Normal Metabolizer',
@@ -442,83 +488,166 @@ function parseReportedEnzymePhenotype(raw: string): CanonicalPhenotype | undefin
     nm: 'Normal Metabolizer',
     em: 'Normal Metabolizer',
     'intermediate metabolizer': 'Intermediate Metabolizer',
+    'intermediate activity': 'Intermediate Metabolizer',
+    'intermediate function': 'Intermediate Metabolizer',
     intermediate: 'Intermediate Metabolizer',
     im: 'Intermediate Metabolizer',
     'decreased activity': 'Intermediate Metabolizer',
     'reduced activity': 'Intermediate Metabolizer',
+    'decreased function': 'Intermediate Metabolizer',
+    'reduced function': 'Intermediate Metabolizer',
+    'decreased enzyme activity': 'Intermediate Metabolizer',
+    'reduced enzyme activity': 'Intermediate Metabolizer',
+    'decreased dpd activity': 'Intermediate Metabolizer',
+    'reduced dpd activity': 'Intermediate Metabolizer',
+    decreased: 'Intermediate Metabolizer',
+    reduced: 'Intermediate Metabolizer',
     'poor metabolizer': 'Poor Metabolizer',
+    'poor function': 'Poor Metabolizer',
+    'poor activity': 'Poor Metabolizer',
+    'poor dpd activity': 'Poor Metabolizer',
+    'low activity': 'Poor Metabolizer',
     poor: 'Poor Metabolizer',
     pm: 'Poor Metabolizer',
     'no function': 'Poor Metabolizer',
     'no-function': 'Poor Metabolizer',
     deficient: 'Poor Metabolizer',
     deficiency: 'Poor Metabolizer',
+    'dpd deficiency': 'Poor Metabolizer',
+    'complete dpd deficiency': 'Poor Metabolizer',
     'rapid metabolizer': 'Rapid Metabolizer',
     rapid: 'Rapid Metabolizer',
     rm: 'Rapid Metabolizer',
     'increased activity': 'Rapid Metabolizer',
+    'increased function': 'Rapid Metabolizer',
+    increased: 'Rapid Metabolizer',
     'ultrarapid metabolizer': 'Ultrarapid Metabolizer',
     'ultra-rapid metabolizer': 'Ultrarapid Metabolizer',
     'ultra rapid metabolizer': 'Ultrarapid Metabolizer',
+    'ultra-rapid': 'Ultrarapid Metabolizer',
     ultrarapid: 'Ultrarapid Metabolizer',
     um: 'Ultrarapid Metabolizer',
     indeterminate: 'Indeterminate / Conflicting',
     'indeterminate / conflicting': 'Indeterminate / Conflicting',
   };
-  if (Object.prototype.hasOwnProperty.call(exact, p)) return exact[p];
+  if (Object.prototype.hasOwnProperty.call(exact, p)) {
+    return { canonical: exact[p], compatible: [exact[p]] };
+  }
   // Support laboratory report descriptive phrases (e.g., "Reported by laboratory as CYP2C19 Poor Metabolizer (*2/*2)")
-  if (/\b(?:ultra[\s-]?rapid)\b/.test(p)) return 'Ultrarapid Metabolizer';
-  if (/\b(?:poor\s+to\s+intermediate|intermediate\s+to\s+poor)\b/.test(p)) return 'Intermediate Metabolizer';
-  if (/\b(?:poor\s+metabolizer|complete\s+dpd\s+deficiency|poor\s+activity)\b/.test(p)) return 'Poor Metabolizer';
-  if (/\b(?:intermediate\s+metabolizer|decreased\s+activity|reduced\s+activity)\b/.test(p)) return 'Intermediate Metabolizer';
-  if (/\b(?:rapid\s+metabolizer|increased\s+activity)\b/.test(p)) return 'Rapid Metabolizer';
-  if (/\b(?:normal\s+metabolizer|extensive\s+metabolizer)\b/.test(p)) return 'Normal Metabolizer';
+  if (/\b(?:ultra[\s-]?rapid)\b/.test(p)) {
+    return { canonical: 'Ultrarapid Metabolizer', compatible: ['Ultrarapid Metabolizer'] };
+  }
+  if (/\b(?:poor\s+metabolizer|complete\s+dpd\s+deficiency|poor\s+(?:dpd\s+)?activity|poor\s+function|no[\s-]function)\b/.test(p)) {
+    return { canonical: 'Poor Metabolizer', compatible: ['Poor Metabolizer'] };
+  }
+  if (/\b(?:intermediate\s+metabolizer|decreased\s+(?:dpd\s+|enzyme\s+)?(?:activity|function)|reduced\s+(?:dpd\s+|enzyme\s+)?(?:activity|function)|intermediate\s+(?:activity|function))\b/.test(p)) {
+    return { canonical: 'Intermediate Metabolizer', compatible: ['Intermediate Metabolizer'] };
+  }
+  if (/\b(?:rapid\s+metabolizer|increased\s+(?:enzyme\s+)?(?:activity|function))\b/.test(p)) {
+    return { canonical: 'Rapid Metabolizer', compatible: ['Rapid Metabolizer'] };
+  }
+  if (/\b(?:normal\s+metabolizer|extensive\s+metabolizer|normal\s+(?:dpd\s+|enzyme\s+)?(?:activity|function))\b/.test(p)) {
+    return { canonical: 'Normal Metabolizer', compatible: ['Normal Metabolizer'] };
+  }
   return undefined;
 }
 
-function parseReportedTransporterPhenotype(raw: string): CanonicalPhenotype | undefined {
+function parseReportedTransporterPhenotypeDetailed(raw: string): ParsedPhenotypeResult | undefined {
   const p = raw.toLowerCase().trim().replace(/\s+/g, ' ');
   if (!p || isMissingValue(p)) return undefined;
+
+  if (/\b(?:poor\s+to\s+(?:decreased|intermediate)|(?:decreased|intermediate)\s+to\s+poor)\b/.test(p)) {
+    return {
+      canonical: 'Decreased Function',
+      compatible: ['Poor Function', 'Decreased Function'],
+    };
+  }
+  if (/\b(?:(?:decreased|reduced|intermediate)\s+to\s+normal|normal\s+to\s+(?:decreased|reduced|intermediate))\b/.test(p)) {
+    return {
+      canonical: 'Decreased Function',
+      compatible: ['Decreased Function', 'Normal Function'],
+    };
+  }
+
   const exact: Record<string, CanonicalPhenotype> = {
     'normal function': 'Normal Function',
     'normal transporter function': 'Normal Function',
+    'normal activity': 'Normal Function',
+    'normal transporter activity': 'Normal Function',
     'normal metabolizer': 'Normal Function',
     normal: 'Normal Function',
     nf: 'Normal Function',
     'decreased function': 'Decreased Function',
     'decreased transporter function': 'Decreased Function',
+    'decreased activity': 'Decreased Function',
     'reduced function': 'Decreased Function',
+    'reduced activity': 'Decreased Function',
     'intermediate function': 'Decreased Function',
+    'intermediate activity': 'Decreased Function',
     'intermediate metabolizer': 'Decreased Function',
     decreased: 'Decreased Function',
+    reduced: 'Decreased Function',
     df: 'Decreased Function',
     'poor function': 'Poor Function',
     'poor transporter function': 'Poor Function',
+    'poor activity': 'Poor Function',
     'low function': 'Poor Function',
+    'low activity': 'Poor Function',
     'no function': 'Poor Function',
     'poor metabolizer': 'Poor Function',
     poor: 'Poor Function',
     pf: 'Poor Function',
     'increased function': 'Increased Function',
     'increased transporter function': 'Increased Function',
+    'increased activity': 'Increased Function',
     increased: 'Increased Function',
     indeterminate: 'Indeterminate / Conflicting',
     'indeterminate / conflicting': 'Indeterminate / Conflicting',
   };
-  if (Object.prototype.hasOwnProperty.call(exact, p)) return exact[p];
-  if (/\b(?:poor\s+function|poor\s+transporter|poor\s+metabolizer|low\s+function)\b/.test(p)) return 'Poor Function';
-  if (/\b(?:decreased\s+function|reduced\s+function|intermediate\s+function|intermediate\s+metabolizer)\b/.test(p)) return 'Decreased Function';
-  if (/\b(?:increased\s+function|increased\s+transporter)\b/.test(p)) return 'Increased Function';
-  if (/\b(?:normal\s+function|normal\s+transporter|normal\s+metabolizer)\b/.test(p)) return 'Normal Function';
+  if (Object.prototype.hasOwnProperty.call(exact, p)) {
+    return { canonical: exact[p], compatible: [exact[p]] };
+  }
+  if (/\b(?:poor\s+(?:transporter\s+)?(?:function|activity)|poor\s+metabolizer|low\s+(?:function|activity))\b/.test(p)) {
+    return { canonical: 'Poor Function', compatible: ['Poor Function'] };
+  }
+  if (/\b(?:decreased\s+(?:transporter\s+)?(?:function|activity)|reduced\s+(?:transporter\s+)?(?:function|activity)|intermediate\s+(?:function|activity|metabolizer))\b/.test(p)) {
+    return { canonical: 'Decreased Function', compatible: ['Decreased Function'] };
+  }
+  if (/\b(?:increased\s+(?:transporter\s+)?(?:function|activity))\b/.test(p)) {
+    return { canonical: 'Increased Function', compatible: ['Increased Function'] };
+  }
+  if (/\b(?:normal\s+(?:transporter\s+)?(?:function|activity)|normal\s+metabolizer)\b/.test(p)) {
+    return { canonical: 'Normal Function', compatible: ['Normal Function'] };
+  }
   return undefined;
 }
 
-function parseReportedVkorc1Phenotype(raw: string): CanonicalPhenotype | undefined {
+function parseReportedVkorc1PhenotypeDetailed(raw: string): ParsedPhenotypeResult | undefined {
   const p = raw.toLowerCase().trim().replace(/\s+/g, ' ');
   if (!p || isMissingValue(p)) return undefined;
-  if (/\bhigh\s+sensitivity\b|\bhigh\b|\bsensitive\b/.test(p)) return 'High Sensitivity';
-  if (/\bintermediate\s+sensitivity\b|\bmoderate\s+sensitivity\b|\bintermediate\b/.test(p)) return 'Intermediate Sensitivity';
-  if (/\bnormal\s+sensitivity\b|\bnormal\b|\blow\s+sensitivity\b/.test(p)) return 'Normal Sensitivity';
+  // Check explicit "normal" / "low sensitivity" BEFORE "low activity" so "low sensitivity" maps to Normal Sensitivity
+  if (/\b(?:normal\s+(?:warfarin\s+)?sensitivity|normal\s+(?:vkorc1\s+)?(?:activity|function)|low\s+(?:warfarin\s+)?sensitivity|^normal$)\b/.test(p)) {
+    return { canonical: 'Normal Sensitivity', compatible: ['Normal Sensitivity'] };
+  }
+  // OneOme RightMed frequently prints "Low activity" / "Reduced activity" / "Decreased activity" for both G/A and A/A
+  if (/\b(?:low\s+(?:vkorc1\s+)?activity|poor\s+(?:vkorc1\s+)?activity)\b/.test(p)) {
+    return {
+      canonical: 'High Sensitivity',
+      compatible: ['Intermediate Sensitivity', 'High Sensitivity'],
+    };
+  }
+  if (/\b(?:reduced\s+(?:vkorc1\s+)?(?:activity|function)|decreased\s+(?:vkorc1\s+)?(?:activity|function)|increased\s+(?:warfarin\s+)?sensitivity)\b/.test(p)) {
+    return {
+      canonical: 'Intermediate Sensitivity',
+      compatible: ['Intermediate Sensitivity', 'High Sensitivity'],
+    };
+  }
+  if (/\b(?:high\s+(?:warfarin\s+)?sensitivity|^high$|\bsensitive\b)\b/.test(p)) {
+    return { canonical: 'High Sensitivity', compatible: ['High Sensitivity'] };
+  }
+  if (/\b(?:intermediate\s+(?:warfarin\s+)?sensitivity|moderate\s+(?:warfarin\s+)?sensitivity|^intermediate$)\b/.test(p)) {
+    return { canonical: 'Intermediate Sensitivity', compatible: ['Intermediate Sensitivity'] };
+  }
   return undefined;
 }
 
@@ -529,15 +658,24 @@ function parseReportedVkorc1Phenotype(raw: string): CanonicalPhenotype | undefin
 const CYP2D6_ALLELE_AS: Record<string, number> = {
   '*1': 1.0,
   '*2': 1.0,
+  '*2a': 1.0,
+  '*27': 1.0,
   '*33': 1.0,
+  '*34': 1.0,
   '*35': 1.0,
+  '*39': 1.0,
+  '*43': 1.0,
+  '*45': 1.0,
+  '*46': 1.0,
   '*9': 0.5,
   '*17': 0.5,
   '*29': 0.5,
   '*41': 0.5,
+  '*49': 0.5,
   '*59': 0.5,
   '*10': 0.25,
   '*36+*10': 0.25,
+  '*10+*36': 0.25,
   '*3': 0.0,
   '*4': 0.0,
   '*4+*68': 0.0,
@@ -559,6 +697,9 @@ const CYP2D6_ALLELE_AS: Record<string, number> = {
   '*42': 0.0,
   '*44': 0.0,
   '*56': 0.0,
+  '*68': 0.0,
+  '*69': 0.0,
+  '*114': 0.0,
 };
 
 function classifyCyp2d6Diplotype(rawGenotype: string): {
@@ -594,8 +735,8 @@ function classifyCyp2d6Diplotype(rawGenotype: string): {
   let minAs = 0;
   let maxAs = 0;
   for (const rawAllele of parts) {
-    // Match optional copy suffix on phased allele: *1x2, *1x3, *1xN
-    const m = rawAllele.match(/^(\*[0-9a-z+]+?)(?:x(n|[2-9]))?$/i);
+    // Match optional copy suffix on phased allele, including tandem hybrids like *4+*68, *36+*10, *1x2, *1xN
+    const m = rawAllele.match(/^(\*[0-9a-z]+?(?:\+\*[0-9a-z]+?)*)(?:x(n|[2-9]))?$/i);
     if (!m) {
       return {
         uncertaintyReason: `Unrecognized CYP2D6 allele token "${rawAllele}" in "${trimmed}".`,
@@ -658,7 +799,7 @@ function classifySlco1b1Diplotype(rawGenotype: string): {
     };
   }
 
-  const normalAlleles = new Set(['*1', '*1a', '*1b', '*37']);
+  const normalAlleles = new Set(['*1', '*1a', '*1b', '*4', '*37']);
   const increasedAlleles = new Set(['*14', '*20']);
   const noFunctionAlleles = new Set(['*2', '*3', '*5', '*6', '*9', '*15', '*17', '*23', '*31', '*46']);
 
@@ -742,8 +883,8 @@ function classifyCyp2b6Diplotype(rawGenotype: string): {
   const parts = trimmed.toLowerCase().replace(/\s+/g, '').split('/');
   const normal = new Set(['*1', '*2', '*5']);
   const increased = new Set(['*4', '*22']);
-  const decreased = new Set(['*6', '*9']);
-  const noFunc = new Set(['*18']);
+  const decreased = new Set(['*6', '*7', '*9', '*26']);
+  const noFunc = new Set(['*11', '*16', '*18', '*38']);
   if (parts.length !== 2) {
     return { uncertaintyReason: `Unsupported CYP2B6 diplotype "${trimmed}".` };
   }
@@ -761,7 +902,7 @@ function classifyCyp2b6Diplotype(rawGenotype: string): {
   if (inc === 2) return { phenotype: 'Ultrarapid Metabolizer' };
   if (inc === 1 && norm === 1) return { phenotype: 'Rapid Metabolizer' };
   if (norm === 2) return { phenotype: 'Normal Metabolizer' };
-  // 1 increased + 1 decreased/no-function: CPIC assigns Normal Metabolizer for *4/*6 and *4/*9; indeterminate for rare combinations
+  // 1 increased + 1 decreased/no-function: CPIC assigns Normal Metabolizer for *4/*6 and *4/*9
   if (inc === 1 && decOrNo === 1) return { phenotype: 'Normal Metabolizer' };
   return { uncertaintyReason: `Unresolved CYP2B6 diplotype "${trimmed}".` };
 }
@@ -772,10 +913,34 @@ function classifyDpydDiplotype(rawGenotype: string): {
 } {
   const trimmed = rawGenotype.trim();
   const compact = trimmed.toLowerCase().replace(/\s+/g, '');
+  if (
+    compact === 'negative' ||
+    compact === 'normal' ||
+    compact === 'wild-type' ||
+    compact === 'wildtype' ||
+    compact === 'novariantsdetected' ||
+    compact === 'novariantdetected'
+  ) {
+    return { phenotype: 'Normal Metabolizer' };
+  }
   const parts = compact.split('/');
   const asTable: Record<string, number> = {
     '*1': 1.0,
+    '*4': 1.0,
+    '*5': 1.0,
+    '*6': 1.0,
+    '*9a': 1.0,
+    'normal': 1.0,
+    'ref': 1.0,
+    'reference': 1.0,
+    'wild-type': 1.0,
+    'wt': 1.0,
     'c.85t>c': 1.0,
+    'c.496a>g': 1.0,
+    'c.1601g>a': 1.0,
+    'c.1627a>g': 1.0,
+    'c.2194g>a': 1.0,
+    'c.557a>g': 0.5,
     'c.2846a>t': 0.5,
     'hapb3': 0.5,
     'c.1129-5923c>g': 0.5,
@@ -819,11 +984,17 @@ function classifyVkorc1Genotype(rawGenotype: string): {
   uncertaintyReason?: string;
 } {
   const trimmed = rawGenotype.trim();
-  const compact = trimmed.toLowerCase().replace(/rs9923231|-1639/g, '').replace(/\s+/g, '');
+  // Strip common OneOme / Quest prefixes like "VKORC1", "rs9923231", "c.-1639G>A", "-1639G>A", "g.-1639G>A", parentheses
+  const compact = trimmed
+    .toLowerCase()
+    .replace(/\bvkorc1\b/g, '')
+    .replace(/rs9923231/g, '')
+    .replace(/(?:c\.|g\.)?-?1639(?:[acgt]>[acgt])?/g, '')
+    .replace(/[():\s_-]+/g, '');
   if (compact === 'a/a' || compact === 'aa' || compact === 't/t' || compact === 'tt') {
     return { phenotype: 'High Sensitivity' };
   }
-  if (compact === 'g/a' || compact === 'a/g' || compact === 'ga' || compact === 'ag' || compact === 'c/t' || compact === 't/c') {
+  if (compact === 'g/a' || compact === 'a/g' || compact === 'ga' || compact === 'ag' || compact === 'c/t' || compact === 't/c' || compact === 'ct' || compact === 'tc') {
     return { phenotype: 'Intermediate Sensitivity' };
   }
   if (compact === 'g/g' || compact === 'gg' || compact === 'c/c' || compact === 'cc') {
@@ -925,8 +1096,8 @@ export function resolveCanonicalGenePhenotype(
 } {
   const cleanGene = (gene || '').toUpperCase().replace(/\s+/g, '');
   const geneRole = getGeneFunctionalRole(cleanGene);
-  const genotypeMissing = isMissingValue(rawGenotype);
-  const phenotypeMissing = isMissingValue(rawPhenotype);
+  const genotypeMissing = isMissingValue(rawGenotype) || isBareGeneToken(rawGenotype, cleanGene);
+  const phenotypeMissing = isMissingValue(rawPhenotype) || isBareGeneToken(rawPhenotype, cleanGene);
 
   if (genotypeMissing && phenotypeMissing) {
     return {
@@ -959,21 +1130,27 @@ export function resolveCanonicalGenePhenotype(
 
   // ---- 1. CYP2C19: exact supported diplotypes only; no invented genotypes ----
   if (cleanGene === 'CYP2C19') {
-    const g = (rawGenotype || '').toLowerCase().replace(/\s+/g, '');
-    const reported = preservedPhenotype ? parseReportedEnzymePhenotype(preservedPhenotype) : undefined;
+    const g = preservedGenotype.toLowerCase().replace(/\s+/g, '');
+    const reportedParsed = preservedPhenotype ? parseReportedEnzymePhenotypeDetailed(preservedPhenotype) : undefined;
+    const reported = reportedParsed?.canonical;
     const alleles = g.split('/');
-    const normalAlleles = new Set(['*1', '*38']);
-    const noFunction = new Set(['*2', '*3', '*4', '*5', '*6', '*7', '*8', '*35']);
+    const normalAlleles = new Set(['*1', '*11', '*13', '*15', '*28', '*38']);
+    const decreasedAlleles = new Set(['*9', '*10']);
+    const noFunction = new Set(['*2', '*3', '*4', '*4a', '*4b', '*5', '*6', '*7', '*8', '*35']);
     let inferred: CanonicalPhenotype | undefined;
     let uncertaintyReason: string | undefined;
     if (!genotypeMissing) {
-      if (alleles.length === 2 && alleles.every((a) => normalAlleles.has(a) || a === '*17' || noFunction.has(a))) {
+      if (
+        alleles.length === 2 &&
+        alleles.every((a) => normalAlleles.has(a) || decreasedAlleles.has(a) || a === '*17' || noFunction.has(a))
+      ) {
         const loss = alleles.filter((a) => noFunction.has(a)).length;
+        const dec = alleles.filter((a) => decreasedAlleles.has(a)).length;
         const increased = alleles.filter((a) => a === '*17').length;
         inferred =
-          loss === 2
+          loss === 2 || (loss === 1 && dec === 1) || dec === 2
             ? 'Poor Metabolizer'
-            : loss === 1
+            : loss === 1 || dec === 1
               ? 'Intermediate Metabolizer'
               : increased === 2
                 ? 'Ultrarapid Metabolizer'
@@ -985,7 +1162,12 @@ export function resolveCanonicalGenePhenotype(
       }
     }
 
-    if (reported && inferred && reported !== inferred) {
+    const isCompatibleRange = Boolean(
+      inferred && reportedParsed && reportedParsed.compatible.includes(inferred)
+    );
+    const hasConflict = Boolean(reported && inferred && !isCompatibleRange);
+
+    if (hasConflict) {
       uncertaintyReason = `Reported CYP2C19 phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with genotype "${preservedGenotype}" (${inferred}).`;
     } else if (!phenotypeMissing && !reported) {
       uncertaintyReason = `Unrecognized CYP2C19 reported phenotype "${preservedPhenotype}".`;
@@ -994,7 +1176,7 @@ export function resolveCanonicalGenePhenotype(
     const phenotype: CanonicalPhenotype =
       (!genotypeMissing && !inferred) ||
       (!phenotypeMissing && !reported) ||
-      (reported && inferred && reported !== inferred)
+      hasConflict
         ? 'Indeterminate / Conflicting'
         : inferred || reported || 'Indeterminate / Conflicting';
 
@@ -1014,7 +1196,8 @@ export function resolveCanonicalGenePhenotype(
   // ---- 2. Transporters: SLCO1B1 (OATP1B1) and ABCG2 (BCRP) ----
   if (geneRole === 'hepatic_uptake_transporter') {
     const isAbcg2 = cleanGene.includes('ABCG2');
-    const reported = preservedPhenotype ? parseReportedTransporterPhenotype(preservedPhenotype) : undefined;
+    const reportedParsed = preservedPhenotype ? parseReportedTransporterPhenotypeDetailed(preservedPhenotype) : undefined;
+    const reported = reportedParsed?.canonical;
     const genoRes = !genotypeMissing
       ? isAbcg2
         ? classifyAbcg2Diplotype(preservedGenotype)
@@ -1023,7 +1206,12 @@ export function resolveCanonicalGenePhenotype(
     const inferred = genoRes.phenotype;
     let uncertaintyReason = genoRes.uncertaintyReason;
 
-    if (reported && inferred && reported !== inferred) {
+    const isCompatibleRange = Boolean(
+      inferred && reportedParsed && reportedParsed.compatible.includes(inferred)
+    );
+    const hasConflict = Boolean(reported && inferred && !isCompatibleRange);
+
+    if (hasConflict) {
       uncertaintyReason = `Reported ${cleanGene} phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with genotype "${preservedGenotype}" (${inferred}).`;
     } else if (!phenotypeMissing && !reported) {
       uncertaintyReason = `Unrecognized ${cleanGene} reported phenotype "${preservedPhenotype}".`;
@@ -1032,7 +1220,7 @@ export function resolveCanonicalGenePhenotype(
     const phenotype: CanonicalPhenotype =
       (!genotypeMissing && !inferred) ||
       (!phenotypeMissing && !reported) ||
-      (reported && inferred && reported !== inferred)
+      hasConflict
         ? 'Indeterminate / Conflicting'
         : inferred || reported || 'Indeterminate / Conflicting';
 
@@ -1053,12 +1241,18 @@ export function resolveCanonicalGenePhenotype(
 
   // ---- 3. VKORC1 (Pharmacodynamic Target) ----
   if (geneRole === 'pharmacodynamic_target') {
-    const reported = preservedPhenotype ? parseReportedVkorc1Phenotype(preservedPhenotype) : undefined;
+    const reportedParsed = preservedPhenotype ? parseReportedVkorc1PhenotypeDetailed(preservedPhenotype) : undefined;
+    const reported = reportedParsed?.canonical;
     const genoRes = !genotypeMissing ? classifyVkorc1Genotype(preservedGenotype) : {};
     const inferred = genoRes.phenotype;
     let uncertaintyReason = genoRes.uncertaintyReason;
 
-    if (reported && inferred && reported !== inferred) {
+    const isCompatibleRange = Boolean(
+      inferred && reportedParsed && reportedParsed.compatible.includes(inferred)
+    );
+    const hasConflict = Boolean(reported && inferred && !isCompatibleRange);
+
+    if (hasConflict) {
       uncertaintyReason = `Reported VKORC1 phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with genotype "${preservedGenotype}" (${inferred}).`;
     } else if (!phenotypeMissing && !reported) {
       uncertaintyReason = `Unrecognized VKORC1 reported phenotype "${preservedPhenotype}".`;
@@ -1067,7 +1261,7 @@ export function resolveCanonicalGenePhenotype(
     const phenotype: CanonicalPhenotype =
       (!genotypeMissing && !inferred) ||
       (!phenotypeMissing && !reported) ||
-      (reported && inferred && reported !== inferred)
+      hasConflict
         ? 'Indeterminate / Conflicting'
         : inferred || reported || 'Indeterminate / Conflicting';
 
@@ -1085,7 +1279,8 @@ export function resolveCanonicalGenePhenotype(
   }
 
   // ---- 4. Metabolic Enzymes (CYP2D6, CYP2C9, CYP2B6, DPYD, TPMT, NUDT15, CYP3A4, CYP3A5, CYP1A2) ----
-  const reported = preservedPhenotype ? parseReportedEnzymePhenotype(preservedPhenotype) : undefined;
+  const reportedParsed = preservedPhenotype ? parseReportedEnzymePhenotypeDetailed(preservedPhenotype) : undefined;
+  const reported = reportedParsed?.canonical;
   let genoRes: { phenotype?: CanonicalPhenotype; uncertaintyReason?: string } = {};
   let alleleTableVersion: string = PGX_ALLELE_TABLE_METADATA.version;
 
@@ -1123,7 +1318,12 @@ export function resolveCanonicalGenePhenotype(
   const inferred = genoRes.phenotype;
   let uncertaintyReason = genoRes.uncertaintyReason;
 
-  if (reported && inferred && reported !== inferred) {
+  const isCompatibleRange = Boolean(
+    inferred && reportedParsed && reportedParsed.compatible.includes(inferred)
+  );
+  const hasConflict = Boolean(reported && inferred && !isCompatibleRange);
+
+  if (hasConflict) {
     uncertaintyReason = `Reported ${cleanGene} phenotype ("${preservedPhenotype}" -> ${reported}) conflicts with diplotype "${preservedGenotype}" (${inferred}).`;
   } else if (!phenotypeMissing && !reported) {
     uncertaintyReason = `Unrecognized ${cleanGene} reported phenotype "${preservedPhenotype}".`;
@@ -1132,7 +1332,7 @@ export function resolveCanonicalGenePhenotype(
   const phenotype: CanonicalPhenotype =
     (!genotypeMissing && !inferred) ||
     (!phenotypeMissing && !reported) ||
-    (reported && inferred && reported !== inferred)
+    hasConflict
       ? 'Indeterminate / Conflicting'
       : inferred || reported || 'Indeterminate / Conflicting';
 

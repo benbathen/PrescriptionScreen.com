@@ -812,4 +812,184 @@ describe('Medication Safety Classification Redesign — Regression Suite', () =>
       expect(boxed[0].summary).not.toContain('See full prescribing information for complete boxed warning');
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // 8. Multi-Gene PGx Table Parsing, OneOme/Quest Label Normalization & Anti-False-Conflict Guard
+  // ---------------------------------------------------------------------------
+  describe('Multi-gene OneOme & Quest PGx parsing without false GRAY conflicts', () => {
+    it('parses stacked multi-gene PGx tables (Gene -> Phenotype) across all 6 pharmacogenes without off-by-one phenotype shifts', async () => {
+      const advisor = Object.create(PharmacogenomicsAdvisor.prototype) as PharmacogenomicsAdvisor;
+      (advisor as unknown as Record<string, unknown>)['patientProfile'] = () => null;
+
+      // Realistic stacked PDF text extraction from OneOme RightMed / Quest (including intervening non-monitored gene CYP4F2)
+      const oneOmeStackedReport = `
+        ONEOME RIGHTMED COMPREHENSIVE TEST REPORT
+        Patient Name: Jordan Avery
+        Medication: Escitalopram 10 mg daily
+        Gene Summary
+        CYP2B6 *1/*6
+        Reduced activity
+        CYP2C19 *1/*3
+        Intermediate metabolizer
+        CYP2D6 *4+*68/*41
+        Poor to intermediate metabolizer
+        CYP4F2 *1/*3
+        Reduced activity
+        DPYD *1/*1
+        Normal activity
+        SLCO1B1 *1B/*1B
+        Normal activity
+        VKORC1 -1639G>A G/A
+        Low activity
+      `;
+
+      // Accompanying non-molecular clinical progress note with educational prose mentioning CYP2C19/CYP2D6
+      const clinicProgressNote = `
+        PSYCHIATRY PROGRESS NOTE
+        Patient Name: Jordan Avery
+        Assessment: In patients with CYP2C19 poor metabolizer status or CYP2D6 poor activity, SSRI exposure can be increased.
+        Continue monitoring Escitalopram 10 mg daily.
+      `;
+
+      const parsed = await advisor.parsePatientDocuments([
+        { name: 'OneOme_RightMed_Report.pdf', type: 'application/pdf', textContent: oneOmeStackedReport, size: 2200 },
+        { name: 'Clinic_Progress_Note.pdf', type: 'application/pdf', textContent: clinicProgressNote, size: 950 },
+      ]);
+
+      const byGene = (gene: string) =>
+        resolveGeneStatusWithConflictDetection(
+          gene,
+          (parsed.laboratoryFindings ?? [])
+            .filter((lf) => lf.gene.toUpperCase() === gene)
+            .map((lf) => ({
+              gene,
+              reportedGenotype: lf.reportedGenotype,
+              reportedPhenotype: lf.reportedPhenotype,
+              source: lf.sourceDocumentName || 'Uploaded Report',
+            }))
+        );
+
+      const cyp2b6 = byGene('CYP2B6');
+      const cyp2c19 = byGene('CYP2C19');
+      const cyp2d6 = byGene('CYP2D6');
+      const dpyd = byGene('DPYD');
+      const slco1b1 = byGene('SLCO1B1');
+      const vkorc1 = byGene('VKORC1');
+
+      expect(cyp2b6.hasConflict).toBe(false);
+      expect(cyp2b6.phenotype).toBe('Intermediate Metabolizer');
+      expect(cyp2b6.genotype).toBe('*1/*6');
+
+      expect(cyp2c19.hasConflict).toBe(false);
+      expect(cyp2c19.phenotype).toBe('Intermediate Metabolizer');
+      expect(cyp2c19.genotype).toBe('*1/*3');
+
+      expect(cyp2d6.hasConflict).toBe(false);
+      expect(cyp2d6.phenotype).toBe('Intermediate Metabolizer');
+      expect(cyp2d6.genotype).toBe('*4+*68/*41');
+
+      expect(dpyd.hasConflict).toBe(false);
+      expect(dpyd.phenotype).toBe('Normal Metabolizer');
+      expect(dpyd.genotype).toBe('*1/*1');
+
+      expect(slco1b1.hasConflict).toBe(false);
+      expect(slco1b1.phenotype).toBe('Normal Function');
+      expect(slco1b1.genotype).toBe('*1B/*1B');
+
+      expect(vkorc1.hasConflict).toBe(false);
+      expect(vkorc1.phenotype).toBe('Intermediate Sensitivity');
+
+      // Escitalopram must resolve to an actionable CYP2C19 *1/*3 finding, NOT GRAY conflicting!
+      const evalEsc = evaluateDrugSpecificPgx('Escitalopram (Lexapro)', 'escitalopram', { CYP2C19: cyp2c19 });
+      expect(evalEsc?.clinicalActionTier).toBe('caution_monitor');
+      expect(evalEsc?.isActionable).toBe(true);
+      expect(evalEsc?.hasConflict).toBe(false);
+    });
+
+    it('supports OneOme card layout (Phenotype above Gene), range labels (Intermediate to Normal), and ignores synthetic default strings', async () => {
+      const advisor = Object.create(PharmacogenomicsAdvisor.prototype) as PharmacogenomicsAdvisor;
+      (advisor as unknown as Record<string, unknown>)['patientProfile'] = () => null;
+
+      const oneOmeCardReport = `
+        ONEOME RIGHTMED REPORT
+        Intermediate to normal metabolizer
+        CYP2D6 *1/*41
+        Intermediate metabolizer
+        CYP2C19 *1/*3
+        Normal function
+        SLCO1B1 *1B/*1B
+      `;
+
+      const parsed = await advisor.parsePatientDocuments([
+        { name: 'OneOme_Cards.pdf', type: 'application/pdf', textContent: oneOmeCardReport, size: 1000 },
+      ]);
+
+      const cyp2d6Lab = (parsed.laboratoryFindings ?? []).find((l) => l.gene === 'CYP2D6');
+      const cyp2c19Lab = (parsed.laboratoryFindings ?? []).find((l) => l.gene === 'CYP2C19');
+      const slco1b1Lab = (parsed.laboratoryFindings ?? []).find((l) => l.gene === 'SLCO1B1');
+
+      expect(cyp2d6Lab?.reportedGenotype).toBe('*1/*41');
+      expect(cyp2d6Lab?.reportedPhenotype).toBe('Normal Metabolizer');
+      expect(cyp2c19Lab?.reportedGenotype).toBe('*1/*3');
+      expect(cyp2c19Lab?.reportedPhenotype).toBe('Intermediate Metabolizer');
+      expect(slco1b1Lab?.reportedGenotype).toBe('*1B/*1B');
+      expect(slco1b1Lab?.reportedPhenotype).toBe('Normal Function');
+
+      // Synthetic app-default tokens ("Reported by laboratory" or bare gene name as genotype) must NOT cause false conflicts
+      const syntheticGuard = resolveGeneStatusWithConflictDetection('CYP2C19', [
+        { gene: 'CYP2C19', reportedGenotype: '*1/*3', reportedPhenotype: 'Intermediate Metabolizer', source: 'OneOme' },
+        { gene: 'CYP2C19', reportedGenotype: 'CYP2C19', reportedPhenotype: 'Reported by laboratory', source: 'Detected Variant' },
+      ]);
+      expect(syntheticGuard.hasConflict).toBe(false);
+      expect(syntheticGuard.phenotype).toBe('Intermediate Metabolizer');
+      expect(syntheticGuard.genotype).toBe('*1/*3');
+    });
+
+    it('still fails closed on genuine two-lab molecular conflicts and surfaces explicit conflict details in the summary', async () => {
+      const advisor = Object.create(PharmacogenomicsAdvisor.prototype) as PharmacogenomicsAdvisor;
+      (advisor as unknown as Record<string, unknown>)['patientProfile'] = () => null;
+
+      const reportA = `
+        ONEOME RIGHTMED REPORT
+        CYP2C19 *1/*3 Intermediate Metabolizer
+      `;
+      const reportB = `
+        QUEST DIAGNOSTICS PHARMACOGENOMICS REPORT
+        CYP2C19 *1/*17 Rapid Metabolizer
+      `;
+
+      const parsed = await advisor.parsePatientDocuments([
+        { name: 'OneOme_Report.pdf', type: 'application/pdf', textContent: reportA, size: 500 },
+        { name: 'Quest_Report.pdf', type: 'application/pdf', textContent: reportB, size: 500 },
+      ]);
+
+      const cyp2c19Obs = (parsed.laboratoryFindings ?? [])
+        .filter((l) => l.gene.toUpperCase() === 'CYP2C19')
+        .map((l) => ({
+          gene: 'CYP2C19',
+          reportedGenotype: l.reportedGenotype,
+          reportedPhenotype: l.reportedPhenotype,
+          source: l.sourceDocumentName || 'Uploaded Report',
+        }));
+
+      expect(cyp2c19Obs.length).toBe(2);
+      const resolved = resolveGeneStatusWithConflictDetection('CYP2C19', cyp2c19Obs);
+      expect(resolved.hasConflict).toBe(true);
+      expect(resolved.phenotype).toBe('Indeterminate / Conflicting');
+
+      const ev = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Escitalopram (Lexapro)', genericName: 'escitalopram', dosage: '10 mg' }],
+        resolvedGenes: { CYP2C19: resolved },
+        hasUploadedGeneticData: true,
+        detectedInteractions: [],
+      });
+
+      const conflictGap = ev.unknownOrInsufficientInformation.find(
+        (u) => u.reasonType === 'conflicting_genetic_result' && u.gene === 'CYP2C19'
+      );
+      expect(conflictGap).toBeDefined();
+      expect(conflictGap!.detail).toMatch(/OneOme_Report\.pdf.*Quest_Report\.pdf|\*1\/\*3.*\*1\/\*17/i);
+    });
+  });
 });
+

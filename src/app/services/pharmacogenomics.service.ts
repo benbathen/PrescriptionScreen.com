@@ -1212,17 +1212,25 @@ export class PharmacogenomicsAdvisor {
     const result: Record<string, ResolvedGeneStatus> = {};
 
     const extractVariantReportedGenotype = (vr: GenomicVariant, gene: string): string | undefined => {
-      const candidateDiplotype = (vr.diplotype || '').trim();
+      const cleanG = (gene || '').toUpperCase().replace(/\s+/g, '');
+      const cleanToken = (val?: string): string | undefined => {
+        const trimmed = (val || '').trim();
+        if (!trimmed || isPlaceholderOrDeferredLabValue(trimmed)) return undefined;
+        if (trimmed.toUpperCase().replace(/\s+/g, '') === cleanG) return undefined;
+        return trimmed;
+      };
+      const candidateDiplotype = cleanToken(vr.diplotype);
       if (candidateDiplotype) return candidateDiplotype;
-      const star = (vr.starAllele || '').trim();
+      const star = cleanToken(vr.starAllele);
       // Prefer a star-allele diplotype (e.g. *1/*5, *4/*41) or HLA allele over raw single-SNP letters (T/C, G/A)
-      if (/\*[^/\s]+\/\*[^/\s]+/.test(star) || /^HLA-[AB]\*/i.test(star)) {
+      if (star && (/\*[^/\s]+\/\*[^/\s]+/.test(star) || /^HLA-[AB]\*/i.test(star))) {
         return star;
       }
+      const geno = cleanToken(vr.genotype);
       if (gene === 'VKORC1' || gene === 'ABCG2') {
-        return vr.genotype || star || undefined;
+        return geno || star || undefined;
       }
-      return vr.genotype || star || undefined;
+      return geno || star || undefined;
     };
 
     for (const g of MONITORED_PHARMACOGENES) {
@@ -1240,27 +1248,56 @@ export class PharmacogenomicsAdvisor {
       const matchingLabs = labs.filter((lab) =>
         (lab.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)
       );
+      const labResolvedKeys = new Set<string>();
       for (const lab of matchingLabs) {
+        const labGeno = (lab.reportedGenotype || '').trim();
+        const labPheno = (lab.reportedPhenotype || '').trim();
         observations.push({
           gene: g,
-          reportedPhenotype: lab.reportedPhenotype,
-          reportedGenotype: lab.reportedGenotype,
+          reportedPhenotype: labPheno,
+          reportedGenotype: labGeno,
           source: lab['sourceDocumentName'] || lab.lab || 'Uploaded Genetic Report',
         });
+        const normKey = `${labGeno.toLowerCase().replace(/\s+/g, '')}|${labPheno.toLowerCase().replace(/\s+/g, ' ')}`;
+        labResolvedKeys.add(normKey);
       }
 
       for (const vr of vars) {
         if ((vr.gene || '').toUpperCase().replace(/\s+/g, '').includes(g)) {
-          // Skip catalog-only variant descriptions if an authoritative laboratory finding already exists for this gene
-          // unless the variant explicitly provides a distinct star-allele diplotype or clinical phenotype
-          const isCatalogPlaceholder = /documented\s+.*in\s+literature/i.test(vr.phenotype || '');
+          // Skip synthetic placeholders, catalog-only descriptions, or mirrored detectedVariants
+          // when authoritative laboratoryFindings already cover this gene.
+          const rawVrPheno = (vr.phenotype || '').trim();
+          const isSyntheticOrCatalogPlaceholder =
+            !rawVrPheno ||
+            isPlaceholderOrDeferredLabValue(rawVrPheno) ||
+            /documented\s+.*in\s+literature/i.test(rawVrPheno) ||
+            /^reported\s+by\s+lab(?:oratory)?$/i.test(rawVrPheno);
           const vrGenotype = extractVariantReportedGenotype(vr, g);
-          if (matchingLabs.length > 0 && isCatalogPlaceholder && (!vrGenotype || !/\*[^/\s]+\/\*/.test(vrGenotype))) {
+          const vrPhenotype = isSyntheticOrCatalogPlaceholder ? undefined : rawVrPheno;
+
+          if (!vrGenotype && !vrPhenotype) {
             continue;
           }
+
+          if (matchingLabs.length > 0) {
+            const normVrKey = `${(vrGenotype || '').toLowerCase().replace(/\s+/g, '')}|${(vrPhenotype || '').toLowerCase().replace(/\s+/g, ' ')}`;
+            // Skip exact mirror of a laboratoryFinding or a variant with no distinct verified genotype
+            if (labResolvedKeys.has(normVrKey) || !vrGenotype) {
+              continue;
+            }
+            // Skip stale/mirrored indeterminate detectedVariant when matchingLabs already resolved this gene
+            const hasResolvedLab = matchingLabs.some((l) => {
+              const res = resolveCanonicalGenePhenotype(g, l.reportedPhenotype, l.reportedGenotype);
+              return res.isTested && res.phenotype !== 'Indeterminate / Conflicting';
+            });
+            if (hasResolvedLab && /^indeterminate/i.test(vrPhenotype || '')) {
+              continue;
+            }
+          }
+
           observations.push({
             gene: g,
-            reportedPhenotype: isCatalogPlaceholder ? undefined : vr.phenotype,
+            reportedPhenotype: vrPhenotype,
             reportedGenotype: vrGenotype,
             source: vr.testedLab || 'Detected Variant',
           });
@@ -2046,10 +2083,16 @@ export class PharmacogenomicsAdvisor {
       // Tier 2: OneOme RightMed & Quest Diagnostics structured line / stacked multi-line layouts
       const pgxLines = pgxScanContent.split('\n').map((l) => l.trim()).filter(Boolean);
       const genePatternGroup = targetGenes.join('|');
+      const starAlleleUnit = '\\*[0-9A-Za-z]+(?:\\+\\*[0-9A-Za-z]+)*(?:x(?:\\d+|N))?';
+      const starDiplotypeStr = `${starAlleleUnit}(?:\\s*\\/\\s*${starAlleleUnit})(?:\\s*(?:x\\d+|xN|dup|duplication))?`;
       const diplotypeTokenStr =
-        '\\*[0-9A-Za-z+/_-]+(?:\\s*\\/\\s*\\*[0-9A-Za-z+/_-]+)(?:\\s*(?:x\\d+|xN|dup))?|L\\/S(?:\\s*\\([^)]+\\))?|S\\/S|L\\/L|rs\\d+\\s+[ACGT]{2}|[ACGT]\\/[ACGT]|-?\\d+[ACGT]>[ACGT]\\s+[ACGT]{2}';
+        `${starDiplotypeStr}|c\\.[0-9+_-]+[ACGT]>[ACGT](?:\\s*\\/\\s*(?:c\\.[0-9+_-]+[ACGT]>[ACGT]|${starAlleleUnit}|Normal|Ref|Wild-type))?|(?:(?:c\\.|g\\.)?-?1639(?:[ACGT]>[ACGT])?|rs\\d+)\\s*\\(?[ACGT]\\s*\\/?\\s*[ACGT]\\)?|L\\/S(?:\\s*\\([^)]+\\))?|S\\/S|L\\/L|[ACGT]\\/[ACGT]`;
       const oneOmeGeneLineRegex = new RegExp(
-        `^(?:[•\\-*]\\s*)?(${genePatternGroup})(?:\\s+(?:genotype|diplotype|result|panel|gene))?\\s*[:|=\\-–]?\\s*(${diplotypeTokenStr})\\b`,
+        `^(?:[•\\-*]\\s*)?(${genePatternGroup})(?:\\s+(?:genotype|diplotype|result|panel|gene))?\\s*[:|=\\-–]?\\s*(${diplotypeTokenStr})(?=\\s|$|[|,;()])`,
+        'i'
+      );
+      const anyGeneDiplotypeLineRegex = new RegExp(
+        `^(?:[•\\-*]\\s*)?[A-Z][A-Z0-9-]{1,10}\\s*[:|=\\-–]?\\s*(?:${diplotypeTokenStr})(?=\\s|$|[|,;()])`,
         'i'
       );
       const standaloneGeneHeadingRegex = new RegExp(
@@ -2057,10 +2100,29 @@ export class PharmacogenomicsAdvisor {
         'i'
       );
       const standaloneDiplotypeRegex = new RegExp(
-        `^(?:(?:genotype|diplotype|alleles?|result)\\s*[:|=\\-–]\\s*)?(${diplotypeTokenStr})\\b`,
+        `^(?:(?:genotype|diplotype|alleles?|result)\\s*[:|=\\-–]\\s*)?(${diplotypeTokenStr})(?=\\s|$|[|,;()])`,
         'i'
       );
-      const phenotypeLineRegex = /\b(Poor\s+to\s+Intermediate|Intermediate\s+to\s+Normal|Normal\s+to\s+Rapid|Poor|Intermediate|Normal|Extensive|Ultrarapid|Ultra-rapid|Rapid|Decreased|Reduced|Increased|Low|High|Altered)(?:\s+(?:metabolizer|function|activity|expression|response|sensitivity))?\b/i;
+
+      // Same-line phenotype matcher (explicit PGx phenotype phrases, or standalone cell label without non-phenotype nouns)
+      const sameLinePhenotypeRegex = /\b((?:Poor\s+to\s+Intermediate|Intermediate\s+to\s+Normal|Normal\s+to\s+Rapid|Normal\s+to\s+Ultra[\s-]?rapid|Rapid\s+to\s+Ultra[\s-]?rapid|Decreased\s+to\s+Normal|Poor\s+to\s+Decreased)(?:\s+(?:metabolizer|function|activity))?|(?:Ultra[\s-]?rapid|Poor|Intermediate|Normal|Extensive|Rapid|Decreased|Reduced|Increased|Low|High|Moderate|Complete\s+DPD)\s+(?:transporter\s+|enzyme\s+|dpd\s+|warfarin\s+)?(?:metabolizer|function|activity|expression|sensitivity|deficiency)|(?:Poor|Intermediate|Normal|Extensive|Ultrarapid|Ultra[\s-]?rapid|Rapid|Decreased|Reduced|Increased)(?!\s+(?:dosing|dose|risk|impact|response|efficacy|exposure|levels?|use|recommendation|caution|therapy|treatment|side|adverse|effect|monitoring|clinical)))\b/i;
+
+      // Adjacent-line phenotype matcher: STRICT standalone PGx phenotype line only (never grabs stray words like "Low risk" or "High impact")
+      const strictAdjacentPhenotypeRegex = /^(?:(?:phenotype|metabolizer\s+status|predicted\s+phenotype|interpretation|activity|function)\s*[:|=–-]\s*)?((?:Poor\s+to\s+Intermediate|Intermediate\s+to\s+Normal|Normal\s+to\s+Rapid|Normal\s+to\s+Ultra[\s-]?rapid|Rapid\s+to\s+Ultra[\s-]?rapid|Decreased\s+to\s+Normal|Poor\s+to\s+Decreased)(?:\s+(?:metabolizer|function|activity))?|(?:Ultra[\s-]?rapid|Poor|Intermediate|Normal|Extensive|Rapid|Decreased|Reduced|Increased|Low|High|Moderate|Complete\s+DPD)\s+(?:transporter\s+|enzyme\s+|dpd\s+|warfarin\s+)?(?:metabolizer|function|activity|expression|sensitivity|deficiency))(?:\s*\([^)]*\))?\.?$/i;
+
+      const extractAdjacentPhenotype = (rawLine: string): string => {
+        const cleaned = rawLine.replace(/\bNormal\s+dosing\b/gi, '').trim();
+        if (!cleaned || cleaned.length > 75) return '';
+        if (oneOmeGeneLineRegex.test(cleaned) || standaloneGeneHeadingRegex.test(cleaned) || anyGeneDiplotypeLineRegex.test(cleaned)) {
+          return '';
+        }
+        if (isPlaceholderOrDeferredLabValue(cleaned)) return '';
+        const match = cleaned.match(strictAdjacentPhenotypeRegex);
+        return match?.[1]?.trim() || '';
+      };
+
+      const consumedPhenoLineIndices = new Set<number>();
+      const resolvedGeneLineIndices = new Set<number>();
 
       for (let i = 0; i < pgxLines.length; i++) {
         const line = pgxLines[i];
@@ -2070,37 +2132,76 @@ export class PharmacogenomicsAdvisor {
           const genotype = m[2].replace(/\s*\/\s*/g, '/').trim();
           let phenotype = '';
 
-          // Check remainder of same line first (excluding "Normal dosing" clinical guidance note!)
-          const remainder = line.slice(m[0].length).replace(/\bNormal\s+dosing\b/gi, '').trim();
-          const sameLinePheno = !isPlaceholderOrDeferredLabValue(remainder) ? remainder.match(phenotypeLineRegex) : null;
+          // 1. Check remainder of same line first (highest authority — definitely belongs to this gene!)
+          const remainder = line
+            .slice(m[0].length)
+            .replace(/^[\s:|=\-–,]+/, '')
+            .replace(/\bNormal\s+dosing\b/gi, '')
+            .trim();
+          const sameLinePheno = !isPlaceholderOrDeferredLabValue(remainder)
+            ? remainder.match(sameLinePhenotypeRegex)
+            : null;
           if (sameLinePheno) {
-            phenotype = sameLinePheno[0].trim();
-          } else if (i > 0) {
-            // OneOme puts phenotype on the line directly above "GENE *allele/*allele"
-            const prevLine = pgxLines[i - 1].replace(/\bNormal\s+dosing\b/gi, '').trim();
-            if (!oneOmeGeneLineRegex.test(prevLine) && !isPlaceholderOrDeferredLabValue(prevLine) && prevLine.length <= 65) {
-              const prevPheno = prevLine.match(phenotypeLineRegex);
-              if (prevPheno) {
-                phenotype = prevPheno[0].trim();
+            phenotype = sameLinePheno[1].trim();
+          } else {
+            // 2. Stacked multi-line PDF tables: carefully distinguish "Gene\nPheno" (Quest/standard table)
+            //    from "Pheno\nGene" (OneOme RightMed card header) without ever stealing the previous gene's phenotype!
+            const prevIdx = i - 1;
+            const prevCandidate =
+              prevIdx >= 0 && !consumedPhenoLineIndices.has(prevIdx)
+                ? extractAdjacentPhenotype(pgxLines[prevIdx])
+                : '';
+            const prevBelongsToPriorGene =
+              prevIdx >= 1 &&
+              !resolvedGeneLineIndices.has(prevIdx - 1) &&
+              (anyGeneDiplotypeLineRegex.test(pgxLines[prevIdx - 1]) ||
+                standaloneGeneHeadingRegex.test(pgxLines[prevIdx - 1]));
+
+            let nextIdx = -1;
+            let nextCandidate = '';
+            for (let offset = 1; offset <= 2 && i + offset < pgxLines.length; offset++) {
+              const probeLine = pgxLines[i + offset];
+              if (
+                oneOmeGeneLineRegex.test(probeLine) ||
+                standaloneGeneHeadingRegex.test(probeLine) ||
+                anyGeneDiplotypeLineRegex.test(probeLine)
+              ) {
+                break;
+              }
+              if (isPlaceholderOrDeferredLabValue(probeLine)) continue;
+              const cand = extractAdjacentPhenotype(probeLine);
+              if (cand) {
+                nextIdx = i + offset;
+                nextCandidate = cand;
+                break;
               }
             }
-          }
-          // Fallback: check next 1-2 lines if short phenotype label (skipping "See Below" placeholder lines)
-          if (!phenotype) {
-            for (let offset = 1; offset <= 2 && i + offset < pgxLines.length; offset++) {
-              const nextLine = pgxLines[i + offset].replace(/\bNormal\s+dosing\b/gi, '').trim();
-              if (oneOmeGeneLineRegex.test(nextLine) || standaloneGeneHeadingRegex.test(nextLine)) break;
-              if (isPlaceholderOrDeferredLabValue(nextLine)) continue;
-              if (nextLine.length <= 65) {
-                const nextPheno = nextLine.match(phenotypeLineRegex);
-                if (nextPheno) {
-                  phenotype = nextPheno[0].trim();
-                  break;
-                }
+
+            if (nextCandidate && (!prevCandidate || prevBelongsToPriorGene)) {
+              phenotype = nextCandidate;
+              consumedPhenoLineIndices.add(nextIdx);
+            } else if (prevCandidate && !prevBelongsToPriorGene && !nextCandidate) {
+              phenotype = prevCandidate;
+              consumedPhenoLineIndices.add(prevIdx);
+            } else if (prevCandidate && nextCandidate && !prevBelongsToPriorGene) {
+              // Both adjacent lines are unconsumed standalone phenotype strings (flattened multi-row table ambiguity):
+              // Pick the adjacent row whose phenotype matches this row's verified diplotype, defaulting to nextLine.
+              const prevResolved = resolveCanonicalGenePhenotype(gene, prevCandidate, genotype);
+              const nextResolved = resolveCanonicalGenePhenotype(gene, nextCandidate, genotype);
+              if (
+                prevResolved.phenotype !== 'Indeterminate / Conflicting' &&
+                nextResolved.phenotype === 'Indeterminate / Conflicting'
+              ) {
+                phenotype = prevCandidate;
+                consumedPhenoLineIndices.add(prevIdx);
+              } else {
+                phenotype = nextCandidate;
+                consumedPhenoLineIndices.add(nextIdx);
               }
             }
           }
 
+          resolvedGeneLineIndices.add(i);
           upsertEnzyme(gene, genotype, phenotype, `${phenotype ? phenotype + ' | ' : ''}${line}`, highPrecisionPgx ? 95 : 85);
           continue;
         }
@@ -2122,26 +2223,25 @@ export class PharmacogenomicsAdvisor {
               if (dm && dm[1]) {
                 foundGeno = dm[1].replace(/\s*\/\s*/g, '/').trim();
                 snippetParts.push(sub);
-                const rest = sub.slice(dm[0].length).replace(/\bNormal\s+dosing\b/gi, '').trim();
-                const restPheno = !isPlaceholderOrDeferredLabValue(rest) ? rest.match(phenotypeLineRegex) : null;
+                const rest = sub.slice(dm[0].length).replace(/^[\s:|=\-–,]+/, '').replace(/\bNormal\s+dosing\b/gi, '').trim();
+                const restPheno = !isPlaceholderOrDeferredLabValue(rest) ? rest.match(sameLinePhenotypeRegex) : null;
                 if (restPheno && !foundPheno) {
-                  foundPheno = restPheno[0].trim();
+                  foundPheno = restPheno[1].trim();
                 }
                 continue;
               }
             }
             if (!foundPheno) {
-              const cleanedSub = sub.replace(/^(?:phenotype|metabolizer\s+status|predicted\s+phenotype|interpretation|activity)\s*[:|=–-]\s*/i, '').replace(/\bNormal\s+dosing\b/gi, '').trim();
-              if (!isPlaceholderOrDeferredLabValue(cleanedSub) && cleanedSub.length <= 75) {
-                const pm = cleanedSub.match(phenotypeLineRegex);
-                if (pm) {
-                  foundPheno = pm[0].trim();
-                  snippetParts.push(sub);
-                }
+              const candPheno = extractAdjacentPhenotype(sub);
+              if (candPheno) {
+                foundPheno = candPheno;
+                consumedPhenoLineIndices.add(i + offset);
+                snippetParts.push(sub);
               }
             }
           }
           if (foundGeno || foundPheno) {
+            resolvedGeneLineIndices.add(i);
             upsertEnzyme(gene, foundGeno, foundPheno, snippetParts.join(' | '), highPrecisionPgx ? 92 : 82);
           }
         }
@@ -2153,7 +2253,7 @@ export class PharmacogenomicsAdvisor {
 
         // Pattern 3a: Gene ... Genotype ... Phenotype on same line or within table row
         const tableRowRegex = new RegExp(
-          `\\b${gene}\\b[\\s:|=,/-]{1,25}(\\*[0-9A-Za-z+/_>-]+\\s*\\/\\s*\\*[0-9A-Za-z+/_>-]+|c\\.[0-9+A-Za-z>-]+|rs\\d+\\s*[ACGT/]{2,3}|L\\/S)[\\s:|=,/-]{0,25}(Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Poor(?:\\s+Metabolizer|\\s+Function)?|Intermediate(?:\\s+Metabolizer|\\s+Function)?|Normal(?:\\s+Metabolizer|\\s+Function|\\s+Extensive)?|Extensive(?:\\s+Metabolizer)?|Ultrarapid(?:\\s+Metabolizer)?|Rapid(?:\\s+Metabolizer)?|Deficient|Decreased(?:\\s+Function)?|Reduced|Increased(?:\\s+Function)?)?`,
+          `\\b${gene}\\b[\\s:|=,/-]{1,25}(${starDiplotypeStr}|c\\.[0-9+A-Za-z>-]+|(?:(?:c\\.|g\\.)?-?1639(?:[ACGT]>[ACGT])?|rs\\d+)\\s*\\(?[ACGT]\\/?[ACGT]\\)?|L\\/S)[\\s:|=,/-]{0,25}((?:Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Normal\\s+to\\s+Rapid|Normal\\s+to\\s+Ultra[\\s-]?rapid)(?:\\s+(?:Metabolizer|Function|Activity))?|(?:Poor|Intermediate|Normal|Extensive|Ultrarapid|Ultra[\\s-]?rapid|Rapid|Decreased|Reduced|Increased|Low|High)\\s+(?:Metabolizer|Function|Activity|Sensitivity|Deficiency))?`,
           'gi'
         );
         for (const match3a of pgxScanContent.matchAll(tableRowRegex)) {
@@ -2174,7 +2274,7 @@ export class PharmacogenomicsAdvisor {
         for (const match3b of pgxScanContent.matchAll(kvRegex)) {
           const rawGeno = (match3b[1] || '').trim();
           const rawPheno = (match3b[2] || '').trim();
-          const genoDiplotype = rawGeno.match(/\*[0-9A-Za-z+/_>-]+\s*\/\s*\*[0-9A-Za-z+/_>-]+/)?.[0]?.replace(/\s*\/\s*/g, '/') || rawGeno;
+          const genoDiplotype = rawGeno.match(new RegExp(starDiplotypeStr, 'i'))?.[0]?.replace(/\s*\/\s*/g, '/') || rawGeno;
           const cleanG = sanitizePgxToken(genoDiplotype);
           const cleanP = sanitizePgxToken(rawPheno);
           if (cleanG || cleanP) {
@@ -2186,7 +2286,7 @@ export class PharmacogenomicsAdvisor {
 
         // Pattern 3c: Parenthesized: "CYP2C19: *1/*3 (Intermediate Metabolizer)" or "CYP2C19: Intermediate Metabolizer (*1/*3)"
         const parenRegex = new RegExp(
-          `\\b${gene}\\b[\\s:=-]+([*0-9A-Za-z+/_>-]+)?\\s*\\(([A-Za-z\\s-]+(?:Metabolizer|Function|Activity)?)\\)|\\b${gene}\\b[\\s:=-]+([A-Za-z\\s-]+(?:Metabolizer|Function|Activity)?)\\s*\\(([*0-9A-Za-z+/_>-]+)\\)`,
+          `\\b${gene}\\b[\\s:=-]+([*0-9A-Za-z+/_>-]+)?\\s*\\(([A-Za-z\\s-]+(?:Metabolizer|Function|Activity|Sensitivity))\\)|\\b${gene}\\b[\\s:=-]+([A-Za-z\\s-]+(?:Metabolizer|Function|Activity|Sensitivity))\\s*\\(([*0-9A-Za-z+/_>-]+)\\)`,
           'gi'
         );
         for (const match3c of pgxScanContent.matchAll(parenRegex)) {
@@ -2199,29 +2299,36 @@ export class PharmacogenomicsAdvisor {
         }
         if (extractedEnzymes.has(gene)) continue;
 
-        // Pattern 3d: Narrative consult phrases: "CYP2C19 ... Intermediate Metabolizer"
+        // Pattern 3d: Narrative consult phrases: "CYP2C19 ... Intermediate Metabolizer" (skipping generic educational/conditional prose)
+        const educationalPrefixRe = /\b(?:patients?\s+with|individuals?\s+with|those\s+with|in\s+patients|if\s+(?:a\s+patient|you\s+are)|for\s+example|e\.g\.|such\s+as|may\s+cause|can\s+cause|inhibitors?\s+(?:of|that|causing)|associated\s+with)\b/i;
         const narrForwardRegex = new RegExp(
-          `\\b${gene}\\b[^\\n.]{0,55}?(Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Poor|Intermediate|Ultrarapid|Ultra-rapid|Rapid|Reduced|Decreased|Normal|Extensive)\\s+(?:metabolizer|function|activity|clearance)`,
+          `\\b${gene}\\b[^\\n.]{0,45}?((?:Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Normal\\s+to\\s+Rapid|Poor|Intermediate|Ultrarapid|Ultra-rapid|Rapid|Reduced|Decreased|Normal|Extensive)\\s+(?:metabolizer|function|activity))`,
           'gi'
         );
         for (const match3d of pgxScanContent.matchAll(narrForwardRegex)) {
-          upsertEnzyme(gene, '', `${match3d[1].trim()} Metabolizer`, match3d[0], 55);
+          const matchIdx = match3d.index ?? 0;
+          const leadingContext = pgxScanContent.slice(Math.max(0, matchIdx - 70), matchIdx);
+          if (educationalPrefixRe.test(leadingContext)) continue;
+          upsertEnzyme(gene, '', match3d[1].trim(), match3d[0], 55);
           break;
         }
         if (extractedEnzymes.has(gene)) continue;
 
         const invRegex = new RegExp(
-          `(Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Poor|Intermediate|Normal|Extensive|Ultrarapid|Rapid)\\s+(?:Metabolizer|Function|Activity)[\\s\\S]{0,45}?\\b${gene}\\b(?:[\\s:=-]+(\\*[0-9A-Za-z+/_-]+))?`,
+          `((?:Poor\\s+to\\s+Intermediate|Intermediate\\s+to\\s+Normal|Normal\\s+to\\s+Rapid|Poor|Intermediate|Normal|Extensive|Ultrarapid|Rapid)\\s+(?:Metabolizer|Function|Activity))[\\s\\S]{0,35}?\\b${gene}\\b(?:[\\s:=-]+(${starDiplotypeStr}))?`,
           'gi'
         );
         for (const match3e of pgxScanContent.matchAll(invRegex)) {
-          upsertEnzyme(gene, match3e[2] || '', `${match3e[1].trim()} Metabolizer`, match3e[0], 50);
+          const matchIdx = match3e.index ?? 0;
+          const leadingContext = pgxScanContent.slice(Math.max(0, matchIdx - 45), matchIdx);
+          if (educationalPrefixRe.test(leadingContext)) continue;
+          upsertEnzyme(gene, (match3e[2] || '').replace(/\s*\/\s*/g, '/'), match3e[1].trim(), match3e[0], 50);
           break;
         }
         if (extractedEnzymes.has(gene)) continue;
 
         // Pattern 3f: Star allele pair attached: "CYP2D6 *4+*68/*41" or "CYP2C19*1/*3"
-        const starRegex = new RegExp(`\\b${gene}\\s*[:=-]?\\s*(\\*[0-9A-Za-z+]+\\s*\\/\\s*\\*[0-9A-Za-z+]+)`, 'gi');
+        const starRegex = new RegExp(`\\b${gene}\\s*[:=-]?\\s*(${starDiplotypeStr})`, 'gi');
         for (const match3f of pgxScanContent.matchAll(starRegex)) {
           upsertEnzyme(gene, match3f[1].replace(/\s*\/\s*/g, '/'), '', match3f[0], 60);
           break;
@@ -2244,33 +2351,51 @@ export class PharmacogenomicsAdvisor {
             (l.reportedGenotype || '').toLowerCase() === (norm.genotype || '').toLowerCase() &&
             (l.reportedPhenotype || '').toLowerCase() === (norm.phenotype || '').toLowerCase()
         );
+        const sameCanonicalPhenotypeRecorded = existingLabsForGene.some(
+          (l) =>
+            (l.reportedPhenotype || '').toLowerCase() === (norm.phenotype || '').toLowerCase() &&
+            norm.phenotype !== 'Indeterminate / Conflicting'
+        );
 
-        if (exactSameLabAlreadyRecorded) {
+        if (exactSameLabAlreadyRecorded || sameCanonicalPhenotypeRecorded) {
           // Identical concordant finding across two reports (e.g., Quest + OneOme both reporting CYP2C19 *1/*3 IM)
           const idx = labFindings.findIndex(
             (l) =>
               l.gene.toUpperCase() === gene &&
-              (l.reportedGenotype || '').toLowerCase() === (norm.genotype || '').toLowerCase()
+              (l.reportedPhenotype || '').toLowerCase() === (norm.phenotype || '').toLowerCase()
           );
-          if (idx >= 0 && highPrecisionPgx && !isHighPrecisionPgxFile(labFindings[idx].sourceDocumentName || '', '')) {
+          if (
+            idx >= 0 &&
+            ((highPrecisionPgx && !isHighPrecisionPgxFile(labFindings[idx].sourceDocumentName || '', '')) ||
+              (!labFindings[idx].reportedGenotype && Boolean(norm.genotype)))
+          ) {
             labFindings[idx] = {
               ...labFindings[idx],
-              labName: 'Molecular Pharmacogenomics Laboratory (per report)',
+              labName: highPrecisionPgx ? 'Molecular Pharmacogenomics Laboratory (per report)' : labFindings[idx].labName,
               reportDate: docReportDate || labFindings[idx].reportDate,
+              reportedGenotype: norm.genotype || labFindings[idx].reportedGenotype,
               sourceDocumentName: f.name,
               exactSupportingText: item.rawSnippet.slice(0, 150),
             };
           }
         } else if (existingLabsForGene.length > 0) {
-          // Check whether existing entry is low-precision narrative or placeholder vs genuine conflicting lab report
+          // Check whether existing/new entry is low-precision clinical narrative vs authoritative molecular lab report
           const firstIdx = labFindings.findIndex((l) => l.gene.toUpperCase() === gene);
           const existing = labFindings[firstIdx];
-          const existingIsHighPrec = isHighPrecisionPgxFile(existing.sourceDocumentName || '', '');
+          const existingIsHighPrec =
+            isHighPrecisionPgxFile(existing.sourceDocumentName || '', '') ||
+            /Molecular Pharmacogenomics Laboratory/i.test(existing.labName || '');
           const existingIsPlaceholderOnly =
             isPlaceholderOrDeferredLabValue(existing.reportedGenotype) &&
             isPlaceholderOrDeferredLabValue(existing.reportedPhenotype);
+          const existingIsIndeterminate = /^indeterminate/i.test(existing.reportedPhenotype || '');
+          const newIsIndeterminate = norm.phenotype === 'Indeterminate / Conflicting';
 
-          if (existingIsPlaceholderOnly || (highPrecisionPgx && !existingIsHighPrec && !existing.reportedGenotype)) {
+          if (
+            existingIsPlaceholderOnly ||
+            (highPrecisionPgx && !newIsIndeterminate && !existingIsHighPrec && (!existing.reportedGenotype || existingIsIndeterminate))
+          ) {
+            // Upgrade low-precision narrative or placeholder with authoritative verified molecular lab result
             labFindings[firstIdx] = {
               ...existing,
               labName: highPrecisionPgx ? 'Molecular Pharmacogenomics Laboratory (per report)' : 'Clinical Pharmacogenetic Profile (per report)',
@@ -2280,8 +2405,16 @@ export class PharmacogenomicsAdvisor {
               sourceDocumentName: f.name,
               exactSupportingText: item.rawSnippet.slice(0, 150),
             };
+          } else if (
+            !highPrecisionPgx &&
+            existingIsHighPrec &&
+            !existingIsIndeterminate &&
+            (newIsIndeterminate || !norm.genotype)
+          ) {
+            // Do NOT let a noisy non-molecular clinical note without a valid diplotype poison a verified CLIA molecular report
+            continue;
           } else {
-            // Preserve genuine cross-document discrepancy so resolveGeneStatusWithConflictDetection fails closed!
+            // Preserve genuine cross-document discrepancy (e.g. two molecular reports disagreeing) so conflict detection fails closed!
             labFindings.push({
               id: `lab-${Date.now()}-${labFindings.length + 1}`,
               labName: highPrecisionPgx ? 'Molecular Pharmacogenomics Laboratory (per report)' : 'Clinical Pharmacogenetic Profile (per report)',
@@ -2472,8 +2605,8 @@ export class PharmacogenomicsAdvisor {
           refAllele: v.refAllele,
           altAllele: v.altAllele,
           genotype: v.genotype || '',
-          starAllele: v.starAllele || v.gene,
-          phenotype: v.phenotype || 'Reported by laboratory',
+          starAllele: v.starAllele || '',
+          phenotype: v.phenotype || '',
           clinicalSignificance: v.clinicalSignificance || 'Pharmacogenomic reference',
           cpicEvidenceLevel: v.cpicEvidenceLevel || 'Level A',
           affectedDrugs: v.affectedDrugs || [],
@@ -2599,8 +2732,9 @@ export class PharmacogenomicsAdvisor {
       this.confirmedAdverseReactions.set(mergedAdrs);
 
       // Merge Laboratory Findings without duplicates (ignoring placeholder-only rows while preserving genuine conflicts)
-      const isMolecularLabReport = (docName?: string) =>
-        /oneome|rightmed|quest|labcorp|arup|mayo|genesight|invitae|tempus|23andme|ancestry|molecular|pgx/i.test(docName || '');
+      const isMolecularLabReport = (docName?: string, labName?: string) =>
+        /oneome|rightmed|quest|labcorp|arup|mayo|genesight|invitae|tempus|23andme|ancestry|molecular|pgx/i.test(docName || '') ||
+        /Molecular Pharmacogenomics Laboratory/i.test(labName || '');
       const existingLabs = this.laboratoryFindings();
       const mergedLabs = [...existingLabs];
       for (const newLab of result.laboratoryFindings || []) {
@@ -2615,16 +2749,30 @@ export class PharmacogenomicsAdvisor {
         );
         if (sameGeneIdx >= 0) {
           const currLab = mergedLabs[sameGeneIdx];
-          const newIsHigh = isMolecularLabReport(newLab.sourceDocumentName);
-          const currIsHigh = isMolecularLabReport(currLab.sourceDocumentName);
+          const newIsHigh = isMolecularLabReport(newLab.sourceDocumentName, newLab.labName);
+          const currIsHigh = isMolecularLabReport(currLab.sourceDocumentName, currLab.labName);
           const currIsPlaceholderOnly =
             isPlaceholderOrDeferredLabValue(currLab.reportedGenotype) &&
             isPlaceholderOrDeferredLabValue(currLab.reportedPhenotype);
+          const currResolved = resolveCanonicalGenePhenotype(currLab.gene, currLab.reportedPhenotype, currLab.reportedGenotype);
+          const newResolved = resolveCanonicalGenePhenotype(newLab.gene, newLab.reportedPhenotype, newLab.reportedGenotype);
           const sameEntry =
             (currLab.reportedGenotype || '').toLowerCase() === (newLab.reportedGenotype || '').toLowerCase() &&
             (currLab.reportedPhenotype || '').toLowerCase() === (newLab.reportedPhenotype || '').toLowerCase();
+          const concordantPhenotype =
+            currResolved.isTested &&
+            newResolved.isTested &&
+            currResolved.phenotype !== 'Indeterminate / Conflicting' &&
+            currResolved.phenotype === newResolved.phenotype;
 
-          if (currIsPlaceholderOnly || (!sameEntry && newIsHigh && !currIsHigh && !currLab.reportedGenotype)) {
+          if (
+            currIsPlaceholderOnly ||
+            (!sameEntry &&
+              newIsHigh &&
+              newResolved.phenotype !== 'Indeterminate / Conflicting' &&
+              !currIsHigh &&
+              (!currLab.reportedGenotype || currResolved.phenotype === 'Indeterminate / Conflicting'))
+          ) {
             mergedLabs[sameGeneIdx] = {
               ...currLab,
               labName: newLab.labName || currLab.labName,
@@ -2634,6 +2782,27 @@ export class PharmacogenomicsAdvisor {
               sourceDocumentName: newLab.sourceDocumentName || currLab.sourceDocumentName,
               exactSupportingText: newLab.exactSupportingText || currLab.exactSupportingText,
             };
+          } else if (concordantPhenotype) {
+            // Two reports agree on the same canonical phenotype: keep the more specific diplotype/molecular source
+            if ((!currLab.reportedGenotype && Boolean(newLab.reportedGenotype)) || (newIsHigh && !currIsHigh)) {
+              mergedLabs[sameGeneIdx] = {
+                ...currLab,
+                labName: newLab.labName || currLab.labName,
+                reportDate: newLab.reportDate || currLab.reportDate,
+                reportedGenotype: newLab.reportedGenotype || currLab.reportedGenotype,
+                reportedPhenotype: newLab.reportedPhenotype || currLab.reportedPhenotype,
+                sourceDocumentName: newLab.sourceDocumentName || currLab.sourceDocumentName,
+                exactSupportingText: newLab.exactSupportingText || currLab.exactSupportingText,
+              };
+            }
+          } else if (
+            !newIsHigh &&
+            currIsHigh &&
+            currResolved.phenotype !== 'Indeterminate / Conflicting' &&
+            (!newLab.reportedGenotype || newResolved.phenotype === 'Indeterminate / Conflicting')
+          ) {
+            // Do not let a low-precision non-molecular note overwrite or poison a verified molecular PGx report
+            continue;
           } else if (!sameEntry && currLab.sourceDocumentName !== newLab.sourceDocumentName) {
             mergedLabs.push({
               id: newLab.id || `lf-${Date.now()}-${mergedLabs.length + 1}`,
@@ -2693,8 +2862,8 @@ export class PharmacogenomicsAdvisor {
             refAllele: newVar.refAllele,
             altAllele: newVar.altAllele,
             genotype: newVar.genotype || '',
-            starAllele: newVar.starAllele || newVar.gene,
-            phenotype: newVar.phenotype || 'Reported by laboratory',
+            starAllele: newVar.starAllele || '',
+            phenotype: newVar.phenotype || '',
             clinicalSignificance: newVar.clinicalSignificance || 'Pharmacogenomic reference',
             cpicEvidenceLevel: newVar.cpicEvidenceLevel || 'Level A',
             affectedDrugs: newVar.affectedDrugs || [],

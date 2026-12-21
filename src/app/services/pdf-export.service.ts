@@ -1324,17 +1324,16 @@ export class PdfExportService {
         const cardIsHighPriorityAlert = Boolean(!cardIsFormalContra && matchedTierForCard?.isHighPrioritySafetyAlert);
 
         const scoreBadgeText = cardIsFormalContra
-          ? `FORMAL CONTRA. \u00B7 RISK ${rf.riskScore}/10`
+          ? 'FORMAL CONTRAINDICATION'
           : cardIsHighPriorityAlert
-            ? `HIGH-PRIORITY ALERT \u00B7 ${rf.riskScore}/10`
+            ? 'HIGH-PRIORITY ALERT'
             : rf.isWarningOnly
-              ? `WARNING \u00B7 RISK ${rf.riskScore}/10`
-              : `RISK ${rf.riskScore}/10 \u00B7 ${rf.riskTier.toUpperCase()}`;
+              ? 'SAFETY WARNING'
+              : rf.riskTier.toUpperCase();
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(6.2);
         const badgeW = Math.min(Math.max(measureWidth(scoreBadgeText) + 5.5, 32), 68);
-        const meterW = 19.5; // 10 mini segments
-        const rightClusterW = badgeW + meterW + 4;
+        const rightClusterW = badgeW + 4;
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9.2);
@@ -1445,7 +1444,7 @@ export class PdfExportService {
         doc.setTextColor(...pal.accentDark);
         putText(titleLines, cardInnerX, y + 6.4);
 
-        // Right-side 10-segment visual risk bar + pill badge
+        // Right-side pill badge
         const badgeX = pageWidth - margin - 4 - badgeW;
         const badgeY = y + (headerH - 5.4) / 2;
         doc.setFillColor(...pal.accent);
@@ -1454,19 +1453,6 @@ export class PdfExportService {
         doc.setFontSize(6.2);
         doc.setTextColor(255, 255, 255);
         putText(scoreBadgeText, badgeX + badgeW / 2, badgeY + 3.7, { align: 'center' });
-
-        // 10-segment mini risk meter just to the left of the badge
-        const meterStartX = badgeX - meterW - 2.5;
-        const meterY = badgeY + 1.0;
-        for (let seg = 1; seg <= 10; seg++) {
-          const sx = meterStartX + (seg - 1) * 1.95;
-          if (seg <= rf.riskScore) {
-            doc.setFillColor(...pal.accent);
-          } else {
-            doc.setFillColor(226, 232, 240);
-          }
-          doc.roundedRect(sx, meterY, 1.35, 3.4, 0.3, 0.3, 'F');
-        }
 
         // Card Body
         let cy = y + headerH + 4.2;
@@ -1745,7 +1731,7 @@ export class PdfExportService {
           ? this.resolveMetabolicPathwayLabel(m)
           : m.indication || 'As documented';
         const rowStatusLabel = rowIsContraindicated ? 'Contraindicated' : computedRisk.tier;
-        const statusText = `${computedRisk.score}/10 (${rowStatusLabel})${isDiscontinued ? ' [Prior]' : ''}`;
+        const statusText = `${rowStatusLabel}${isDiscontinued ? ' [Prior]' : ''}`;
 
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.1);

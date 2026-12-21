@@ -380,7 +380,9 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
             medicationName: displayName,
             gene: evaluation.gene,
             title: `${displayName}: Conflicting ${evaluation.gene} Lab Results`,
-            detail: evaluation.clinicalImplications,
+            detail: evaluation.conflictDetails
+              ? `${evaluation.conflictDetails} ${evaluation.clinicalImplications}`
+              : evaluation.clinicalImplications,
             recommendedAction: evaluation.prescribingGuidance,
           });
         } else if (evaluation.isActionable) {
