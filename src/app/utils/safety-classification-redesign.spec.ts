@@ -694,5 +694,122 @@ describe('Medication Safety Classification Redesign — Regression Suite', () =>
         );
       }
     });
+
+    it('never emits duplicate FDA Boxed Warning or duplicate confirmed ADR cards for Fluoxetine or Bupropion', () => {
+      const medications = [
+        { name: 'Fluoxetine (Prozac)', genericName: 'fluoxetine', dosage: '20 mg' },
+        { name: 'Bupropion (Wellbutrin)', genericName: 'bupropion', dosage: '150 mg' },
+      ];
+      const duplicateAdrs: ConfirmedAdverseReactionRecord[] = [
+        {
+          id: 'adr-dup-1',
+          drugName: 'Fluoxetine (Prozac)',
+          genericName: 'fluoxetine',
+          drugClass: 'SSRI',
+          reaction: 'Severe agitation / activation',
+          severity: 'serious',
+          confirmed: true,
+          sourceDocumentName: 'Record_A.pdf',
+        },
+        {
+          id: 'adr-dup-2',
+          drugName: 'Fluoxetine',
+          genericName: 'fluoxetine',
+          drugClass: 'SSRI',
+          reaction: 'Severe agitation / activation',
+          severity: 'serious',
+          confirmed: true,
+          sourceDocumentName: 'Record_B.pdf',
+        },
+      ];
+
+      const ev = buildClinicalEvidenceSummary({
+        medications,
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+        confirmedAdverseReactions: duplicateAdrs,
+        // Simulate live openFDA SPL boxed warning text arriving alongside catalog structured boxed_warning
+        fdaLabelWarningsByMedication: {
+          fluoxetine: 'WARNING: SUICIDAL THOUGHTS AND BEHAVIORS Antidepressants increased the risk of suicidal thoughts...',
+          bupropion: 'WARNING: SUICIDAL THOUGHTS AND BEHAVIORS Antidepressants increased the risk of suicidal thoughts...',
+        },
+      });
+
+      // Strictly 1 FDA Boxed Warning per drug in evidenceSummary
+      expect(
+        ev.fdaLabelingWarnings.filter(
+          (w) => w.genericKey === 'fluoxetine' && w.warningType === 'FDA Boxed Warning'
+        ).length
+      ).toBe(1);
+      expect(
+        ev.fdaLabelingWarnings.filter(
+          (w) => w.genericKey === 'bupropion' && w.warningType === 'FDA Boxed Warning'
+        ).length
+      ).toBe(1);
+      // Duplicate confirmed ADRs collapsed to 1
+      expect(ev.confirmedAdverseReactions.length).toBe(1);
+
+      const tierReport = buildClinicalTierClassification({
+        medications,
+        evidenceSummary: ev,
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        confirmedAdverseReactions: duplicateAdrs,
+      });
+
+      const detailed = buildUnifiedDetailedSafetyFindings(tierReport);
+
+      // Strictly 1 FDA Boxed Warning card per drug in Detailed Safety Findings
+      expect(
+        detailed.cards.filter(
+          (c) => c.activeIngredient === 'fluoxetine' && c.evidenceType === 'FDA Labeling (Boxed Warning)'
+        ).length
+      ).toBe(1);
+      expect(
+        detailed.cards.filter(
+          (c) => c.activeIngredient === 'bupropion' && c.evidenceType === 'FDA Labeling (Boxed Warning)'
+        ).length
+      ).toBe(1);
+      // Strictly 1 confirmed ADR card for Fluoxetine
+      expect(
+        detailed.cards.filter(
+          (c) => c.activeIngredient === 'fluoxetine' && c.evidenceType === 'Confirmed Prior Adverse Reaction History'
+        ).length
+      ).toBe(1);
+
+      // Exact count parity still holds across Evidence Classification and Detailed Safety Findings
+      expect(detailed.tierCounts).toEqual(tierReport.tierCounts);
+      expect(detailed.cards.length).toBe(detailed.totalFlaggedFindings);
+
+      // Detailed Safety Findings groups strictly ONE top-level card per flagged medication (zero repeated drugs)
+      expect(detailed.medicationGroups.length).toBe(2);
+      expect(new Set(detailed.medicationGroups.map((g) => g.activeIngredient)).size).toBe(
+        detailed.medicationGroups.length
+      );
+      expect(
+        detailed.medicationGroups.reduce((sum, g) => sum + g.findings.length, 0)
+      ).toBe(detailed.totalFlaggedFindings);
+    });
+
+    it('strips duplicated Highlights boxed warning suffix from live openFDA SPL text (e.g., Escitalopram / Warfarin)', () => {
+      const rawDuplicatedWarfarin =
+        'WARNING: BLEEDING RISK Warfarin sodium can cause major or fatal bleeding (see Warnings and Precautions [ 5.1 ]). Perform regular monitoring of INR in all treated patients. WARNING: BLEEDING RISK See full prescribing information for complete boxed warning. Warfarin sodium can cause major or fatal bleeding ( 5.1 ) Perform regular monitoring of INR.';
+
+      const ev = buildClinicalEvidenceSummary({
+        medications: [{ name: 'Warfarin (Coumadin)', genericName: 'warfarin', dosage: '5 mg' }],
+        resolvedGenes: {},
+        hasUploadedGeneticData: false,
+        detectedInteractions: [],
+        fdaLabelWarningsByMedication: {
+          warfarin: rawDuplicatedWarfarin,
+        },
+      });
+
+      const boxed = ev.fdaLabelingWarnings.filter((w) => w.warningType === 'FDA Boxed Warning');
+      expect(boxed.length).toBe(1);
+      expect(boxed[0].summary).toContain('Warfarin sodium can cause major or fatal bleeding');
+      expect(boxed[0].summary).not.toContain('See full prescribing information for complete boxed warning');
+    });
   });
 });

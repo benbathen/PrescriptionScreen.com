@@ -1579,10 +1579,10 @@ export class App implements OnInit {
             ? 'Flagged Safety Finding'
             : 'Flagged Safety Findings';
 
-    const previewLockedTiers = unified.cards.slice(0, 3).map((card) => ({
-      id: card.id,
-      tier: card.tier,
-      tierShortLabel: card.tierShortLabel,
+    const previewLockedTiers = unified.medicationGroups.slice(0, 3).map((group) => ({
+      id: group.id,
+      tier: group.highestTier,
+      tierShortLabel: group.tierShortLabel,
     }));
 
     const signature = [

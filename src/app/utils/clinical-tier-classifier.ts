@@ -345,10 +345,18 @@ export function buildClinicalTierClassification(
   const resolvedGenes = input.resolvedGenes ?? {};
   const hasDna = Boolean(input.hasUploadedGeneticData);
 
-  // Use explicitly confirmed ADRs from input or evidenceSummary (unconfirmed items are excluded)
-  const confirmedAdrs: ConfirmedAdverseReactionRecord[] = (
-    input.confirmedAdverseReactions ?? ev.confirmedAdverseReactions ?? []
-  ).filter((adr) => Boolean(adr && adr.confirmed === true && adr.drugName?.trim()));
+  // Use explicitly confirmed ADRs from input or evidenceSummary (unconfirmed items excluded, duplicates merged)
+  const confirmedAdrs: ConfirmedAdverseReactionRecord[] = [];
+  const seenAdrKeys = new Set<string>();
+  for (const adr of input.confirmedAdverseReactions ?? ev.confirmedAdverseReactions ?? []) {
+    if (!adr || adr.confirmed !== true || !adr.drugName?.trim()) continue;
+    const drugKey = normalizeDrugGenericKey(adr.genericName || adr.drugName) || adr.drugName.toLowerCase().trim();
+    const rxKey = (adr.reaction || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const dedupKey = `${drugKey}|${rxKey}|${adr.severity}`;
+    if (seenAdrKeys.has(dedupKey)) continue;
+    seenAdrKeys.add(dedupKey);
+    confirmedAdrs.push(adr);
+  }
 
   // Deduplicate medications by normalized generic key
   const uniqueMeds: Array<{ med: ClinicalEvidenceMedicationInput; genericKey: string }> = [];
@@ -823,11 +831,31 @@ export function buildClinicalTierClassification(
       });
     }
 
+    // Defensive per-medication deduplication before sorting & counting (guarantees zero duplicate cards in Dashboard & PDF)
+    const dedupedFindings: ExplainableClinicalFinding[] = [];
+    const seenFindingKeys = new Set<string>();
+    for (const f of findings) {
+      const normalizedText = f.exactFinding
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      const dedupKey =
+        f.evidenceType === 'FDA Labeling (Boxed Warning)'
+          ? `${f.tier}|FDA Labeling (Boxed Warning)`
+          : f.evidenceType === 'Statistical Pharmacovigilance Surveillance (FAERS)'
+            ? `${f.tier}|FAERS`
+            : `${f.tier}|${f.evidenceType}|${normalizedText}`;
+      if (seenFindingKeys.has(dedupKey)) continue;
+      seenFindingKeys.add(dedupKey);
+      dedupedFindings.push(f);
+    }
+
     // Sort findings strictly RED > HIGH_PRIORITY_ALERT > ORANGE > YELLOW > GRAY > GREEN
-    findings.sort((a, b) => TIER_PRIORITY_ORDER[b.tier] - TIER_PRIORITY_ORDER[a.tier]);
+    dedupedFindings.sort((a, b) => TIER_PRIORITY_ORDER[b.tier] - TIER_PRIORITY_ORDER[a.tier]);
 
     const coexisting = emptyTierCounts();
-    for (const f of findings) {
+    for (const f of dedupedFindings) {
       coexisting[f.tier] += 1;
       globalTierCounts[f.tier] += 1;
       allFindings.push(f);
@@ -861,7 +889,7 @@ export function buildClinicalTierClassification(
       contributingAlertFactors,
       confirmedAdverseReactions: matchedAdrs.map((m) => m.record),
       independentResearchCitations: uniqueCitations,
-      findings,
+      findings: dedupedFindings,
       coexistingTierCounts: coexisting,
       notAGuaranteeOfSafetyNotice:
         highestTier === 'GREEN'
@@ -913,8 +941,28 @@ export interface UnifiedDetailedSafetyFindingCard {
   coexistingMedicationFindingCount: number;
 }
 
+export interface UnifiedMedicationSafetyCard {
+  id: string;
+  drugName: string;
+  activeIngredient: string;
+  highestTier: ClinicalEvidenceTier;
+  tierLabel: string;
+  tierShortLabel: string;
+  safetyClassification: MedicationSafetyClassification;
+  isContraindicated: boolean;
+  isHighPrioritySafetyAlert: boolean;
+  coexistingTierCounts: Record<ClinicalEvidenceTier, number>;
+  contributingAlertFactors: string[];
+  findings: UnifiedDetailedSafetyFindingCard[];
+  clinicianQuestions: string[];
+  independentResearchCitations: ClinicalResearchCitation[];
+}
+
 export interface UnifiedDetailedSafetyFindingsView {
+  /** Flat canonical list of all flagged findings (strictly ordered by tier) */
   cards: UnifiedDetailedSafetyFindingCard[];
+  /** Consolidated 1-card-per-flagged-medication view for Detailed Safety Findings (zero repeated medication cards) */
+  medicationGroups: UnifiedMedicationSafetyCard[];
   greenControlMedications: MedicationTierSummary[];
   tierCounts: Record<ClinicalEvidenceTier, number>;
   medicationTierCounts: Record<ClinicalEvidenceTier, number>;
@@ -931,9 +979,10 @@ export interface UnifiedDetailedSafetyFindingsView {
  * Derives the Detailed Safety Findings cards and summary counts directly from the
  * canonical 6-tier ClinicalTierClassificationReport so that:
  *   1. Evidence-Based Medication Safety Classification,
- *   2. Detailed Safety Findings, and
+ *   2. Detailed Safety Findings (grouped cleanly 1 card per flagged medication), and
  *   3. The Physician Discussion Packet PDF
- * share identical counts, severity tiers, badges, and underlying evidence with zero drift.
+ * share identical counts, severity tiers, badges, and underlying evidence with zero drift
+ * and zero repeated medication cards.
  */
 export function buildUnifiedDetailedSafetyFindings(
   report: ClinicalTierClassificationReport
@@ -944,12 +993,32 @@ export function buildUnifiedDetailedSafetyFindings(
   }
 
   const cards: UnifiedDetailedSafetyFindingCard[] = [];
+  const medicationGroups: UnifiedMedicationSafetyCard[] = [];
+
   for (const med of report.medications) {
+    const medCards: UnifiedDetailedSafetyFindingCard[] = [];
+    const seenQuestions = new Set<string>();
+    const dedupedQuestions: string[] = [];
+    const combinedCitations: ClinicalResearchCitation[] = [
+      ...(med.independentResearchCitations ?? []),
+    ];
+
     for (const f of med.findings) {
       if (f.tier === 'GREEN') continue;
 
       const findingCitations = f.independentResearchCitations ?? [];
-      cards.push({
+      if (findingCitations.length > 0) {
+        combinedCitations.push(...findingCitations);
+      }
+
+      for (const q of f.clinicianQuestions || []) {
+        const key = q.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (!key || seenQuestions.has(key)) continue;
+        seenQuestions.add(key);
+        dedupedQuestions.push(q);
+      }
+
+      const card: UnifiedDetailedSafetyFindingCard = {
         id: f.id,
         tier: f.tier,
         tierLabel: f.tierLabel,
@@ -971,6 +1040,32 @@ export function buildUnifiedDetailedSafetyFindings(
         isHighPrioritySafetyAlert: f.tier === 'HIGH_PRIORITY_ALERT',
         medicationHighestTier: med.highestTier,
         coexistingMedicationFindingCount: med.findings.length,
+      };
+      cards.push(card);
+      medCards.push(card);
+    }
+
+    if (medCards.length > 0) {
+      medCards.sort((a, b) => TIER_PRIORITY_ORDER[b.tier] - TIER_PRIORITY_ORDER[a.tier]);
+      const slug = (med.activeIngredient || med.drugName)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      medicationGroups.push({
+        id: `med-group-${slug || medicationGroups.length}`,
+        drugName: med.drugName,
+        activeIngredient: med.activeIngredient,
+        highestTier: med.highestTier,
+        tierLabel: med.tierLabel,
+        tierShortLabel: med.tierShortLabel,
+        safetyClassification: med.safetyClassification,
+        isContraindicated: med.isContraindicated,
+        isHighPrioritySafetyAlert: med.isHighPrioritySafetyAlert,
+        coexistingTierCounts: { ...med.coexistingTierCounts },
+        contributingAlertFactors: Array.from(new Set(med.contributingAlertFactors || [])),
+        findings: medCards,
+        clinicianQuestions: dedupedQuestions,
+        independentResearchCitations: dedupeResearchCitations(combinedCitations),
       });
     }
   }
@@ -988,6 +1083,13 @@ export function buildUnifiedDetailedSafetyFindings(
     return a.drugName.localeCompare(b.drugName);
   });
 
+  // Strictly order medication groups RED > HIGH_PRIORITY_ALERT > ORANGE > YELLOW > GRAY
+  medicationGroups.sort((a, b) => {
+    const tierDiff = TIER_PRIORITY_ORDER[b.highestTier] - TIER_PRIORITY_ORDER[a.highestTier];
+    if (tierDiff !== 0) return tierDiff;
+    return a.drugName.localeCompare(b.drugName);
+  });
+
   const greenControlMedications = report.medications.filter((m) => m.highestTier === 'GREEN');
   const tc = report.tierCounts;
   const totalFlaggedFindings =
@@ -996,6 +1098,7 @@ export function buildUnifiedDetailedSafetyFindings(
 
   return {
     cards,
+    medicationGroups,
     greenControlMedications,
     tierCounts: { ...tc },
     medicationTierCounts: { ...report.medicationTierCounts },

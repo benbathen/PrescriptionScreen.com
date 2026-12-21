@@ -256,6 +256,27 @@ function buildMooreBenchmarkDisclosure(benchmark: PublishedBenchmark): FaersStat
   };
 }
 
+/**
+ * openFDA SPL `boxed_warning` arrays frequently concatenate BOTH the full
+ * Boxed Warning AND the Highlights of Prescribing Information ("WARNING: ...
+ * See full prescribing information for complete boxed warning. ...") back-to-back,
+ * repeating the exact same warning paragraph twice. Strip the redundant Highlights
+ * block when substantial full boxed-warning text already precedes it.
+ */
+export function cleanOpenFdaBoxedWarningText(raw: string): string {
+  const normalized = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+
+  const highlightsIdx = normalized.search(
+    /\bWARNING\s*:[^.]{0,160}See full prescribing information for complete boxed warning\.?/i
+  );
+  if (highlightsIdx > 80) {
+    return normalized.slice(0, highlightsIdx).replace(/\s*[•·\-–—]+\s*$/, '').trim();
+  }
+
+  return normalized;
+}
+
 export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): ClinicalEvidenceSummary {
   const establishedDrugInteractions: EstablishedDdiEvidenceItem[] = [];
   const actionablePharmacogenomicGuidance: ActionablePgxEvidenceItem[] = [];
@@ -370,27 +391,37 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
       }
     }
 
-    // Category 3: Official FDA Labeling Warnings (strictly separated by regulatory warning class)
+    // Category 3: Official FDA Labeling Warnings (strictly separated by regulatory warning class, deduplicated per medication)
     const catalogDrug = PAN_PHARMACOPEIA_DRUGS[genericKey];
     const openFdaWarning =
       input.fdaLabelWarningsByMedication?.[genericKey] ??
       input.fdaLabelWarningsByMedication?.[displayName.toLowerCase()];
-    const boxedWarningText = openFdaWarning || med.boxedWarningSummary || catalogDrug?.boxedWarningSummary;
+    const seenFdaWarningKeysForMed = new Set<string>();
+    const pushUniqueFdaWarning = (item: FdaLabelWarningEvidenceItem) => {
+      const normalizedSection = (item.sectionReference || '')
+        .toLowerCase()
+        .replace(/\s+/g, ' ')
+        .trim();
+      const normalizedSummary = item.summary
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .slice(0, 120);
+      // Enforce at most ONE FDA Boxed Warning per medication (prevents duplicating live SPL vs catalog summary)
+      const dedupKey =
+        item.warningType === 'FDA Boxed Warning'
+          ? `${genericKey}|FDA Boxed Warning`
+          : `${genericKey}|${item.warningType}|${normalizedSection || normalizedSummary}`;
+      if (seenFdaWarningKeysForMed.has(dedupKey)) return;
+      seenFdaWarningKeysForMed.add(dedupKey);
+      fdaLabelingWarnings.push(item);
+    };
 
-    if (boxedWarningText && boxedWarningText.trim().length > 0) {
-      fdaLabelingWarnings.push({
-        medicationName: displayName,
-        genericKey,
-        warningType: 'FDA Boxed Warning',
-        summary: boxedWarningText.trim(),
-        sourceCitation: catalogDrug?.authoritativeLabelSource
-          ? `${catalogDrug.authoritativeLabelSource}${catalogDrug.labelRevision ? ` (${catalogDrug.labelRevision})` : ''}`
-          : `FDA Prescribing Information (Structured Product Labeling) for ${displayName}`,
-        sectionReference: 'Boxed Warning',
-        labelRevision: catalogDrug?.labelRevision,
-      });
-    }
+    const hasStructuredBoxedWarning = Boolean(
+      catalogDrug?.fdaLabelWarnings?.some((w) => w.category === 'boxed_warning')
+    );
 
+    // Prefer structured curated FDA label warnings (with exact sectionReference & revision) first
     if (catalogDrug?.fdaLabelWarnings && catalogDrug.fdaLabelWarnings.length > 0) {
       for (const structuredWarn of catalogDrug.fdaLabelWarnings) {
         const mappedWarningType: FdaWarningDisplayType =
@@ -406,7 +437,7 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
                     ? 'FDA Drug Safety Communication'
                     : 'FDA Warning & Precaution';
 
-        fdaLabelingWarnings.push({
+        pushUniqueFdaWarning({
           medicationName: displayName,
           genericKey,
           warningType: mappedWarningType,
@@ -416,6 +447,23 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
           labelRevision: structuredWarn.labelRevision,
         });
       }
+    }
+
+    // Only append fallback/live openFDA Boxed Warning when no structured Boxed Warning was already emitted
+    const rawBoxedWarningText = openFdaWarning || med.boxedWarningSummary || catalogDrug?.boxedWarningSummary;
+    const boxedWarningText = rawBoxedWarningText ? cleanOpenFdaBoxedWarningText(rawBoxedWarningText) : '';
+    if (!hasStructuredBoxedWarning && boxedWarningText.length > 0) {
+      pushUniqueFdaWarning({
+        medicationName: displayName,
+        genericKey,
+        warningType: 'FDA Boxed Warning',
+        summary: boxedWarningText,
+        sourceCitation: catalogDrug?.authoritativeLabelSource
+          ? `${catalogDrug.authoritativeLabelSource}${catalogDrug.labelRevision ? ` (${catalogDrug.labelRevision})` : ''}`
+          : `FDA Prescribing Information (Structured Product Labeling) for ${displayName}`,
+        sectionReference: 'Boxed Warning',
+        labelRevision: catalogDrug?.labelRevision,
+      });
     }
 
     // Category 4: Statistical Pharmacovigilance Signals (FAERS PRR/ROR)
@@ -571,10 +619,28 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
     });
   }
 
-  // Only explicitly confirmed adverse reactions enter deterministic screening
-  const confirmedAdverseReactions = (input.confirmedAdverseReactions || []).filter(
-    (adr) => Boolean(adr && adr.confirmed === true && adr.drugName?.trim() && adr.reaction?.trim())
-  );
+  // Deduplicate unknown/insufficient items by reasonType + medication + gene
+  const dedupedUnknownInfo: UnknownInformationEvidenceItem[] = [];
+  const seenUnknownKeys = new Set<string>();
+  for (const item of unknownOrInsufficientInformation) {
+    const key = `${item.reasonType}|${item.medicationName.toLowerCase().trim()}|${(item.gene || '').toUpperCase().trim()}`;
+    if (seenUnknownKeys.has(key)) continue;
+    seenUnknownKeys.add(key);
+    dedupedUnknownInfo.push(item);
+  }
+
+  // Only explicitly confirmed adverse reactions enter deterministic screening (deduplicated by drug + reaction + severity)
+  const confirmedAdverseReactions: ConfirmedAdverseReactionRecord[] = [];
+  const seenAdrKeys = new Set<string>();
+  for (const adr of input.confirmedAdverseReactions || []) {
+    if (!adr || adr.confirmed !== true || !adr.drugName?.trim() || !adr.reaction?.trim()) continue;
+    const drugKey = normalizeDrugGenericKey(adr.genericName || adr.drugName) || adr.drugName.toLowerCase().trim();
+    const rxKey = adr.reaction.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const dedupKey = `${drugKey}|${rxKey}|${adr.severity}`;
+    if (seenAdrKeys.has(dedupKey)) continue;
+    seenAdrKeys.add(dedupKey);
+    confirmedAdverseReactions.push(adr);
+  }
 
   return {
     establishedDrugInteractions,
@@ -583,7 +649,7 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
     confirmedAdverseReactions,
     fdaLabelingWarnings,
     statisticalPharmacovigilanceSignals,
-    unknownOrInsufficientInformation,
+    unknownOrInsufficientInformation: dedupedUnknownInfo,
     counts: {
       establishedDdiContraindications: establishedDrugInteractions.filter(
         (d) => d.classification === 'contraindication'
@@ -596,7 +662,7 @@ export function buildClinicalEvidenceSummary(input: ClinicalEvidenceInput): Clin
       confirmedSeriousAdrs: confirmedAdverseReactions.filter((adr) => adr.severity === 'serious').length,
       fdaLabelingWarnings: fdaLabelingWarnings.length,
       statisticalSignals: statisticalPharmacovigilanceSignals.length,
-      unknownOrInsufficient: unknownOrInsufficientInformation.length,
+      unknownOrInsufficient: dedupedUnknownInfo.length,
     },
     clinicalReviewNotice:
       'Evidence categories are strictly separated to distinguish formal contraindications, high-priority patient-specific safety alerts, established drug-drug interactions, actionable CPIC/FDA pharmacogenomic guidance, confirmed prior adverse reaction histories, official FDA labeling warnings, statistical FAERS reporting signals, and untested/conflicting data. Statistical FAERS reporting ratios alone never establish a clinical contraindication or individual risk probability. Review all findings with a licensed physician or clinical pharmacist before modifying any medication.',
