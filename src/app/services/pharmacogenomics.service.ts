@@ -1334,6 +1334,8 @@ export class PharmacogenomicsAdvisor {
     this.openFdaLabels.set({});
     this.pharmGkbAnnotations.set({});
     this.liveFaersPrrMap.set({});
+    this.queriedDrugTerms.clear();
+    this.inFlightDrugQueries.clear();
     this.customEnzymeMetabolism.set({});
     this.databaseLiveStatus.update((s) => ({
       ...s,
@@ -3782,11 +3784,27 @@ export class PharmacogenomicsAdvisor {
   /**
    * Query live openFDA and PharmGKB databases for active medications and reported genes
    */
+  private readonly queriedDrugTerms = new Set<string>();
+  private readonly inFlightDrugQueries = new Set<string>();
+
   async queryLiveDatabasesForPatientProfile(forceRefresh = false): Promise<void> {
     if (!isPlatformBrowser(this.platformId)) return;
 
     const meds = this.currentMedications();
     if (meds.length === 0) {
+      this.isQueryingDatabases.set(false);
+      return;
+    }
+
+    const medsToQuery = meds.filter((med) => {
+      const term = (med.genericName || med.name).trim().toLowerCase();
+      if (!term) return false;
+      if (this.inFlightDrugQueries.has(term)) return false;
+      if (!forceRefresh && this.queriedDrugTerms.has(term)) return false;
+      return true;
+    });
+
+    if (medsToQuery.length === 0) {
       this.isQueryingDatabases.set(false);
       return;
     }
@@ -3799,102 +3817,121 @@ export class PharmacogenomicsAdvisor {
     let fdaReactionFailed = 0;
 
     try {
-      for (const med of meds) {
+      for (const med of medsToQuery) {
         const term = (med.genericName || med.name).trim();
         if (!term) continue;
         const lowerTerm = term.toLowerCase();
         const lowerName = med.name.toLowerCase();
         const lowerGeneric = (med.genericName || '').toLowerCase();
 
-        // 1. openFDA FAERS Reactions
+        if (this.inFlightDrugQueries.has(lowerTerm)) continue;
+        this.inFlightDrugQueries.add(lowerTerm);
+        let drugCompletedWithoutRateLimit = true;
+
         try {
-          const reactionUrl = getApiUrl(`/api/openfda/reactions?drug=${encodeURIComponent(term)}${refreshSuffix}`);
-          const res = await fetch(reactionUrl);
-          if (res.ok) {
-            const report: OpenFdaReport = await res.json();
-            fdaReactionSucceeded++;
-            this.openFdaReports.update((curr) => {
-              const next = { ...curr, [lowerTerm]: report };
-              if (lowerName) next[lowerName] = report;
-              if (lowerGeneric) next[lowerGeneric] = report;
-              return next;
-            });
-          } else {
+          // 1. openFDA FAERS Reactions
+          try {
+            const reactionUrl = getApiUrl(`/api/openfda/reactions?drug=${encodeURIComponent(term)}${refreshSuffix}`);
+            const res = await fetch(reactionUrl);
+            if (res.ok) {
+              const report: OpenFdaReport = await res.json();
+              fdaReactionSucceeded++;
+              this.openFdaReports.update((curr) => {
+                const next = { ...curr, [lowerTerm]: report };
+                if (lowerName) next[lowerName] = report;
+                if (lowerGeneric) next[lowerGeneric] = report;
+                return next;
+              });
+            } else {
+              if (res.status === 429) drugCompletedWithoutRateLimit = false;
+              fdaReactionFailed++;
+            }
+          } catch (e) {
             fdaReactionFailed++;
+            console.warn(`openFDA reactions query note for ${term}:`, e);
           }
-        } catch (e) {
-          fdaReactionFailed++;
-          console.warn(`openFDA reactions query note for ${term}:`, e);
-        }
 
-        // 2. openFDA Drug Labeling (Boxed Warnings, Contraindications, Drug Interactions)
-        try {
-          const labelUrl = getApiUrl(`/api/openfda/label?drug=${encodeURIComponent(term)}${refreshSuffix}`);
-          const res = await fetch(labelUrl);
-          if (res.ok) {
-            const label: OpenFdaLabel = await res.json();
-            this.openFdaLabels.update((curr) => {
-              const next = { ...curr, [lowerTerm]: label };
-              if (lowerName) next[lowerName] = label;
-              if (lowerGeneric) next[lowerGeneric] = label;
-              return next;
-            });
+          // 2. openFDA Drug Labeling (Boxed Warnings, Contraindications, Drug Interactions)
+          try {
+            const labelUrl = getApiUrl(`/api/openfda/label?drug=${encodeURIComponent(term)}${refreshSuffix}`);
+            const res = await fetch(labelUrl);
+            if (res.ok) {
+              const label: OpenFdaLabel = await res.json();
+              this.openFdaLabels.update((curr) => {
+                const next = { ...curr, [lowerTerm]: label };
+                if (lowerName) next[lowerName] = label;
+                if (lowerGeneric) next[lowerGeneric] = label;
+                return next;
+              });
+            } else if (res.status === 429) {
+              drugCompletedWithoutRateLimit = false;
+            }
+          } catch (e) {
+            console.warn(`openFDA label query note for ${term}:`, e);
           }
-        } catch (e) {
-          console.warn(`openFDA label query note for ${term}:`, e);
-        }
 
-        // 3. PharmGKB Curated Annotations
-        try {
-          const pgxUrl = getApiUrl(`/api/pharmgkb/clinical?drug=${encodeURIComponent(term)}${refreshSuffix}`);
-          const res = await fetch(pgxUrl);
-          if (res.ok) {
-            const data = await res.json();
-            if (data && Array.isArray(data.annotations)) {
-              this.pharmGkbAnnotations.update((curr) => {
-                const next = { ...curr, [lowerTerm]: data.annotations };
-                if (lowerName) next[lowerName] = data.annotations;
-                if (lowerGeneric) next[lowerGeneric] = data.annotations;
+          // 3. PharmGKB Curated Annotations
+          try {
+            const pgxUrl = getApiUrl(`/api/pharmgkb/clinical?drug=${encodeURIComponent(term)}${refreshSuffix}`);
+            const res = await fetch(pgxUrl);
+            if (res.ok) {
+              const data = await res.json();
+              if (data && Array.isArray(data.annotations)) {
+                this.pharmGkbAnnotations.update((curr) => {
+                  const next = { ...curr, [lowerTerm]: data.annotations };
+                  if (lowerName) next[lowerName] = data.annotations;
+                  if (lowerGeneric) next[lowerGeneric] = data.annotations;
+                  return next;
+                });
+              }
+            } else if (res.status === 429) {
+              drugCompletedWithoutRateLimit = false;
+            }
+          } catch (e) {
+            console.warn(`PharmGKB clinical annotations query note for ${term}:`, e);
+          }
+
+          // 4. Live exploratory openFDA FAERS disproportionality query (medication name only — ZERO patient genetic data transmitted)
+          try {
+            const livePrr = await this.prr.fetchLiveFaersPrr(term, forceRefresh);
+            if (livePrr) {
+              this.liveFaersPrrMap.update((curr) => {
+                const next = { ...curr, [lowerTerm]: livePrr };
+                if (lowerName) next[lowerName] = livePrr;
+                if (lowerGeneric) next[lowerGeneric] = livePrr;
                 return next;
               });
             }
+          } catch (e) {
+            console.warn(`Live FAERS PRR query note for ${term}:`, e);
           }
-        } catch (e) {
-          console.warn(`PharmGKB clinical annotations query note for ${term}:`, e);
-        }
 
-        // 4. Live exploratory openFDA FAERS disproportionality query (medication name only — ZERO patient genetic data transmitted)
-        try {
-          const livePrr = await this.prr.fetchLiveFaersPrr(term, forceRefresh);
-          if (livePrr) {
-            this.liveFaersPrrMap.update((curr) => {
-              const next = { ...curr, [lowerTerm]: livePrr };
-              if (lowerName) next[lowerName] = livePrr;
-              if (lowerGeneric) next[lowerGeneric] = livePrr;
-              return next;
-            });
-          }
-        } catch (e) {
-          console.warn(`Live FAERS PRR query note for ${term}:`, e);
-        }
-
-        // 5. Live ClinPGx (https://api.clinpgx.org/swagger/) CPIC & DPWG Guidelines
-        try {
-          const clinPgxUrl = getApiUrl(`/api/clinpgx/guidelines?drug=${encodeURIComponent(term)}${refreshSuffix}`);
-          const res = await fetch(clinPgxUrl);
-          if (res.ok) {
-            const data = await res.json();
-            if (data && Array.isArray(data.guidelines) && data.guidelines.length > 0) {
-              this.clinPgxGuidelines.update((curr) => {
-                const next = { ...curr, [lowerTerm]: data.guidelines };
-                if (lowerName) next[lowerName] = data.guidelines;
-                if (lowerGeneric) next[lowerGeneric] = data.guidelines;
-                return next;
-              });
+          // 5. Live ClinPGx (https://api.clinpgx.org/swagger/) CPIC & DPWG Guidelines
+          try {
+            const clinPgxUrl = getApiUrl(`/api/clinpgx/guidelines?drug=${encodeURIComponent(term)}${refreshSuffix}`);
+            const res = await fetch(clinPgxUrl);
+            if (res.ok) {
+              const data = await res.json();
+              if (data && Array.isArray(data.guidelines) && data.guidelines.length > 0) {
+                this.clinPgxGuidelines.update((curr) => {
+                  const next = { ...curr, [lowerTerm]: data.guidelines };
+                  if (lowerName) next[lowerName] = data.guidelines;
+                  if (lowerGeneric) next[lowerGeneric] = data.guidelines;
+                  return next;
+                });
+              }
+            } else if (res.status === 429) {
+              drugCompletedWithoutRateLimit = false;
             }
+          } catch (e) {
+            console.warn(`ClinPGx guidelines query note for ${term}:`, e);
           }
-        } catch (e) {
-          console.warn(`ClinPGx guidelines query note for ${term}:`, e);
+
+          if (drugCompletedWithoutRateLimit) {
+            this.queriedDrugTerms.add(lowerTerm);
+          }
+        } finally {
+          this.inFlightDrugQueries.delete(lowerTerm);
         }
       }
 

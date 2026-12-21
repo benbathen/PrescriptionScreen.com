@@ -73,6 +73,37 @@ import {
   createCancellationToken,
   type ExtractionCancellationToken,
 } from './services/pdf-extractor.service';
+import {
+  LocalOcrService,
+  isSupportedLocalOcrImageFile,
+  resolveSupportedOcrMimeType,
+  LOCAL_OCR_ENGINE_LABEL,
+} from './services/local-ocr.service';
+
+export interface PendingOcrSourceFileSummary {
+  name: string;
+  size: number;
+  type: string;
+  usedLocalOcr: boolean;
+  ocrEngine?: string;
+  averageConfidence?: number;
+  totalPagesProcessed?: number;
+  warnings: string[];
+  textContent: string;
+}
+
+export interface PendingOcrVerificationState {
+  sourceFiles: PendingOcrSourceFileSummary[];
+  editableText: string;
+  parsedResult: ParsedPatientDocumentResult;
+  medications: UserConfirmedMedication[];
+  selectedMedIndices: boolean[];
+  selectedVariantIndices: boolean[];
+  warnings: string[];
+  averageConfidence: number;
+  totalPagesProcessed: number;
+  ocrEngine: string;
+}
 
 export type TabView =
   | 'adjustments'
@@ -145,6 +176,7 @@ export class App implements OnInit {
   readonly formsIntake = inject(GoogleFormsIntake);
   readonly prrService = inject(PrrCalculatorService);
   readonly pdfExtractor = inject(PdfExtractorService);
+  readonly localOcr = inject(LocalOcrService);
   readonly dis = inject(DrugInteractionService);
   readonly pv = inject(PharmacovigilanceService);
   readonly pdfExport = inject(PdfExportService);
@@ -398,17 +430,52 @@ export class App implements OnInit {
   readonly showCustomDnaModal = signal<boolean>(false);
   readonly showLoadRecordsModal = signal<boolean>(false);
 
-  // Multi-PDF upload & parsing states
+  // Multi-PDF & Local Browser OCR upload & parsing states
   readonly stagedFiles = signal<
-    { file?: File; name: string; size: number; type: string; textContent?: string; pdfExtraction?: PdfExtractionResult }[]
+    {
+      file?: File;
+      name: string;
+      size: number;
+      type: string;
+      textContent?: string;
+      pdfExtraction?: PdfExtractionResult;
+      usedLocalOcr?: boolean;
+      ocrConfidence?: number;
+      ocrWarnings?: string[];
+    }[]
   >([]);
   readonly isDraggingOver = signal<boolean>(false);
   readonly isParsingDocuments = signal<boolean>(false);
-  readonly extractionProgress = signal<{ page: number; total: number; stage: string } | null>(null);
+  readonly extractionProgress = signal<{ page: number; total: number; stage: string; percent?: number } | null>(null);
   readonly pdfExtractionReviewNeeded = signal<{ fileName: string; unreadablePages: number[]; reasons: string[] }[]>([]);
   private currentExtractionToken: ExtractionCancellationToken | null = null;
   readonly parseError = signal<string | null>(null);
   readonly parsedResult = signal<ParsedPatientDocumentResult | null>(null);
+
+  // Mandatory Clinical Verification gate for Local Browser OCR results
+  readonly pendingOcrVerification = signal<PendingOcrVerificationState | null>(null);
+  readonly ocrVerificationConfirmed = signal<boolean>(false);
+  readonly modalOcrVerificationConfirmed = signal<boolean>(false);
+  readonly showOcrRawTextEditor = signal<boolean>(false);
+  readonly isReparsingOcrText = signal<boolean>(false);
+  readonly stagedHasOcrDocuments = computed(() =>
+    this.stagedFiles().some((f) => Boolean(f.usedLocalOcr || f.pdfExtraction?.ocrApplied))
+  );
+  readonly stagedOcrWarnings = computed(() =>
+    this.stagedFiles().flatMap((f) =>
+      (f.ocrWarnings ?? []).map((w) => `${f.name}: ${w}`)
+    )
+  );
+  readonly pendingOcrSelectedMedCount = computed(() => {
+    const state = this.pendingOcrVerification();
+    if (!state) return 0;
+    return state.selectedMedIndices.filter(Boolean).length;
+  });
+  readonly pendingOcrSelectedVariantCount = computed(() => {
+    const state = this.pendingOcrVerification();
+    if (!state) return 0;
+    return state.selectedVariantIndices.filter(Boolean).length;
+  });
   readonly activeSampleBundle = signal<'multi_pathway' | 'cardio' | 'oncology' | 'pain' | 'ssri' | null>(null);
   readonly lastAppliedOutcome = signal<{
     isDifferentPatient: boolean;
@@ -1984,7 +2051,6 @@ export class App implements OnInit {
     this.dis.syncWithPatientMedications(meds);
     this.pv.syncWithPatientMedications(meds);
     if (isPlatformBrowser(this.platformId)) {
-      this.pgx.queryLiveDatabasesForPatientProfile(true);
       this.pgx.runClinicalAnalysis();
     }
   }
@@ -2288,45 +2354,177 @@ export class App implements OnInit {
     this.showLoadRecordsModal.set(false);
   }
 
+  async cancelActiveUploadAndOcr() {
+    if (this.currentExtractionToken) {
+      this.currentExtractionToken.cancel();
+      this.currentExtractionToken = null;
+    }
+    await this.localOcr.cancelActiveJob();
+    this.isUploadingAndAppending.set(false);
+    this.isParsingDocuments.set(false);
+    this.extractionProgress.set(null);
+    this.uploadStatusMessage.set(
+      'Local document extraction & OCR cancelled. No files were transmitted externally.'
+    );
+  }
+
   async processAndAppendUploadedFiles(files: File[]) {
     if (!files || files.length === 0) return;
 
     this.isUploadingAndAppending.set(true);
     this.parseError.set(null);
-    this.uploadStatusMessage.set(`Reading ${files.length} document${files.length > 1 ? 's' : ''}...`);
+    this.uploadStatusMessage.set(`Reading ${files.length} document${files.length > 1 ? 's' : ''} locally in your browser...`);
+    const token = createCancellationToken();
+    this.currentExtractionToken = token;
 
     try {
-      const processedFiles: { name: string; type: string; textContent: string; size: number }[] = [];
-
+      const processedFiles: PendingOcrSourceFileSummary[] = [];
       const extractionWarnings: string[] = [];
+      let batchUsedLocalOcr = false;
+      const ocrConfidences: number[] = [];
+      let totalOcrPages = 0;
 
       for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        this.uploadStatusMessage.set(`Extracting [${file.name}] (${i + 1}/${files.length})...`);
-        let text = '';
+        if (token.isCancelled) {
+          this.uploadStatusMessage.set('Local extraction & OCR cancelled by user. No data was transmitted.');
+          return;
+        }
 
-        if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
-          const pdfRes = await this.pdfExtractor.extractPdf(file);
-          text = pdfRes.combinedText || '';
-          if (
-            pdfRes.status === 'failed' ||
-            pdfRes.status === 'corrupt' ||
-            pdfRes.status === 'password_protected' ||
-            pdfRes.status === 'needs_review'
-          ) {
-            extractionWarnings.push(
-              `${file.name}: ${
-                pdfRes.errorMessage ||
-                pdfRes.reviewReasons?.[0] ||
-                'Local browser text extraction was incomplete; please review or enter items manually.'
-              }`
-            );
+        const file = files[i];
+        this.uploadStatusMessage.set(`Reading [${file.name}] (${i + 1}/${files.length}) locally...`);
+        let text = '';
+        let fileUsedOcr = false;
+        let fileOcrConfidence: number | undefined;
+        let fileOcrPages = 0;
+        const fileWarnings: string[] = [];
+
+        const resolvedMime = resolveSupportedOcrMimeType(file);
+        const isPdf = resolvedMime === 'application/pdf';
+        const isSupportedImage = isSupportedLocalOcrImageFile(file);
+
+        if (isPdf) {
+          const pdfRes = await this.pdfExtractor.extractPdf(file, token, (page, total, stage) => {
+            this.uploadStatusMessage.set(`${file.name}: ${stage}`);
+            this.extractionProgress.set({
+              page,
+              total,
+              stage: `${file.name}: ${stage}`,
+              percent: total > 0 ? Math.round((page / total) * 100) : 25,
+            });
+          });
+
+          if (token.isCancelled || pdfRes.status === 'cancelled') {
+            this.uploadStatusMessage.set('Local extraction & OCR cancelled by user. No data was transmitted.');
+            return;
           }
-        } else if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|tiff?)$/i.test(file.name)) {
-          // Privacy-first: never automatically send image scans to external cloud OCR.
-          extractionWarnings.push(
-            `${file.name}: Image-only scans are kept locally and are not sent to external cloud OCR. Please upload a digital selectable-text PDF/CSV/TXT file or enter your medications and genetic results manually.`
-          );
+
+          text = pdfRes.combinedText || '';
+          const unreadablePages = pdfRes.unreadablePageNumbers ?? [];
+
+          if (
+            pdfRes.status === 'password_protected' ||
+            pdfRes.status === 'corrupt' ||
+            pdfRes.status === 'empty' ||
+            pdfRes.status === 'failed'
+          ) {
+            const msg = `${file.name}: ${
+              pdfRes.errorMessage ||
+              'Local browser PDF extraction failed; please unlock/verify the file or enter records manually.'
+            }`;
+            extractionWarnings.push(msg);
+            fileWarnings.push(msg);
+          } else if (unreadablePages.length > 0) {
+            // Automatically run self-hosted local Tesseract.js OCR on scanned / image-only PDF pages
+            this.uploadStatusMessage.set(
+              `Scanned PDF detected (${unreadablePages.length} page${unreadablePages.length === 1 ? '' : 's'}). Running local browser OCR on ${file.name}...`
+            );
+            const ocrRes = await this.localOcr.recognizeScannedPdf(file, {
+              pageNumbers: unreadablePages,
+              cancellationToken: token,
+              onProgress: (prog) => {
+                this.uploadStatusMessage.set(`${prog.fileName}: ${prog.message}`);
+                this.extractionProgress.set({
+                  page: prog.currentPage,
+                  total: prog.totalPages,
+                  stage: prog.message,
+                  percent: prog.overallPercent,
+                });
+              },
+            });
+
+            if (ocrRes.status === 'cancelled' || token.isCancelled) {
+              this.uploadStatusMessage.set('Local OCR cancelled by user. No files left your browser.');
+              return;
+            }
+
+            fileUsedOcr = true;
+            batchUsedLocalOcr = true;
+            fileOcrConfidence = ocrRes.averageConfidence;
+            fileOcrPages = ocrRes.totalPagesProcessed;
+            totalOcrPages += ocrRes.totalPagesProcessed;
+            if (ocrRes.totalPagesProcessed > 0) {
+              ocrConfidences.push(ocrRes.averageConfidence);
+            }
+
+            if (ocrRes.status === 'failed') {
+              const errMsg = ocrRes.errorMessage || `Local OCR failed for ${file.name}.`;
+              extractionWarnings.push(errMsg);
+              fileWarnings.push(errMsg);
+            } else {
+              if (ocrRes.combinedText) {
+                text = text ? `${text}\n\n${ocrRes.combinedText}` : ocrRes.combinedText;
+              }
+              for (const w of ocrRes.warnings) {
+                extractionWarnings.push(`${file.name}: ${w}`);
+                fileWarnings.push(w);
+              }
+            }
+          }
+        } else if (isSupportedImage) {
+          // Run self-hosted local Tesseract.js OCR on PNG, JPEG, or WebP images completely in-browser
+          this.uploadStatusMessage.set(`Running local browser OCR on image [${file.name}]...`);
+          const ocrRes = await this.localOcr.recognizeImageFile(file, {
+            cancellationToken: token,
+            onProgress: (prog) => {
+              this.uploadStatusMessage.set(`${prog.fileName}: ${prog.message}`);
+              this.extractionProgress.set({
+                page: prog.currentPage,
+                total: prog.totalPages,
+                stage: prog.message,
+                percent: prog.overallPercent,
+              });
+            },
+          });
+
+          if (ocrRes.status === 'cancelled' || token.isCancelled) {
+            this.uploadStatusMessage.set('Local OCR cancelled by user. No files left your browser.');
+            return;
+          }
+
+          fileUsedOcr = true;
+          batchUsedLocalOcr = true;
+          fileOcrConfidence = ocrRes.averageConfidence;
+          fileOcrPages = ocrRes.totalPagesProcessed;
+          totalOcrPages += ocrRes.totalPagesProcessed;
+          if (ocrRes.totalPagesProcessed > 0) {
+            ocrConfidences.push(ocrRes.averageConfidence);
+          }
+
+          if (ocrRes.status === 'failed') {
+            const errMsg = ocrRes.errorMessage || `Local OCR failed for ${file.name}.`;
+            extractionWarnings.push(errMsg);
+            fileWarnings.push(errMsg);
+          } else {
+            text = ocrRes.combinedText || '';
+            for (const w of ocrRes.warnings) {
+              extractionWarnings.push(`${file.name}: ${w}`);
+              fileWarnings.push(w);
+            }
+          }
+        } else if (file.type.startsWith('image/') || /\.(tiff?|bmp|heic|gif)$/i.test(file.name)) {
+          const unsupportedMsg = `${file.name}: Unsupported image format for local OCR. Supported formats: Scanned PDF, PNG, JPEG, and WebP.`;
+          extractionWarnings.push(unsupportedMsg);
+          fileWarnings.push(unsupportedMsg);
           text = '';
         } else {
           text = await this.readFileAsText(file);
@@ -2334,23 +2532,76 @@ export class App implements OnInit {
 
         processedFiles.push({
           name: file.name,
-          type: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
+          type: resolvedMime || file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
           textContent: text,
           size: file.size,
+          usedLocalOcr: fileUsedOcr,
+          ocrEngine: fileUsedOcr ? LOCAL_OCR_ENGINE_LABEL : undefined,
+          averageConfidence: fileOcrConfidence,
+          totalPagesProcessed: fileOcrPages,
+          warnings: fileWarnings,
         });
       }
 
-      if (extractionWarnings.length > 0) {
+      if (token.isCancelled) {
+        this.uploadStatusMessage.set('Local extraction & OCR cancelled by user.');
+        return;
+      }
+
+      if (extractionWarnings.length > 0 && !batchUsedLocalOcr) {
         this.parseError.set(`Document extraction notice: ${extractionWarnings.join(' | ')}`);
       }
 
-      this.uploadStatusMessage.set('Analyzing clinical records & DNA variants...');
-      const parsedResult = await this.pgx.parsePatientDocuments(processedFiles);
+      this.uploadStatusMessage.set('Analyzing clinical records & DNA variants locally...');
+      const parsedResult = await this.pgx.parsePatientDocuments(
+        processedFiles.map((f) => ({
+          name: f.name,
+          type: f.type,
+          textContent: f.textContent,
+          size: f.size,
+        }))
+      );
+
+      // MANDATORY CLINICAL VERIFICATION GATE:
+      // Any batch that used local OCR MUST be explicitly verified by the user before applying to clinical screening.
+      if (batchUsedLocalOcr) {
+        const extractedMeds: UserConfirmedMedication[] = (
+          parsedResult.currentMedications ?? parsedResult.medications ?? []
+        ).map((m) => ({ ...m }));
+        const extractedVariants = parsedResult.detectedVariants ?? parsedResult.genomicFindings ?? [];
+        const avgConfidence =
+          ocrConfidences.length > 0
+            ? Math.round(ocrConfidences.reduce((sum, v) => sum + v, 0) / ocrConfidences.length)
+            : 0;
+        const combinedEditableText = processedFiles
+          .map((f) => `=== ${f.name} ===\n${f.textContent || ''}`)
+          .join('\n\n')
+          .trim();
+
+        this.ocrVerificationConfirmed.set(false);
+        this.showOcrRawTextEditor.set(extractedMeds.length === 0 && extractedVariants.length === 0);
+        this.pendingOcrVerification.set({
+          sourceFiles: processedFiles,
+          editableText: combinedEditableText,
+          parsedResult,
+          medications: extractedMeds,
+          selectedMedIndices: extractedMeds.map(() => true),
+          selectedVariantIndices: extractedVariants.map(() => true),
+          warnings: extractionWarnings,
+          averageConfidence: avgConfidence,
+          totalPagesProcessed: totalOcrPages,
+          ocrEngine: LOCAL_OCR_ENGINE_LABEL,
+        });
+        this.uploadStatusMessage.set(
+          'Local browser OCR completed. Please verify the extracted medications and genetic findings before applying.'
+        );
+        return;
+      }
 
       const previous = this.patient();
       const isDiff = isDifferentPatient(previous, parsedResult.patientProfile.name, parsedResult.patientProfile.dateOfBirth);
 
-      // Apply & append: If same or similar patient, pharmacogenomics service preserves all previous records and merges new ones
+      // Apply & append for non-OCR digital selectable-text documents
       this.pgx.applyParsedPatientRecord(
         parsedResult,
         processedFiles.map((f) => ({ name: f.name, size: f.size, type: f.type }))
@@ -2374,18 +2625,169 @@ export class App implements OnInit {
       this.uploadStatusMessage.set(msg);
       this.uploadSuccessMsg.set(msg);
 
-      // Keep success message visible for 8 seconds
       setTimeout(() => {
         if (this.uploadStatusMessage() === msg) {
           this.uploadStatusMessage.set(null);
         }
       }, 8000);
     } catch (err: unknown) {
+      if (token.isCancelled) {
+        this.uploadStatusMessage.set('Local extraction & OCR cancelled by user.');
+        return;
+      }
       const errMsg = err instanceof Error ? err.message : String(err);
       this.parseError.set(`Upload error: ${errMsg}`);
     } finally {
+      if (this.currentExtractionToken === token) {
+        this.currentExtractionToken = null;
+      }
+      this.extractionProgress.set(null);
       this.isUploadingAndAppending.set(false);
     }
+  }
+
+  toggleOcrVerificationConfirmed(event: Event) {
+    const input = event.target as HTMLInputElement;
+    this.ocrVerificationConfirmed.set(Boolean(input.checked));
+  }
+
+  toggleModalOcrVerificationConfirmed(event: Event) {
+    const input = event.target as HTMLInputElement;
+    this.modalOcrVerificationConfirmed.set(Boolean(input.checked));
+  }
+
+  toggleOcrMedicationSelection(index: number) {
+    this.pendingOcrVerification.update((state) => {
+      if (!state) return null;
+      const next = [...state.selectedMedIndices];
+      next[index] = !next[index];
+      return { ...state, selectedMedIndices: next };
+    });
+  }
+
+  toggleOcrVariantSelection(index: number) {
+    this.pendingOcrVerification.update((state) => {
+      if (!state) return null;
+      const next = [...state.selectedVariantIndices];
+      next[index] = !next[index];
+      return { ...state, selectedVariantIndices: next };
+    });
+  }
+
+  updatePendingOcrMedicationField(
+    index: number,
+    field: 'name' | 'dose' | 'frequency',
+    event: Event
+  ) {
+    const value = (event.target as HTMLInputElement).value;
+    this.pendingOcrVerification.update((state) => {
+      if (!state) return null;
+      const meds = state.medications.map((m, i) =>
+        i === index
+          ? {
+              ...m,
+              [field]: value,
+              ...(field === 'name' ? { genericName: value } : {}),
+            }
+          : m
+      );
+      return { ...state, medications: meds };
+    });
+  }
+
+  updatePendingOcrEditableText(event: Event) {
+    const value = (event.target as HTMLTextAreaElement).value;
+    this.pendingOcrVerification.update((state) =>
+      state ? { ...state, editableText: value } : null
+    );
+  }
+
+  async reparsePendingOcrText() {
+    const state = this.pendingOcrVerification();
+    if (!state) return;
+    this.isReparsingOcrText.set(true);
+    try {
+      const reparsed = await this.pgx.parsePatientDocuments([
+        {
+          name: state.sourceFiles[0]?.name || 'Verified_OCR_Document.txt',
+          type: state.sourceFiles[0]?.type || 'text/plain',
+          textContent: state.editableText,
+          size: state.editableText.length,
+        },
+      ]);
+      const extractedMeds: UserConfirmedMedication[] = (
+        reparsed.currentMedications ?? reparsed.medications ?? []
+      ).map((m) => ({ ...m }));
+      const extractedVariants = reparsed.detectedVariants ?? reparsed.genomicFindings ?? [];
+
+      this.ocrVerificationConfirmed.set(false);
+      this.pendingOcrVerification.set({
+        ...state,
+        parsedResult: reparsed,
+        medications: extractedMeds,
+        selectedMedIndices: extractedMeds.map(() => true),
+        selectedVariantIndices: extractedVariants.map(() => true),
+      });
+    } finally {
+      this.isReparsingOcrText.set(false);
+    }
+  }
+
+  confirmAndApplyOcrVerification() {
+    const state = this.pendingOcrVerification();
+    if (!state || !this.ocrVerificationConfirmed()) return;
+
+    const verifiedMeds = state.medications
+      .filter((_, idx) => state.selectedMedIndices[idx])
+      .filter((m) => (m.name || '').trim().length > 0);
+    const allVariants =
+      state.parsedResult.detectedVariants ?? state.parsedResult.genomicFindings ?? [];
+    const verifiedVariants = allVariants.filter((_, idx) => state.selectedVariantIndices[idx]);
+
+    const verifiedParsed: ParsedPatientDocumentResult = {
+      ...state.parsedResult,
+      currentMedications: verifiedMeds,
+      medications: verifiedMeds,
+      detectedVariants: verifiedVariants,
+      genomicFindings: verifiedVariants,
+    };
+
+    const previous = this.patient();
+    const isDiff = isDifferentPatient(
+      previous,
+      verifiedParsed.patientProfile.name,
+      verifiedParsed.patientProfile.dateOfBirth
+    );
+
+    this.pgx.applyParsedPatientRecord(
+      verifiedParsed,
+      state.sourceFiles.map((f) => ({ name: f.name, size: f.size, type: f.type }))
+    );
+
+    this.syncPatientToAllServices();
+    const firstFile = state.sourceFiles[0];
+    this.analytics.trackDnaUploaded(firstFile?.name || firstFile?.type || 'local_ocr');
+
+    this.pendingOcrVerification.set(null);
+    this.ocrVerificationConfirmed.set(false);
+    this.showOcrRawTextEditor.set(false);
+
+    const activePt = this.patient();
+    const msg =
+      isDiff && previous
+        ? `Verified OCR records applied for ${activePt?.name || 'patient'} (${verifiedMeds.length} medication(s), ${verifiedVariants.length} genetic variant(s)).`
+        : `Verified local OCR records applied (${verifiedMeds.length} medication(s), ${verifiedVariants.length} genetic variant(s)). All processing stayed locally in your browser.`;
+    this.uploadStatusMessage.set(msg);
+    this.uploadSuccessMsg.set(msg);
+  }
+
+  discardPendingOcrVerification() {
+    this.pendingOcrVerification.set(null);
+    this.ocrVerificationConfirmed.set(false);
+    this.showOcrRawTextEditor.set(false);
+    this.uploadStatusMessage.set(
+      'Unverified OCR draft discarded. You can retry with a clearer scan or enter medications manually.'
+    );
   }
 
   async onFilesSelected(event: Event) {
@@ -2425,17 +2827,28 @@ export class App implements OnInit {
     this.parsedResult.set(null);
     this.lastAppliedOutcome.set(null);
     this.pdfExtractionReviewNeeded.set([]);
+    this.modalOcrVerificationConfirmed.set(false);
 
-    const newItems: { file?: File; name: string; size: number; type: string; textContent?: string; pdfExtraction?: PdfExtractionResult }[] = [];
+    const newItems: {
+      file?: File;
+      name: string;
+      size: number;
+      type: string;
+      textContent?: string;
+      pdfExtraction?: PdfExtractionResult;
+      usedLocalOcr?: boolean;
+      ocrConfidence?: number;
+      ocrWarnings?: string[];
+    }[] = [];
 
     const filesArray = Array.from(fileList);
     for (const file of filesArray) {
-      // Store file reference directly for local browser-side extraction; do not retain base64 copies
+      const resolvedMime = resolveSupportedOcrMimeType(file);
       newItems.push({
         file,
         name: file.name,
         size: file.size,
-        type: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
+        type: resolvedMime || file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
       });
     }
 
@@ -2456,6 +2869,7 @@ export class App implements OnInit {
     if (this.stagedFiles().length === 0) {
       this.parsedResult.set(null);
       this.pdfExtractionReviewNeeded.set([]);
+      this.modalOcrVerificationConfirmed.set(false);
     }
   }
 
@@ -2467,6 +2881,7 @@ export class App implements OnInit {
     this.activeSampleBundle.set(null);
     this.lastAppliedOutcome.set(null);
     this.pdfExtractionReviewNeeded.set([]);
+    this.modalOcrVerificationConfirmed.set(false);
   }
 
   cancelExtraction() {
@@ -2474,6 +2889,7 @@ export class App implements OnInit {
       this.currentExtractionToken.cancel();
       this.currentExtractionToken = null;
     }
+    void this.localOcr.cancelActiveJob();
     this.isParsingDocuments.set(false);
     this.extractionProgress.set(null);
   }
@@ -2485,52 +2901,143 @@ export class App implements OnInit {
   }
 
   async forceOcrOnDocument(fileName: string) {
-    // Privacy safeguard: external cloud OCR is disabled by default so patient documents never leave the browser.
-    this.isParsingDocuments.set(false);
-    this.extractionProgress.set(null);
-    this.parseError.set(
-      `External cloud OCR is disabled to protect your privacy (${fileName} was NOT uploaded). Please upload a digital selectable-text PDF, CSV, or TXT export from your portal, or enter your medications and genetic results manually.`
-    );
+    const stagedList = this.stagedFiles();
+    const targetIdx = stagedList.findIndex((f) => f.name === fileName);
+    const targetItem = targetIdx >= 0 ? stagedList[targetIdx] : null;
+
+    if (!targetItem || !targetItem.file) {
+      this.parseError.set(
+        `Cannot run local OCR on "${fileName}": original file handle is unavailable. Please re-select the PDF or image file.`
+      );
+      return;
+    }
+
+    const token = createCancellationToken();
+    this.currentExtractionToken = token;
+    this.isParsingDocuments.set(true);
+    this.parseError.set(null);
+    this.modalOcrVerificationConfirmed.set(false);
+
+    try {
+      const ocrRes = await this.localOcr.recognizeFile(targetItem.file, {
+        cancellationToken: token,
+        onProgress: (prog) => {
+          this.extractionProgress.set({
+            page: prog.currentPage,
+            total: prog.totalPages,
+            stage: `${prog.fileName}: ${prog.message}`,
+            percent: prog.overallPercent,
+          });
+        },
+      });
+
+      if (ocrRes.status === 'cancelled' || token.isCancelled) {
+        this.parseError.set('Local browser OCR was cancelled. No document was transmitted externally.');
+        return;
+      }
+
+      if (ocrRes.status === 'failed') {
+        this.parseError.set(
+          ocrRes.errorMessage || `Local browser OCR failed for "${fileName}".`
+        );
+        return;
+      }
+
+      this.stagedFiles.update((list) =>
+        list.map((item, idx) =>
+          idx === targetIdx
+            ? {
+                ...item,
+                textContent: ocrRes.combinedText,
+                usedLocalOcr: true,
+                ocrConfidence: ocrRes.averageConfidence,
+                ocrWarnings: ocrRes.warnings,
+                pdfExtraction: item.pdfExtraction
+                  ? { ...item.pdfExtraction, ocrApplied: true, combinedText: ocrRes.combinedText }
+                  : undefined,
+              }
+            : item
+        )
+      );
+
+      this.pdfExtractionReviewNeeded.update((list) =>
+        list.filter((item) => item.fileName !== fileName)
+      );
+
+      const processedFiles = this.stagedFiles().map((item) => ({
+        name: item.name,
+        type: item.type,
+        textContent: item.textContent || '',
+        size: item.size,
+      }));
+      const result = await this.pgx.parsePatientDocuments(processedFiles);
+      this.parsedResult.set(result);
+    } catch (err: unknown) {
+      if (!token.isCancelled) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.parseError.set(`Local OCR error for "${fileName}": ${msg}`);
+      }
+    } finally {
+      if (this.currentExtractionToken === token) {
+        this.currentExtractionToken = null;
+      }
+      this.isParsingDocuments.set(false);
+      this.extractionProgress.set(null);
+    }
   }
 
   async executeParseDocuments() {
     const files = this.stagedFiles();
     if (files.length === 0) {
-      this.parseError.set('Please stage at least one clinical PDF or sequencing file to parse.');
+      this.parseError.set('Please stage at least one clinical PDF, image (PNG/JPEG/WebP), or sequencing file to parse.');
       return;
     }
 
     this.isParsingDocuments.set(true);
     this.parseError.set(null);
     this.pdfExtractionReviewNeeded.set([]);
-    this.currentExtractionToken = createCancellationToken();
+    this.modalOcrVerificationConfirmed.set(false);
+    const token = createCancellationToken();
+    this.currentExtractionToken = token;
 
     try {
       const processedFiles: { name: string; type: string; textContent: string; size: number }[] = [];
+      const updatedStaged = files.map((f) => ({ ...f }));
 
-      for (const item of files) {
-        if (this.currentExtractionToken.isCancelled) {
+      for (let i = 0; i < updatedStaged.length; i++) {
+        const item = updatedStaged[i];
+        if (token.isCancelled) {
           throw new Error('Extraction was cancelled by user.');
         }
 
         let text = item.textContent || '';
+        const resolvedMime = item.file ? resolveSupportedOcrMimeType(item.file) : null;
 
-        // If file is PDF, execute strictly local client-side PDF.js text extraction
-        if (item.file && (item.file.name.toLowerCase().endsWith('.pdf') || item.file.type === 'application/pdf')) {
+        // If file is PDF, execute strictly local client-side PDF.js text extraction, falling back to self-hosted Tesseract.js OCR for scanned pages
+        if (item.file && (resolvedMime === 'application/pdf' || item.file.name.toLowerCase().endsWith('.pdf'))) {
           this.extractionProgress.set({
             page: 1,
             total: 1,
             stage: `Extracting selectable text locally from ${item.name}...`,
+            percent: 15,
           });
 
           const pdfRes = await this.pdfExtractor.extractPdf(
             item.file,
-            this.currentExtractionToken,
+            token,
             (page, total, stage) => {
-              this.extractionProgress.set({ page, total, stage });
+              this.extractionProgress.set({
+                page,
+                total,
+                stage,
+                percent: total > 0 ? Math.round((page / total) * 100) : 25,
+              });
             }
           );
 
+          if (token.isCancelled || pdfRes.status === 'cancelled') {
+            throw new Error('Extraction was cancelled by user.');
+          }
           if (pdfRes.status === 'password_protected') {
             throw new Error(`Document "${item.name}" is password protected. Decrypt or unlock the PDF before parsing.`);
           }
@@ -2544,35 +3051,79 @@ export class App implements OnInit {
             throw new Error(`Extraction failed for "${item.name}": ${pdfRes.errorMessage || 'Unable to parse document.'}`);
           }
 
+          text = pdfRes.combinedText || '';
           const unreadablePages = pdfRes.unreadablePageNumbers ?? [];
+
           if (unreadablePages.length > 0) {
-            this.pdfExtractionReviewNeeded.update((curr) => [
-              ...curr,
-              {
-                fileName: item.name,
-                unreadablePages: unreadablePages,
-                reasons: pdfRes.reviewReasons ?? [],
+            const ocrRes = await this.localOcr.recognizeScannedPdf(item.file, {
+              pageNumbers: unreadablePages,
+              cancellationToken: token,
+              onProgress: (prog) => {
+                this.extractionProgress.set({
+                  page: prog.currentPage,
+                  total: prog.totalPages,
+                  stage: `${prog.fileName}: ${prog.message}`,
+                  percent: prog.overallPercent,
+                });
               },
-            ]);
+            });
+
+            if (ocrRes.status === 'cancelled' || token.isCancelled) {
+              throw new Error('Local browser OCR was cancelled by user.');
+            }
+            if (ocrRes.status === 'failed') {
+              this.pdfExtractionReviewNeeded.update((curr) => [
+                ...curr,
+                {
+                  fileName: item.name,
+                  unreadablePages,
+                  reasons: [ocrRes.errorMessage || 'Local browser OCR failed for scanned pages.'],
+                },
+              ]);
+            } else {
+              if (ocrRes.combinedText) {
+                text = text ? `${text}\n\n${ocrRes.combinedText}` : ocrRes.combinedText;
+              }
+              item.usedLocalOcr = true;
+              item.ocrConfidence = ocrRes.averageConfidence;
+              item.ocrWarnings = ocrRes.warnings;
+              pdfRes.ocrApplied = true;
+              pdfRes.combinedText = text;
+            }
           }
 
-          text = pdfRes.combinedText || '';
           item.textContent = text;
           item.pdfExtraction = pdfRes;
-        } else if (item.file && (item.file.type.startsWith('image/') || /\.(png|jpe?g|webp|tiff?)$/i.test(item.name))) {
-          // Privacy safeguard: do not upload image scans to external cloud OCR
-          this.pdfExtractionReviewNeeded.update((curr) => [
-            ...curr,
-            {
-              fileName: item.name,
-              unreadablePages: [1],
-              reasons: [
-                'Image scans stay in your browser and are not transmitted to external cloud OCR. Please upload a digital selectable-text PDF/CSV/TXT file or enter medications and genetic results manually.',
-              ],
+        } else if (item.file && isSupportedLocalOcrImageFile(item.file)) {
+          // Run self-hosted local Tesseract.js OCR on PNG / JPEG / WebP image files
+          const ocrRes = await this.localOcr.recognizeImageFile(item.file, {
+            cancellationToken: token,
+            onProgress: (prog) => {
+              this.extractionProgress.set({
+                page: prog.currentPage,
+                total: prog.totalPages,
+                stage: `${prog.fileName}: ${prog.message}`,
+                percent: prog.overallPercent,
+              });
             },
-          ]);
-          text = '';
-          item.textContent = '';
+          });
+
+          if (ocrRes.status === 'cancelled' || token.isCancelled) {
+            throw new Error('Local browser OCR was cancelled by user.');
+          }
+          if (ocrRes.status === 'failed') {
+            throw new Error(ocrRes.errorMessage || `Local browser OCR failed for "${item.name}".`);
+          }
+
+          text = ocrRes.combinedText || '';
+          item.textContent = text;
+          item.usedLocalOcr = true;
+          item.ocrConfidence = ocrRes.averageConfidence;
+          item.ocrWarnings = ocrRes.warnings;
+        } else if (item.file && (item.file.type.startsWith('image/') || /\.(tiff?|bmp|heic|gif)$/i.test(item.name))) {
+          throw new Error(
+            `"${item.name}" is an unsupported image format. Local browser OCR supports Scanned PDF, PNG, JPEG, and WebP.`
+          );
         } else if (item.file && !text) {
           text = await this.readFileAsText(item.file);
           item.textContent = text;
@@ -2586,16 +3137,21 @@ export class App implements OnInit {
         });
       }
 
+      this.stagedFiles.set(updatedStaged);
+
       // Parse records locally with clinical entity extraction
       const result = await this.pgx.parsePatientDocuments(processedFiles);
       this.parsedResult.set(result);
 
       // NOTE: We DO NOT overwrite or apply to the active patient profile here!
-      // The user must inspect and review the extracted findings before explicit confirmation.
+      // The user must inspect and explicitly verify the extracted findings before confirmation.
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       this.parseError.set(msg || 'Document extraction encountered an issue.');
     } finally {
+      if (this.currentExtractionToken === token) {
+        this.currentExtractionToken = null;
+      }
       this.isParsingDocuments.set(false);
       this.extractionProgress.set(null);
     }
@@ -2607,12 +3163,17 @@ export class App implements OnInit {
 
   /**
    * Explicit User Confirmation: Applies parsed findings to the active patient profile.
-   * Clears previous records if identity differs, binds findings to source documents,
-   * updates active medications/variants/labs, and navigates to the adjustments tab.
+   * Requires mandatory clinical verification checkbox when any staged document used local OCR.
    */
   confirmAndApplyPatientRecord() {
     const result = this.parsedResult();
     if (!result) return;
+    if (this.stagedHasOcrDocuments() && !this.modalOcrVerificationConfirmed()) {
+      this.parseError.set(
+        'Mandatory verification required: please review the local OCR-extracted medications and genetic results and check the verification box before applying.'
+      );
+      return;
+    }
 
     const primaryUploadedFile = this.stagedFiles()[0];
     const outcome = this.pgx.applyParsedPatientRecord(
@@ -2635,6 +3196,7 @@ export class App implements OnInit {
     this.stagedFiles.set([]);
     this.parsedResult.set(null);
     this.pdfExtractionReviewNeeded.set([]);
+    this.modalOcrVerificationConfirmed.set(false);
     this.setTab('adjustments');
 
     this.uploadSuccessMsg.set(

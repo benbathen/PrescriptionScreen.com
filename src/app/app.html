@@ -1985,42 +1985,107 @@
               [class.bg-teal-50/50]="isDraggingOver()"
               class="border-2 border-dashed border-slate-300 hover:border-teal-600 rounded-2xl p-7 text-center transition-all bg-slate-50/50 relative">
 
-              <!-- Active Extraction Progress -->
+              <!-- Active Extraction & Local OCR Progress -->
               @if (isUploadingAndAppending()) {
-                <div class="py-4 space-y-3">
+                <div class="py-4 space-y-3 max-w-lg mx-auto">
                   <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-teal-100 text-teal-800 animate-spin">
                     <mat-icon class="text-2xl">autorenew</mat-icon>
                   </div>
-                  <div class="text-sm font-bold text-slate-800">{{ uploadStatusMessage() || 'Processing and analyzing documents...' }}</div>
-                  <p class="text-xs text-slate-500">Reading clinical findings and matching with your profile...</p>
+                  <div class="text-sm font-bold text-slate-800">
+                    {{ localOcr.currentProgress()?.message || extractionProgress()?.stage || uploadStatusMessage() || 'Processing documents locally in your browser...' }}
+                  </div>
+                  @if (localOcr.currentProgress(); as ocrProg) {
+                    <div class="space-y-1.5 text-left bg-white/90 border border-teal-200 rounded-xl p-3">
+                      <div class="flex items-center justify-between text-[11px] font-semibold text-teal-900">
+                        <span class="truncate pr-2">{{ ocrProg.fileName }}</span>
+                        <span class="font-mono shrink-0">
+                          @if (ocrProg.totalPages > 1) {
+                            Page {{ ocrProg.currentPage }}/{{ ocrProg.totalPages }} &bull;
+                          }
+                          {{ ocrProg.overallPercent }}%
+                        </span>
+                      </div>
+                      <div class="w-full bg-teal-100 rounded-full h-2 overflow-hidden">
+                        <div
+                          class="bg-teal-700 h-2 transition-all duration-200"
+                          [style.width.%]="ocrProg.overallPercent"></div>
+                      </div>
+                      <div class="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                        <span class="inline-flex items-center gap-1">
+                          <mat-icon class="text-xs text-emerald-700">lock</mat-icon>
+                          <span>Self-hosted local browser OCR (Tesseract.js WASM) &bull; Never leaves your device</span>
+                        </span>
+                      </div>
+                    </div>
+                  } @else if (extractionProgress(); as extProg) {
+                    <div class="space-y-1.5 text-left bg-white/90 border border-teal-200 rounded-xl p-3">
+                      <div class="flex items-center justify-between text-[11px] font-semibold text-teal-900">
+                        <span>Extracting locally</span>
+                        <span class="font-mono">{{ extProg.percent ?? 50 }}%</span>
+                      </div>
+                      <div class="w-full bg-teal-100 rounded-full h-2 overflow-hidden">
+                        <div
+                          class="bg-teal-700 h-2 transition-all duration-200"
+                          [style.width.%]="extProg.percent ?? 50"></div>
+                      </div>
+                    </div>
+                  } @else {
+                    <p class="text-xs text-slate-500">Reading clinical findings locally in your browser...</p>
+                  }
+                  <div class="pt-1">
+                    <button
+                      type="button"
+                      (click)="cancelActiveUploadAndOcr()"
+                      class="px-3.5 py-1.5 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center space-x-1.5 transition-colors cursor-pointer">
+                      <mat-icon class="text-sm">cancel</mat-icon>
+                      <span>Cancel Local OCR / Extraction</span>
+                    </button>
+                  </div>
                 </div>
               } @else {
                 <div class="w-12 h-12 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center mx-auto mb-3">
                   <mat-icon class="text-2xl">upload_file</mat-icon>
                 </div>
-                <h3 class="text-base font-bold text-slate-900 mb-1">Upload Your Test Report or Clinic Summary</h3>
+                <h3 class="text-base font-bold text-slate-900 mb-1">Upload Your Test Report, Scanned PDF, or Photo</h3>
                 <p class="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto mb-4">
-                  Drag and drop your PDF, TXT, or CSV files here, or click below. You can upload multiple files at once or upload additional documents over time.
+                  Drag and drop digital or scanned PDFs, PNG, JPEG, WebP images, TXT, CSV, or VCF files here. Scanned PDFs and images are read 100% locally in your browser with self-hosted OCR.
                 </p>
                 <div class="flex flex-wrap items-center justify-center gap-3">
                   <label class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors inline-flex items-center space-x-2 cursor-pointer">
                     <mat-icon class="text-base">add</mat-icon>
                     <span>Select Files to Upload</span>
-                    <input type="file" multiple accept=".pdf,.txt,.tsv,.csv,.vcf" (change)="onFilesSelected($event)" class="hidden" />
+                    <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.tsv,.csv,.vcf" (change)="onFilesSelected($event)" class="hidden" />
                   </label>
                 </div>
                 <div class="mt-4 pt-3 border-t border-slate-200/60 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500">
                   <div class="flex items-center space-x-1">
-                    <mat-icon class="text-xs text-teal-700">playlist_add</mat-icon>
-                    <span><strong>Multiple uploads:</strong> Additional files append and keep previous records</span>
+                    <mat-icon class="text-xs text-teal-700">document_scanner</mat-icon>
+                    <span><strong>Local Browser OCR:</strong> Scanned PDF, PNG, JPEG &amp; WebP supported</span>
                   </div>
                   <div class="flex items-center space-x-1">
                     <mat-icon class="text-xs text-teal-700">lock</mat-icon>
-                    <span>Files parsed locally in your browser</span>
+                    <span>Self-hosted &bull; Patient files never leave your browser</span>
                   </div>
                 </div>
               }
             </div>
+
+            <!-- Parse / OCR Error Notice -->
+            @if (parseError(); as err) {
+              <div class="p-3.5 bg-rose-50 border border-rose-300 rounded-xl flex items-start space-x-2.5 text-xs text-rose-900 shadow-2xs">
+                <mat-icon class="text-base text-rose-600 shrink-0 mt-0.5">error_outline</mat-icon>
+                <div class="flex-1">
+                  <span class="font-medium">{{ err }}</span>
+                </div>
+                <button
+                  type="button"
+                  (click)="parseError.set(null)"
+                  class="text-rose-500 hover:text-rose-800 cursor-pointer"
+                  aria-label="Dismiss error">
+                  <mat-icon class="text-sm">close</mat-icon>
+                </button>
+              </div>
+            }
 
             <!-- Upload Status Toast / Notification -->
             @if (uploadStatusMessage() && !isUploadingAndAppending()) {
@@ -4321,8 +4386,8 @@
             <div class="flex items-center space-x-2">
               <label class="px-3 py-1.5 bg-teal-700 hover:bg-teal-800 text-white rounded-lg text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-colors shadow-2xs">
                 <mat-icon class="text-sm">file_upload</mat-icon>
-                <span>Upload Medical Record or DNA (.pdf / .txt / .vcf)</span>
-                <input type="file" (change)="onFileUpload($event)" accept=".pdf,.txt,.vcf,.tsv,.csv,.json" class="hidden" />
+                <span>Upload Medical Record, Scan, or DNA (.pdf / .png / .jpg / .webp / .vcf)</span>
+                <input type="file" (change)="onFileUpload($event)" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.vcf,.tsv,.csv,.json" class="hidden" />
               </label>
 
               <button
@@ -7227,9 +7292,9 @@
             <div class="flex items-center justify-between mb-2">
               <div class="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center space-x-1.5">
                 <span class="w-5 h-5 rounded-full bg-teal-700 text-white text-[10px] flex items-center justify-center font-bold">1</span>
-                <span>Select or Drag & Drop Multiple PDF Records</span>
+                <span>Select or Drag & Drop Clinical PDFs, Scans, or Sequencing Files</span>
               </div>
-              <span class="text-[11px] text-slate-400">Accepts: .pdf, .txt, .vcf, .tsv</span>
+              <span class="text-[11px] text-slate-400">Accepts: .pdf, .png, .jpg, .webp, .txt, .vcf, .tsv</span>
             </div>
 
             <!-- Drop Zone -->
@@ -7246,18 +7311,18 @@
                 #multiFileInput
                 type="file"
                 multiple
-                accept=".pdf,.txt,.tsv,.csv,.vcf"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.tsv,.csv,.vcf"
                 (change)="onFilesSelected($event)"
                 class="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                title="Select multiple PDF documents" />
+                title="Select PDF, PNG, JPEG, WebP, or sequencing documents" />
               <div class="w-12 h-12 rounded-xl bg-white text-teal-700 shadow-2xs border border-slate-200 flex items-center justify-center mx-auto mb-3">
                 <mat-icon class="text-2xl">cloud_upload</mat-icon>
               </div>
               <p class="text-xs font-bold text-slate-800">
-                Drag and drop your clinical PDF files here, or <span class="text-teal-700 underline font-semibold">browse files</span>
+                Drag and drop clinical PDFs or scanned photos (PNG, JPEG, WebP) here, or <span class="text-teal-700 underline font-semibold">browse files</span>
               </p>
               <p class="text-[11px] text-slate-500 mt-1 max-w-md mx-auto">
-                Select multiple records: e.g. Cardiology Clinic Note.pdf, Inpatient Discharge.pdf, Invitae/GeneSight Pharmacogenomic Report.pdf
+                100% local browser processing &amp; self-hosted Tesseract.js OCR. Patient documents are never sent to external servers.
               </p>
             </div>
 
@@ -7334,14 +7399,16 @@
                 @for (file of stagedFiles(); track $index) {
                   <div class="flex items-center justify-between p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs">
                     <div class="flex items-center space-x-2 truncate">
-                      <mat-icon class="text-rose-600 text-lg">picture_as_pdf</mat-icon>
+                      <mat-icon class="text-rose-600 text-lg">
+                        {{ file.type.startsWith('image/') ? 'image' : 'picture_as_pdf' }}
+                      </mat-icon>
                       <div class="truncate">
                         <div class="flex items-center space-x-1.5 truncate">
                           <span class="font-medium text-slate-900 block truncate">{{ file.name }}</span>
-                          @if (file.pdfExtraction?.ocrApplied) {
+                          @if (file.usedLocalOcr || file.pdfExtraction?.ocrApplied) {
                             <span class="inline-flex items-center space-x-0.5 px-1.5 py-0.2 bg-teal-100 text-teal-800 rounded text-[9px] font-semibold shrink-0">
                               <mat-icon class="text-[10px]">document_scanner</mat-icon>
-                              <span>OCR</span>
+                              <span>Local OCR{{ file.ocrConfidence !== undefined ? ' ' + file.ocrConfidence + '%' : '' }}</span>
                             </span>
                           }
                         </div>
@@ -7352,10 +7419,11 @@
                       <button
                         type="button"
                         (click)="forceOcrOnDocument(file.name)"
-                        class="text-teal-700 hover:text-teal-900 hover:bg-teal-50 px-2 py-1 rounded text-[10px] font-medium transition-colors cursor-pointer flex items-center space-x-1"
-                        title="Run Multimodal AI OCR on this document">
+                        [disabled]="isParsingDocuments()"
+                        class="text-teal-700 hover:text-teal-900 hover:bg-teal-50 disabled:opacity-50 px-2 py-1 rounded text-[10px] font-medium transition-colors cursor-pointer flex items-center space-x-1"
+                        title="Run local browser OCR (Tesseract.js WASM) on this document">
                         <mat-icon class="text-xs">document_scanner</mat-icon>
-                        <span class="hidden sm:inline">OCR</span>
+                        <span class="hidden sm:inline">Local OCR</span>
                       </button>
                       <button
                         type="button"
@@ -7379,35 +7447,40 @@
                   <mat-icon class="text-sm" [class.animate-spin]="isParsingDocuments()">
                     {{ isParsingDocuments() ? 'refresh' : 'auto_fix_high' }}
                   </mat-icon>
-                  <span>{{ isParsingDocuments() ? 'Running OCR & Clinical Extraction...' : 'Parse & Extract Patient Records' }}</span>
+                  <span>{{ isParsingDocuments() ? 'Running Local Browser OCR & Extraction...' : 'Parse & Extract Patient Records' }}</span>
                 </button>
                 <div class="flex items-center space-x-2 text-[11px] text-slate-500">
                   <span class="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-medium">
-                    <mat-icon class="text-xs">document_scanner</mat-icon>
-                    <span>Gemini 3.8 Flash OCR Active</span>
+                    <mat-icon class="text-xs">lock</mat-icon>
+                    <span>Self-Hosted Local OCR (Tesseract.js WASM)</span>
                   </span>
-                  <span>Scans & faxes transcribed prior to clinical parsing.</span>
+                  <span>Runs strictly in-browser. Never leaves your device.</span>
                 </div>
               </div>
-              <!-- Active PDF Extraction Progress with Cancellation -->
+              <!-- Active PDF & Local OCR Extraction Progress with Cancellation -->
               @if (extractionProgress(); as progress) {
                 <div class="mt-3 p-3.5 bg-teal-50 border border-teal-200 rounded-xl space-y-2">
-                  <div class="flex items-center justify-between text-xs">
-                    <div class="flex items-center space-x-2 text-teal-900 font-semibold">
-                      <mat-icon class="text-sm animate-spin text-teal-700">hourglass_top</mat-icon>
-                      <span>{{ progress.stage }}</span>
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center space-x-2 text-teal-900 font-semibold min-w-0">
+                      <mat-icon class="text-sm animate-spin text-teal-700 shrink-0">hourglass_top</mat-icon>
+                      <span class="truncate">{{ progress.stage }}</span>
                     </div>
-                    <button
-                      type="button"
-                      (click)="cancelExtraction()"
-                      class="px-2 py-0.5 border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 rounded text-[11px] font-medium cursor-pointer">
-                      Cancel Extraction
-                    </button>
+                    <div class="flex items-center space-x-2 shrink-0">
+                      <span class="font-mono text-[11px] text-teal-800 font-bold">
+                        {{ progress.percent ?? (progress.total > 0 ? (progress.page / progress.total) * 100 : 50) | number:'1.0-0' }}%
+                      </span>
+                      <button
+                        type="button"
+                        (click)="cancelExtraction()"
+                        class="px-2 py-0.5 border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 rounded text-[11px] font-medium cursor-pointer">
+                        Cancel OCR
+                      </button>
+                    </div>
                   </div>
                   <div class="w-full bg-teal-200/60 rounded-full h-1.5 overflow-hidden">
                     <div
                       class="bg-teal-700 h-1.5 transition-all duration-300"
-                      [style.width.%]="progress.total > 0 ? (progress.page / progress.total) * 100 : 50"></div>
+                      [style.width.%]="progress.percent ?? (progress.total > 0 ? (progress.page / progress.total) * 100 : 50)"></div>
                   </div>
                 </div>
               }
@@ -7421,11 +7494,11 @@
                       <span>Scanned Document Page Verification</span>
                     </div>
                     <span class="text-[10px] bg-amber-200 text-amber-900 px-2 py-0.5 rounded font-mono font-bold">
-                      OCR Available
+                      Local Browser OCR
                     </span>
                   </div>
                   <p class="text-[11px] text-amber-800 leading-relaxed">
-                    The following pages had low digital text density or were scanned as images. Click <strong>"Run Multimodal AI OCR"</strong> to transcribe all text with Gemini 3.8 Flash Vision, or confirm if the pages are genuinely blank cover sheets:
+                    The following pages had low digital text density or image-only scans. Click <strong>"Run Local Browser OCR"</strong> to transcribe them privately in your browser using self-hosted Tesseract.js WebAssembly, or confirm if the pages are genuinely blank cover sheets:
                   </p>
                   @for (item of pdfExtractionReviewNeeded(); track item.fileName) {
                     <div class="p-2.5 bg-white/80 rounded-lg border border-amber-200 space-y-2">
@@ -7437,12 +7510,12 @@
                             (click)="forceOcrOnDocument(item.fileName)"
                             class="px-2.5 py-1 bg-teal-700 hover:bg-teal-800 text-white rounded text-[10px] font-semibold cursor-pointer flex items-center space-x-1 shadow-2xs">
                             <mat-icon class="text-xs">document_scanner</mat-icon>
-                            <span>Run Multimodal AI OCR</span>
+                            <span>Run Local Browser OCR</span>
                           </button>
                           <button
                             type="button"
                             (click)="confirmPagesGenuinelyBlank(item.fileName)"
-                            class="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded text-[10px] font-semibold cursor-pointer">
+                            class="px-2.5 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded text-[10px] font-semibold cursor-pointer">
                             Confirm Pages Genuinely Blank
                           </button>
                         </div>
@@ -7722,6 +7795,32 @@
                   </div>
                 </div>
               }
+              <!-- Mandatory Clinical Verification Gate for Local Browser OCR in Modal -->
+              @if (stagedHasOcrDocuments()) {
+                <div class="p-4 bg-amber-50 border-2 border-amber-300 rounded-xl space-y-2.5 text-xs text-amber-950">
+                  <div class="flex items-center space-x-2 font-bold text-amber-900">
+                    <mat-icon class="text-base text-amber-700">fact_check</mat-icon>
+                    <span>Mandatory Clinical Verification Required (Local OCR)</span>
+                  </div>
+                  @if (stagedOcrWarnings().length > 0) {
+                    <ul class="space-y-1 text-[11px] text-amber-900 bg-white/80 p-2.5 rounded-lg border border-amber-200">
+                      @for (warn of stagedOcrWarnings(); track $index) {
+                        <li>&bull; {{ warn }}</li>
+                      }
+                    </ul>
+                  }
+                  <label class="flex items-start space-x-2.5 cursor-pointer select-none pt-1">
+                    <input
+                      type="checkbox"
+                      [checked]="modalOcrVerificationConfirmed()"
+                      (change)="toggleModalOcrVerificationConfirmed($event)"
+                      class="mt-0.5 rounded border-amber-400 text-teal-700 focus:ring-teal-600" />
+                    <span class="font-semibold text-amber-950 leading-relaxed">
+                      I have verified all OCR-extracted medication names, doses, and pharmacogenomic star alleles against my original documents and understand OCR can misread characters.
+                    </span>
+                  </label>
+                </div>
+              }
             </div>
           }
         </div>
@@ -7740,7 +7839,8 @@
               <button
                 type="button"
                 (click)="confirmAndApplyPatientRecord()"
-                class="px-5 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-colors cursor-pointer">
+                [disabled]="stagedHasOcrDocuments() && !modalOcrVerificationConfirmed()"
+                class="px-5 py-2 bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-colors cursor-pointer">
                 <mat-icon class="text-sm">verified</mat-icon>
                 <span>{{ !isDifferentFromCurrent(res.patientProfile.name, res.patientProfile.dateOfBirth) && patient() ? 'Append & Merge to Patient Records' : 'Done & View Patient Records' }}</span>
               </button>
@@ -8317,6 +8417,233 @@
               <span>Unlock My Personalized Packet &mdash; {{ pricing.displayShort }}</span>
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Mandatory Clinical Verification Modal for Local Browser OCR (Tesseract.js WASM) -->
+  @if (pendingOcrVerification(); as ocrReview) {
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto no-print">
+      <div class="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-6 max-h-[92vh] flex flex-col">
+        <!-- Modal Header -->
+        <div class="px-5 sm:px-6 py-4 bg-slate-900 text-white flex items-start justify-between gap-3 shrink-0">
+          <div class="space-y-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 text-[10px] font-bold uppercase tracking-wider">
+                <mat-icon class="text-xs">lock</mat-icon>
+                <span>100% Local Browser OCR &bull; Zero External Upload</span>
+              </span>
+              <span
+                [class.bg-emerald-500/20]="ocrReview.averageConfidence >= 70"
+                [class.text-emerald-200]="ocrReview.averageConfidence >= 70"
+                [class.bg-amber-500/25]="ocrReview.averageConfidence < 70"
+                [class.text-amber-200]="ocrReview.averageConfidence < 70"
+                class="px-2 py-0.5 rounded text-[10px] font-mono font-bold">
+                Confidence: {{ ocrReview.averageConfidence }}% &bull; {{ ocrReview.totalPagesProcessed }} page{{ ocrReview.totalPagesProcessed === 1 ? '' : 's' }}
+              </span>
+            </div>
+            <h3 class="text-base sm:text-lg font-extrabold tracking-tight flex items-center gap-2">
+              <mat-icon class="text-amber-300">fact_check</mat-icon>
+              <span>Mandatory Clinical Verification of OCR-Extracted Information</span>
+            </h3>
+            <p class="text-[11px] text-slate-300">
+              Engine: {{ ocrReview.ocrEngine }}. Optical character recognition can misread dosages, decimals, or star alleles. Verify every item before applying it to your safety screen.
+            </p>
+          </div>
+          <button
+            type="button"
+            (click)="discardPendingOcrVerification()"
+            class="text-slate-300 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer shrink-0"
+            aria-label="Discard OCR draft">
+            <mat-icon>close</mat-icon>
+          </button>
+        </div>
+
+        <!-- Modal Body -->
+        <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5 text-xs">
+          <!-- Warnings Banner -->
+          @if (ocrReview.warnings.length > 0) {
+            <div class="p-3.5 bg-amber-50 border border-amber-300 rounded-xl space-y-1.5 text-amber-950">
+              <div class="font-bold flex items-center gap-1.5 text-amber-900">
+                <mat-icon class="text-base text-amber-700">warning</mat-icon>
+                <span>OCR Quality &amp; Review Notices</span>
+              </div>
+              <ul class="space-y-1 text-[11px] text-amber-900">
+                @for (warning of ocrReview.warnings; track $index) {
+                  <li>&bull; {{ warning }}</li>
+                }
+              </ul>
+            </div>
+          }
+
+          <!-- Candidate Extracted Medications (Editable + Toggleable) -->
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                <mat-icon class="text-base text-teal-700">medication</mat-icon>
+                <span>Extracted Medications ({{ pendingOcrSelectedMedCount() }} of {{ ocrReview.medications.length }} selected)</span>
+              </div>
+              <span class="text-[11px] text-slate-500">Edit any misspelled drug name or dose directly</span>
+            </div>
+
+            @if (ocrReview.medications.length === 0) {
+              <div class="p-3 bg-white rounded-lg border border-slate-200 text-slate-600 text-center">
+                No medications were automatically detected from the OCR text. Expand the raw OCR text below to correct recognition typos and click <strong>Re-Parse Edited Text</strong>, or discard and enter medications manually.
+              </div>
+            } @else {
+              <div class="space-y-2">
+                @for (med of ocrReview.medications; track $index) {
+                  <div class="p-2.5 bg-white rounded-lg border border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2">
+                    <label class="inline-flex items-center gap-2 shrink-0 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        [checked]="ocrReview.selectedMedIndices[$index]"
+                        (change)="toggleOcrMedicationSelection($index)"
+                        class="rounded border-slate-300 text-teal-700 focus:ring-teal-600" />
+                      <span class="text-[11px] font-semibold text-slate-600">Include</span>
+                    </label>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
+                      <input
+                        type="text"
+                        [value]="med.name"
+                        (input)="updatePendingOcrMedicationField($index, 'name', $event)"
+                        placeholder="Medication name"
+                        class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-900 bg-white focus:ring-1 focus:ring-teal-600 focus:outline-hidden" />
+                      <input
+                        type="text"
+                        [value]="med.dose || ''"
+                        (input)="updatePendingOcrMedicationField($index, 'dose', $event)"
+                        placeholder="Dose (e.g. 20 mg)"
+                        class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-mono text-slate-800 bg-white focus:ring-1 focus:ring-teal-600 focus:outline-hidden" />
+                      <input
+                        type="text"
+                        [value]="med.frequency || ''"
+                        (input)="updatePendingOcrMedicationField($index, 'frequency', $event)"
+                        placeholder="Frequency (e.g. Daily)"
+                        class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-700 bg-white focus:ring-1 focus:ring-teal-600 focus:outline-hidden" />
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+
+          <!-- Candidate Extracted Pharmacogenomic Variants -->
+          <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            @let ocrVariants = ocrReview.parsedResult.detectedVariants || ocrReview.parsedResult.genomicFindings || [];
+            <div class="flex items-center justify-between">
+              <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                <mat-icon class="text-base text-purple-700">biotech</mat-icon>
+                <span>Extracted Pharmacogenomic Variants ({{ pendingOcrSelectedVariantCount() }} of {{ ocrVariants.length }} selected)</span>
+              </div>
+              <span class="text-[11px] text-slate-500">Verify star alleles &amp; phenotypes against lab report</span>
+            </div>
+
+            @if (ocrVariants.length === 0) {
+              <div class="p-3 bg-white rounded-lg border border-slate-200 text-slate-600 text-center">
+                No CYP450 / pharmacogenomic star-allele diplotypes detected in the scanned text.
+              </div>
+            } @else {
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                @for (v of ocrVariants; track $index) {
+                  <label class="p-2.5 bg-white rounded-lg border border-slate-200 flex items-start gap-2.5 cursor-pointer hover:border-teal-400">
+                    <input
+                      type="checkbox"
+                      [checked]="ocrReview.selectedVariantIndices[$index]"
+                      (change)="toggleOcrVariantSelection($index)"
+                      class="mt-0.5 rounded border-slate-300 text-teal-700 focus:ring-teal-600" />
+                    <div class="flex-1 min-w-0">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-teal-900">{{ v.gene }}</span>
+                        <span class="font-mono text-[11px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200">
+                          {{ v.starAllele }}
+                        </span>
+                      </div>
+                      <div class="text-[11px] text-slate-700 mt-0.5 font-medium">{{ v.phenotype }}</div>
+                    </div>
+                  </label>
+                }
+              </div>
+            }
+          </div>
+
+          <!-- Raw OCR Text Inspection & Re-Parse Editor -->
+          <div class="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <button
+              type="button"
+              (click)="showOcrRawTextEditor.set(!showOcrRawTextEditor())"
+              class="w-full px-4 py-3 bg-slate-50 hover:bg-slate-100 flex items-center justify-between text-xs font-bold text-slate-800 cursor-pointer">
+              <span class="flex items-center gap-1.5">
+                <mat-icon class="text-sm text-teal-700">edit_note</mat-icon>
+                <span>Inspect &amp; Edit Raw Local OCR Text</span>
+              </span>
+              <mat-icon class="text-base text-slate-500">
+                {{ showOcrRawTextEditor() ? 'expand_less' : 'expand_more' }}
+              </mat-icon>
+            </button>
+            @if (showOcrRawTextEditor()) {
+              <div class="p-4 space-y-2.5 border-t border-slate-200">
+                <textarea
+                  rows="7"
+                  [value]="ocrReview.editableText"
+                  (input)="updatePendingOcrEditableText($event)"
+                  class="w-full p-3 rounded-lg border border-slate-300 font-mono text-[11px] text-slate-800 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-teal-600 focus:outline-hidden"
+                  placeholder="OCR-recognized text appears here..."></textarea>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] text-slate-500">
+                    Correct any OCR spelling errors (e.g., medication names, CYP2C19 *2/*2), then re-parse.
+                  </span>
+                  <button
+                    type="button"
+                    (click)="reparsePendingOcrText()"
+                    [disabled]="isReparsingOcrText()"
+                    class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
+                    <mat-icon class="text-sm">refresh</mat-icon>
+                    <span>{{ isReparsingOcrText() ? 'Re-Parsing...' : 'Re-Parse Edited Text' }}</span>
+                  </button>
+                </div>
+              </div>
+            }
+          </div>
+
+          <!-- Mandatory Verification Checkbox -->
+          <div class="p-4 rounded-xl bg-teal-50/80 border-2 border-teal-300">
+            <label class="flex items-start gap-3 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                [checked]="ocrVerificationConfirmed()"
+                (change)="toggleOcrVerificationConfirmed($event)"
+                class="mt-0.5 w-4 h-4 rounded border-teal-500 text-teal-700 focus:ring-teal-600" />
+              <div class="space-y-1">
+                <div class="font-extrabold text-teal-950 text-xs sm:text-sm">
+                  Mandatory Verification Confirmation
+                </div>
+                <p class="text-[11px] text-teal-900 leading-relaxed">
+                  I have compared the OCR-extracted medication names, doses, and genetic results above against my original documents and confirmed they are accurate before running medication screening.
+                </p>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Modal Footer -->
+        <div class="px-5 sm:px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0">
+          <button
+            type="button"
+            (click)="discardPendingOcrVerification()"
+            class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer">
+            <mat-icon class="text-sm">delete_outline</mat-icon>
+            <span>Discard &amp; Enter Manually</span>
+          </button>
+          <button
+            type="button"
+            (click)="confirmAndApplyOcrVerification()"
+            [disabled]="!ocrVerificationConfirmed()"
+            class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs sm:text-sm shadow-sm flex items-center justify-center gap-1.5 cursor-pointer">
+            <mat-icon class="text-base">verified</mat-icon>
+            <span>Confirm &amp; Apply Verified Records</span>
+          </button>
         </div>
       </div>
     </div>

@@ -17,6 +17,13 @@ export interface ExtractionCancellationToken {
   cancel: () => void;
 }
 
+export interface RenderedPdfPageImage {
+  pageNumber: number;
+  width: number;
+  height: number;
+  imageBlob: Blob;
+}
+
 /**
  * Creates an extraction cancellation token
  */
@@ -413,6 +420,143 @@ export class PdfExtractorService {
       jobId,
       ocrApplied: false,
       ocrEngine: undefined,
+    };
+  }
+
+  /**
+   * Renders scanned PDF pages to local PNG Blobs completely inside the browser using PDF.js.
+   * Used exclusively by LocalOcrService (self-hosted Tesseract.js WASM) — never transmits files externally.
+   */
+  async renderPdfPagesToImages(
+    file: File,
+    options?: {
+      pageNumbers?: number[];
+      maxPages?: number;
+      scale?: number;
+      maxCanvasDimension?: number;
+      cancellationToken?: ExtractionCancellationToken;
+      onProgress?: ExtractionProgressCallback;
+    }
+  ): Promise<{
+    totalPagesInPdf: number;
+    renderedPages: RenderedPdfPageImage[];
+    truncatedPagesCount: number;
+  }> {
+    if (!isPlatformBrowser(this.platformId)) {
+      throw new Error('PDF page rendering is browser-only and cannot execute during SSR.');
+    }
+    if (!file || file.size === 0) {
+      throw new Error('Empty PDF file (0 bytes).');
+    }
+    if (file.size > this.MAX_FILE_SIZE_BYTES) {
+      throw new Error('PDF exceeds maximum client-side size limit.');
+    }
+    if (options?.cancellationToken?.isCancelled) {
+      return { totalPagesInPdf: 0, renderedPages: [], truncatedPagesCount: 0 };
+    }
+
+    const pdfjs = await this.getPdfJs();
+    const arrayBuffer = await file.arrayBuffer();
+    if (options?.cancellationToken?.isCancelled) {
+      return { totalPagesInPdf: 0, renderedPages: [], truncatedPagesCount: 0 };
+    }
+
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(arrayBuffer),
+      cMapUrl: '/assets/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: '/assets/standard_fonts/',
+      stopAtErrors: false,
+    });
+
+    const pdfDoc = await loadingTask.promise;
+    const totalPagesInPdf = pdfDoc.numPages;
+    const maxPages = Math.max(1, options?.maxPages ?? 15);
+    const requestedScale = options?.scale ?? 2.0;
+    const maxDim = options?.maxCanvasDimension ?? 2400;
+
+    const requestedPages =
+      options?.pageNumbers && options.pageNumbers.length > 0
+        ? Array.from(new Set(options.pageNumbers))
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= totalPagesInPdf)
+            .sort((a, b) => a - b)
+        : Array.from({ length: totalPagesInPdf }, (_, idx) => idx + 1);
+
+    const targetPages = requestedPages.slice(0, maxPages);
+    const truncatedPagesCount = Math.max(0, requestedPages.length - targetPages.length);
+    const renderedPages: RenderedPdfPageImage[] = [];
+
+    try {
+      for (let i = 0; i < targetPages.length; i++) {
+        if (options?.cancellationToken?.isCancelled) {
+          break;
+        }
+        const pageNum = targetPages[i];
+        options?.onProgress?.(
+          i + 1,
+          targetPages.length,
+          `Rendering scanned PDF page ${pageNum} (${i + 1} of ${targetPages.length}) locally...`
+        );
+
+        const page = await pdfDoc.getPage(pageNum);
+        const baseViewport = page.getViewport({ scale: 1.0 });
+        const maxSideAtScale = Math.max(baseViewport.width, baseViewport.height) * requestedScale;
+        const effectiveScale =
+          maxSideAtScale > maxDim
+            ? requestedScale * (maxDim / Math.max(1, maxSideAtScale))
+            : requestedScale;
+        const viewport = page.getViewport({ scale: effectiveScale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          page.cleanup();
+          throw new Error('Browser 2D canvas context unavailable for local PDF rendering.');
+        }
+
+        // Fill solid white background to improve OCR contrast on transparent scanned PDFs
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+
+        const blob = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob(
+            (b) => {
+              if (b) resolve(b);
+              else reject(new Error(`Failed to encode PDF page ${pageNum} to PNG.`));
+            },
+            'image/png'
+          );
+        });
+
+        renderedPages.push({
+          pageNumber: pageNum,
+          width: canvas.width,
+          height: canvas.height,
+          imageBlob: blob,
+        });
+
+        // Release canvas backing memory and PDF.js page resources promptly
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+      }
+    } finally {
+      try {
+        await (pdfDoc as any).destroy?.();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+
+    return {
+      totalPagesInPdf,
+      renderedPages,
+      truncatedPagesCount,
     };
   }
 

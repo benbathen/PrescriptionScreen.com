@@ -4,9 +4,9 @@
   "private": true,
   "scripts": {
     "ng": "ng",
-    "dev": "NG_BUILD_MAX_WORKERS=2 NODE_OPTIONS=\"--max-old-space-size=1536\" ng serve",
-    "start": "NG_BUILD_MAX_WORKERS=2 NODE_OPTIONS=\"--max-old-space-size=1536\" ng serve --host 0.0.0.0 --port 3000",
-    "build": "NG_BUILD_MAX_WORKERS=2 NODE_OPTIONS=\"--max-old-space-size=1536\" ng build",
+    "dev": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"--max-old-space-size=1024\" ng serve",
+    "start": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"--max-old-space-size=1024\" ng serve --host 0.0.0.0 --port 3000",
+    "build": "NG_BUILD_MAX_WORKERS=1 NODE_OPTIONS=\"--max-old-space-size=1024\" ng build",
     "watch": "ng build --watch --configuration development",
     "test": "vitest run",
     "lint": "tsc --noEmit"
@@ -23,12 +23,14 @@
     "@angular/router": "^21.0.0",
     "@angular/ssr": "^21.0.0",
     "@google/genai": "^3.7.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@types/express": "^5.0.6",
     "express": "^5.3.0",
     "jspdf": "^2.5.2",
     "jspdf-autotable": "^3.8.4",
     "pdfjs-dist": "^6.4.299",
     "stripe": "^23.2.0",
+    "tesseract.js": "^7.0.0",
     "vitest": "^5.1.2"
   },
   "devDependencies": {

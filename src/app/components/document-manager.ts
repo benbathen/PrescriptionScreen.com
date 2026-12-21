@@ -54,7 +54,7 @@ import { PharmacogenomicsAdvisor } from '../services/pharmacogenomics.service';
             <input
               type="file"
               multiple
-              accept=".pdf,.txt,.tsv,.csv,.vcf,.json"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.tsv,.csv,.vcf,.json"
               (change)="onFileInputChange($event)"
               class="hidden" />
           </label>
@@ -174,15 +174,15 @@ import { PharmacogenomicsAdvisor } from '../services/pharmacogenomics.service';
             </div>
             <h4 class="text-sm font-bold text-slate-800">No Documents Currently Loaded</h4>
             <p class="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-5">
-              Upload a pharmacogenomics report (GeneSight, Invitae, 23andMe) or clinical medical record (.pdf, .txt, .vcf) to extract active prescriptions and genetic metabolizer variants.
+              Upload a pharmacogenomics report (GeneSight, Invitae, 23andMe), scanned clinical PDF, or image (.png, .jpg, .webp, .txt, .vcf). Local browser OCR runs privately on your device.
             </p>
             <label class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white rounded-xl text-xs font-semibold inline-flex items-center space-x-2 cursor-pointer shadow-sm transition-all">
               <mat-icon class="text-base">upload_file</mat-icon>
-              <span>Upload Patient Record (.pdf / .txt / .vcf)</span>
+              <span>Upload Patient Record (.pdf / .png / .jpg / .webp / .vcf)</span>
               <input
                 type="file"
                 multiple
-                accept=".pdf,.txt,.tsv,.csv,.vcf,.json"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.tsv,.csv,.vcf,.json"
                 (change)="onFileInputChange($event)"
                 class="hidden" />
             </label>

@@ -58,6 +58,21 @@
                 "glob": "**/*",
                 "input": "node_modules/pdfjs-dist/standard_fonts",
                 "output": "assets/standard_fonts"
+              },
+              {
+                "glob": "worker.min.js",
+                "input": "node_modules/tesseract.js/dist",
+                "output": "assets/tesseract"
+              },
+              {
+                "glob": "tesseract-core*-lstm.wasm.js",
+                "input": "node_modules/tesseract.js-core",
+                "output": "assets/tesseract/core"
+              },
+              {
+                "glob": "eng.traineddata.gz",
+                "input": "node_modules/@tesseract.js-data/eng/4.0.0_best_int",
+                "output": "assets/tesseract/lang"
               }
             ],
             "styles": [

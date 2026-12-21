@@ -351,9 +351,24 @@ app.use('/api', (req: ExpressRequest, res: ExpressResponse, next: NextFunction) 
       : req.ip || 'unknown') || 'unknown';
   const isSensitiveEndpoint =
     req.path.startsWith('/stripe/') || req.path.startsWith('/ocr/');
-  const limit = isSensitiveEndpoint ? 30 : 180;
-  const bucketKey = `${clientIp}:${isSensitiveEndpoint ? 'sensitive' : 'general'}`;
+  const isReadOnlyClinicalLookup =
+    req.method === 'GET' &&
+    (req.path.startsWith('/pharmacovigilance/') ||
+      req.path.startsWith('/openfda/') ||
+      req.path.startsWith('/pharmgkb/') ||
+      req.path.startsWith('/clinpgx/') ||
+      req.path.startsWith('/medications/'));
+
+  const bucketType = isSensitiveEndpoint
+    ? 'sensitive'
+    : isReadOnlyClinicalLookup
+      ? 'clinical_read'
+      : 'general';
+  const limit = isSensitiveEndpoint ? 30 : isReadOnlyClinicalLookup ? 600 : 240;
+  const bucketKey = `${clientIp}:${bucketType}`;
+
   if (!checkApiRateLimit(bucketKey, limit, 60_000)) {
+    res.setHeader('Retry-After', '15');
     res.status(429).json({
       error: 'Too many requests. Please wait a moment and try again.',
     });
