@@ -68,7 +68,7 @@ describe('Freemium Screening, Fictional Demos, Privacy Analytics & SEO Guides', 
     expect(analytics.bucketMedicationCount(7)).toBe('5_plus');
   });
 
-  it('defines all 10 required educational SEO guides with meta descriptions, citations, and questions', () => {
+  it('defines all 14 required educational SEO guides with meta descriptions, citations, and questions', () => {
     const expectedSlugs = [
       'medication-interaction-checker',
       'pharmacogenomic-testing',
@@ -80,14 +80,20 @@ describe('Freemium Screening, Fictional Demos, Privacy Analytics & SEO Guides', 
       'how-to-check-prescription-side-effects',
       'understanding-fda-adverse-event-reports',
       'medication-review-for-caregivers',
+      'blood-thinner-drug-interactions',
+      'antidepressant-drug-interactions-cyp450',
+      'nsaid-drug-interactions-safety',
+      'statin-muscle-pain-slco1b1-genetics',
     ];
 
-    expect(SEO_GUIDES.length).toBe(10);
+    expect(SEO_GUIDES.length).toBe(14);
     for (const slug of expectedSlugs) {
       const guide = SEO_GUIDES_BY_SLUG[slug];
       expect(guide).toBeDefined();
       expect(guide.metaTitle.length).toBeGreaterThan(20);
       expect(guide.metaDescription.length).toBeGreaterThan(60);
+      expect(guide.publishedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(guide.updatedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       expect(guide.sections.length).toBeGreaterThanOrEqual(2);
       expect(guide.sources.length).toBeGreaterThanOrEqual(2);
       expect(guide.clinicianQuestions.length).toBeGreaterThanOrEqual(2);

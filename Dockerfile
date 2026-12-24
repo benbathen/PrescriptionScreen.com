@@ -18,6 +18,7 @@ RUN npm install --legacy-peer-deps
 
 # Copy application source files and build configurations (explicit allowlist of public assets)
 COPY angular.json tsconfig.json tsconfig.app.json .postcssrc.json ./
+COPY scripts ./scripts
 COPY src ./src
 COPY public/favicon.ico public/robots.txt public/sitemap.xml public/site.webmanifest ./public/
 

@@ -2,6 +2,8 @@ User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /screen
+Disallow: /assets/aistudio/
+Disallow: /private-source-docs/
 Disallow: /*?session_id=
 Disallow: /*?payment_status=
 

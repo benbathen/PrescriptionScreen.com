@@ -40,6 +40,14 @@ export interface ConversionEventMeta {
 }
 
 const GA4_RECORDED_TXNS_KEY = 'ps_ga4_recorded_txns';
+const PUBLIC_ATTRIBUTION_KEY = 'ps_public_attribution_v1';
+
+export interface PublicAttributionData {
+  entryPath: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+}
 
 const GA4_REPORT_ITEM = {
   item_id: 'physician_discussion_packet',
@@ -54,10 +62,10 @@ const GA4_REPORT_ITEM = {
  *
  * - First-party API (/api/analytics/event) receives only allowlisted event names
  *   and coarse non-PHI buckets.
- * - Google Analytics 4 (gtag) receives ONLY sanitized funnel milestones and
- *   standard ecommerce checkout/purchase events (currency, $20 value, CTA location)
- *   with ZERO PHI: never transmits medication names, dosages, DNA status,
- *   medication counts, patient names, conditions, URL query params, or findings.
+ * - Google Analytics 4 (gtag) receives ONLY sanitized funnel milestones,
+ *   sanitized public organic/UTM attribution, and standard ecommerce checkout/purchase
+ *   events (currency, $20 value, CTA location) with ZERO PHI: never transmits medication
+ *   names, dosages, DNA status, patient names, conditions, clinical query params, or findings.
  */
 @Injectable({
   providedIn: 'root',
@@ -74,6 +82,73 @@ export class AnalyticsService {
     return '5_plus';
   }
 
+  private sanitizeAttributionToken(raw: string | null | undefined): string | undefined {
+    const cleaned = (raw || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]/g, '')
+      .slice(0, 64);
+    return cleaned.length > 0 ? cleaned : undefined;
+  }
+
+  /**
+   * Captures first-touch non-PHI organic/campaign entry path and allowlisted UTM params
+   * strictly on public marketing/educational pages so downstream screening and purchase
+   * conversions can be attributed to organic search content without leaking PHI.
+   */
+  capturePublicAttribution(publicPath: string): void {
+    if (!isPlatformBrowser(this.platformId)) return;
+    const cleanPath = (publicPath || '/').split('?')[0].split('#')[0] || '/';
+    if (cleanPath.startsWith('/screen') || cleanPath.startsWith('/api')) return;
+
+    try {
+      if (sessionStorage.getItem(PUBLIC_ATTRIBUTION_KEY)) return;
+      const params = new URLSearchParams(window.location?.search || '');
+      const data: PublicAttributionData = {
+        entryPath: cleanPath,
+      };
+      const utmSource = this.sanitizeAttributionToken(params.get('utm_source'));
+      const utmMedium = this.sanitizeAttributionToken(params.get('utm_medium'));
+      const utmCampaign = this.sanitizeAttributionToken(params.get('utm_campaign'));
+      if (utmSource) data.utmSource = utmSource;
+      if (utmMedium) data.utmMedium = utmMedium;
+      if (utmCampaign) data.utmCampaign = utmCampaign;
+      sessionStorage.setItem(PUBLIC_ATTRIBUTION_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore storage errors in restricted browsing contexts
+    }
+  }
+
+  getPublicAttribution(): PublicAttributionData | null {
+    if (!isPlatformBrowser(this.platformId)) return null;
+    try {
+      const raw = sessionStorage.getItem(PUBLIC_ATTRIBUTION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<PublicAttributionData>;
+      if (!parsed || typeof parsed.entryPath !== 'string') return null;
+      return {
+        entryPath: parsed.entryPath.split('?')[0].split('#')[0] || '/',
+        utmSource: this.sanitizeAttributionToken(parsed.utmSource),
+        utmMedium: this.sanitizeAttributionToken(parsed.utmMedium),
+        utmCampaign: this.sanitizeAttributionToken(parsed.utmCampaign),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private getAttributionParams(): Record<string, string> {
+    const attr = this.getPublicAttribution();
+    if (!attr) return {};
+    const out: Record<string, string> = {
+      acquisition_entry_path: attr.entryPath,
+    };
+    if (attr.utmSource) out['acquisition_utm_source'] = attr.utmSource;
+    if (attr.utmMedium) out['acquisition_utm_medium'] = attr.utmMedium;
+    if (attr.utmCampaign) out['acquisition_utm_campaign'] = attr.utmCampaign;
+    return out;
+  }
+
   /**
    * Sends a strictly sanitized, non-PHI event to Google Analytics 4 via gtag().
    * Always uses transport_type: 'beacon' so checkout clicks survive page redirects.
@@ -85,6 +160,7 @@ export class AnalyticsService {
       if (typeof w.gtag !== 'function') return;
       const sanitizedOrigin = window.location?.origin || 'https://prescriptionscreen.com';
       w.gtag('event', eventName, {
+        ...this.getAttributionParams(),
         ...params,
         page_location: `${sanitizedOrigin}/`,
         transport_type: 'beacon',
@@ -353,6 +429,22 @@ export class AnalyticsService {
   }
 
   /**
+   * Fires a zero-PHI GA4 event when an educational/trust page visitor clicks a CTA
+   * to launch the free medication checker.
+   */
+  trackGuideCtaClicked(
+    guideSlug: string,
+    ctaType: 'header_checker' | 'banner_checker' | 'sample_preview' = 'banner_checker'
+  ): void {
+    const cleanSlug = this.sanitizeAttributionToken(guideSlug) || 'unknown';
+    this.sendGtagEvent('guide_cta_clicked', {
+      event_category: 'acquisition',
+      guide_slug: cleanSlug,
+      cta_type: ctaType,
+    });
+  }
+
+  /**
    * Sends a sanitized marketing/educational page view to Google Analytics (gtag)
    * strictly for public, non-clinical pages (never for clinical screening/results).
    */
@@ -362,6 +454,7 @@ export class AnalyticsService {
     const w = window as unknown as { gtag?: (...args: unknown[]) => void };
     if (typeof w.gtag === 'function') {
       w.gtag('event', 'page_view', {
+        ...this.getAttributionParams(),
         page_path: cleanPath,
         page_title: title,
         page_location: `${window.location.origin}${cleanPath}`,

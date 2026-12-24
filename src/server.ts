@@ -18,6 +18,11 @@ import Stripe from 'stripe';
 
 import { PRICING_CONFIG } from './app/config/pricing.config';
 import {
+  CANONICAL_ORIGIN,
+  buildRobotsTxt,
+  buildSitemapXml,
+} from './app/data/public-routes';
+import {
   VERIFIED_HISTORICAL_BENCHMARKS,
   MOORE_2010_DATASET_TOTALS,
 } from './app/utils/historical-benchmarks';
@@ -313,8 +318,54 @@ const angularApp = new AngularNodeAppEngine({
 // Security & privacy response headers (do not set X-Frame-Options to preserve embedded preview compatibility)
 app.use((_req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// Single-hop 301 canonicalization middleware (HTTPS + non-www + no trailing slash on non-root HTML routes)
+app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    next();
+    return;
+  }
+  if (req.path.startsWith('/api/')) {
+    next();
+    return;
+  }
+
+  const forwardedHost =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : '';
+  const rawHost = (forwardedHost || req.headers.host || '').toLowerCase();
+  const hostname = rawHost.split(':')[0];
+  const forwardedProto =
+    typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0].trim().toLowerCase()
+      : '';
+
+  const isProductionDomain =
+    hostname === 'prescriptionscreen.com' || hostname === 'www.prescriptionscreen.com';
+  const needsHostRedirect = hostname === 'www.prescriptionscreen.com';
+  const needsHttpsRedirect = isProductionDomain && forwardedProto === 'http';
+  const hasTrailingSlash = req.path.length > 1 && req.path.endsWith('/');
+  const normalizedPath = hasTrailingSlash ? req.path.replace(/\/+$/, '') || '/' : req.path;
+
+  if (needsHostRedirect || needsHttpsRedirect) {
+    const queryIndex = req.originalUrl.indexOf('?');
+    const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
+    res.redirect(301, `${CANONICAL_ORIGIN}${normalizedPath}${search}`);
+    return;
+  }
+
+  if (hasTrailingSlash) {
+    const queryIndex = req.originalUrl.indexOf('?');
+    const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : '';
+    res.redirect(301, `${normalizedPath}${search}`);
+    return;
+  }
+
   next();
 });
 
@@ -2628,76 +2679,29 @@ const CANONICAL_SITE_URL = (() => {
     try {
       const parsed = new URL(raw);
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        // Always normalize www.prescriptionscreen.com to apex HTTPS canonical origin
+        if (parsed.hostname.toLowerCase() === 'www.prescriptionscreen.com') {
+          return CANONICAL_ORIGIN;
+        }
         return parsed.origin;
       }
     } catch {
       // Ignore placeholder/invalid APP_URL values such as "MY_APP_URL"
     }
   }
-  return 'https://prescriptionscreen.com';
+  return CANONICAL_ORIGIN;
 })();
-
-const PUBLIC_SEO_GUIDE_SLUGS = [
-  '/resources',
-  '/medication-interaction-checker',
-  '/pharmacogenomic-testing',
-  '/how-to-read-a-pharmacogenomic-report',
-  '/cyp450-medication-metabolism',
-  '/cyp2c19-and-lexapro',
-  '/cyp2d6-medication-metabolism',
-  '/medication-review-checklist',
-  '/how-to-check-prescription-side-effects',
-  '/understanding-fda-adverse-event-reports',
-  '/medication-review-for-caregivers',
-];
 
 app.get('/robots.txt', (_req: ExpressRequest, res: ExpressResponse) => {
   res.type('text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.send(
-    [
-      'User-agent: *',
-      'Allow: /',
-      'Disallow: /api/',
-      'Disallow: /screen',
-      'Disallow: /*?session_id=',
-      'Disallow: /*?payment_status=',
-      '',
-      `Sitemap: ${CANONICAL_SITE_URL}/sitemap.xml`,
-      '',
-    ].join('\n')
-  );
+  res.send(buildRobotsTxt(CANONICAL_SITE_URL));
 });
 
 app.get('/sitemap.xml', (_req: ExpressRequest, res: ExpressResponse) => {
   res.type('application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
-  const guideEntries = PUBLIC_SEO_GUIDE_SLUGS.map(
-    (slug) => `  <url>
-    <loc>${CANONICAL_SITE_URL}${slug}</loc>
-    <changefreq>monthly</changefreq>
-    <priority>${slug === '/resources' ? '0.9' : '0.8'}</priority>
-  </url>`
-  ).join('\n');
-
-  res.send(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset
-  xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-  xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
-  <url>
-    <loc>${CANONICAL_SITE_URL}/</loc>
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
-    <video:video>
-      <video:thumbnail_loc>https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg</video:thumbnail_loc>
-      <video:title>How Prescription Screen Helps You Review Medications and Pharmacogenomic Factors</video:title>
-      <video:description>Walkthrough showing how Prescription Screen checks prescriptions for drug interactions, openFDA adverse event reports, and optional CYP450 pharmacogenomic guidelines to prepare a Physician Discussion Packet.</video:description>
-      <video:player_loc>https://www.youtube.com/embed/z0wZbw0rrCs</video:player_loc>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-  </url>
-${guideEntries}
-</urlset>`);
+  res.send(buildSitemapXml(CANONICAL_SITE_URL));
 });
 
 app.get('/site.webmanifest', (_req: ExpressRequest, res: ExpressResponse) => {
@@ -2734,6 +2738,12 @@ app.use(
 );
 
 app.use((req: ExpressRequest, res: ExpressResponse, next: NextFunction) => {
+  if (req.path === '/screen' || req.path.startsWith('/screen/')) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600');
+  }
   angularApp
     .handle(req)
     .then((response: unknown) =>

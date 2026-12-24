@@ -10,7 +10,7 @@ import {
   PLATFORM_ID,
 } from '@angular/core';
 import { CommonModule, isPlatformBrowser } from '@angular/common';
-import { Router, NavigationEnd, RouterOutlet, RouterLink } from '@angular/router';
+import { Router, NavigationEnd, RouterOutlet } from '@angular/router';
 import { ReactiveFormsModule, FormBuilder, FormGroup, Validators } from '@angular/forms';
 import { MatIconModule } from '@angular/material/icon';
 import { CryptoVault } from './services/crypto.service';
@@ -131,6 +131,10 @@ import { AuditLogService } from './services/audit-log.service';
 import { SessionSecurityService } from './services/session-security.service';
 import { PaymentService } from './services/payment.service';
 import { AnalyticsService, type CheckoutCtaLocation } from './services/analytics.service';
+import { SeoService } from './services/seo.service';
+import { ScreeningHandoffService } from './services/screening-handoff.service';
+import { SEO_GUIDES } from './data/seo-guides.data';
+import { TRUST_PAGES } from './data/public-routes';
 import { PRICING_CONFIG } from './config/pricing.config';
 import {
   LandingPage,
@@ -140,25 +144,16 @@ import {
 
 const GUIDE_ROUTE_PREFIXES = [
   '/resources',
-  '/medication-interaction-checker',
-  '/pharmacogenomic-testing',
-  '/how-to-read-a-pharmacogenomic-report',
-  '/cyp450-medication-metabolism',
-  '/cyp2c19-and-lexapro',
-  '/cyp2d6-medication-metabolism',
-  '/medication-review-checklist',
-  '/how-to-check-prescription-side-effects',
-  '/understanding-fda-adverse-event-reports',
-  '/medication-review-for-caregivers',
+  ...SEO_GUIDES.map((g) => g.path),
+  ...TRUST_PAGES.map((p) => p.path),
 ];
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
-  selector: 'app-root',
+  selector: 'app-clinical-workspace',
   imports: [
     CommonModule,
     RouterOutlet,
-    RouterLink,
     ReactiveFormsModule,
     MatIconModule,
     GeneDrugMatrix,
@@ -178,6 +173,8 @@ export class App implements OnInit {
   private readonly sanitizer = inject(DomSanitizer);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly seo = inject(SeoService);
+  private readonly handoff = inject(ScreeningHandoffService);
   readonly analytics = inject(AnalyticsService);
   readonly pricing = PRICING_CONFIG;
   readonly crypto = inject(CryptoVault);
@@ -1902,6 +1899,9 @@ export class App implements OnInit {
   returnToLandingHome() {
     this.showLandingPage.set(true);
     if (isPlatformBrowser(this.platformId)) {
+      if (this.router.url.startsWith('/screen')) {
+        void this.router.navigateByUrl('/');
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
@@ -2293,12 +2293,35 @@ export class App implements OnInit {
     this.passphraseInput.set(this.crypto.currentPassphrase());
     this.isGuideRoute.set(this.matchesGuidePath(this.router.url));
 
+    if (this.router.url.startsWith('/screen')) {
+      this.showLandingPage.set(false);
+      this.seo.applyRouteSeo({
+        title: 'Medication Screening Workspace | Prescription Screen',
+        description:
+          'Interactive medication interaction, FDA FAERS, and optional CYP450 pharmacogenomic screening workspace.',
+        path: '/screen',
+        robots: 'noindex, nofollow',
+        jsonLd: null,
+      });
+    }
+
     const navSub = this.router.events.subscribe((ev) => {
       if (ev instanceof NavigationEnd) {
         this.isGuideRoute.set(this.matchesGuidePath(ev.urlAfterRedirects || ev.url));
       }
     });
     this.destroyRef.onDestroy(() => navSub.unsubscribe());
+
+    const pendingHandoff = this.handoff.consumePending();
+    if (pendingHandoff) {
+      if (pendingHandoff.kind === 'free_screening') {
+        this.onStartFreeScreeningFromLanding(pendingHandoff.entries);
+      } else if (pendingHandoff.kind === 'demo_scenario') {
+        this.onStartDemoScenarioFromLanding(pendingHandoff.scenario);
+      } else {
+        this.onStartEmptyScreeningFromLanding();
+      }
+    }
 
     if (isPlatformBrowser(this.platformId)) {
       this.initLiveFaersData();

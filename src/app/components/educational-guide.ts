@@ -1,8 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
-  DOCUMENT,
-  OnDestroy,
+  DestroyRef,
   OnInit,
   PLATFORM_ID,
   computed,
@@ -11,14 +10,18 @@ import {
 } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Meta, Title } from '@angular/platform-browser';
 import { MatIconModule } from '@angular/material/icon';
-import { SEO_GUIDES, SEO_GUIDES_BY_SLUG, SeoGuideArticle } from '../data/seo-guides.data';
+import {
+  SEO_GUIDES,
+  SEO_GUIDES_BY_SLUG,
+  SEO_TOPIC_CLUSTERS,
+  getGuidesByCluster,
+  type SeoGuideArticle,
+  type SeoTopicCluster,
+} from '../data/seo-guides.data';
 import { AnalyticsService } from '../services/analytics.service';
+import { SeoService } from '../services/seo.service';
 import { PRICING_CONFIG } from '../config/pricing.config';
-
-const CANONICAL_ORIGIN = 'https://prescriptionscreen.com';
-const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
 
 @Component({
   selector: 'app-educational-guide',
@@ -36,15 +39,17 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
             <span class="font-bold text-lg text-slate-900 tracking-tight">Prescription Screen</span>
           </a>
 
-          <nav class="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-700" aria-label="Educational guide navigation">
+          <nav class="hidden md:flex items-center gap-6 text-sm font-medium text-slate-700" aria-label="Educational guide navigation">
             <a routerLink="/" class="hover:text-teal-800 py-2">Free Checker</a>
             <a routerLink="/resources" class="hover:text-teal-800 py-2 font-semibold text-teal-900">All Guides</a>
             <a routerLink="/pharmacogenomic-testing" class="hover:text-teal-800 py-2">PGx Testing</a>
             <a routerLink="/understanding-fda-adverse-event-reports" class="hover:text-teal-800 py-2">FDA FAERS</a>
+            <a routerLink="/methodology" class="hover:text-teal-800 py-2">Methodology</a>
           </nav>
 
           <a
             routerLink="/"
+            (click)="trackCta('header_checker')"
             class="inline-flex items-center gap-1.5 min-h-[44px] px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors whitespace-nowrap">
             <span>Check Meds Free</span>
             <mat-icon class="text-base">arrow_forward</mat-icon>
@@ -59,16 +64,22 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
             <!-- Breadcrumb -->
             <nav class="flex flex-wrap items-center gap-2 text-sm text-slate-600 mb-6" aria-label="Breadcrumb">
               <a routerLink="/" class="hover:text-teal-800">Home</a>
-              <span>/</span>
+              <span aria-hidden="true">/</span>
               <a routerLink="/resources" class="hover:text-teal-800">Educational Guides</a>
-              <span>/</span>
+              <span aria-hidden="true">/</span>
               <span class="text-slate-900 font-medium">{{ guide.category }}</span>
             </nav>
 
             <!-- Article Header -->
             <header class="space-y-4 pb-8 border-b border-slate-200">
-              <div class="text-sm font-semibold text-teal-800">
-                {{ guide.category }} &middot; {{ guide.readTimeMinutes }} min read &middot; Reviewed {{ guide.updatedDate }}
+              <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-600">
+                <span class="font-semibold text-teal-800">{{ guide.category }}</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>{{ guide.readTimeMinutes }} min read</span>
+                <span aria-hidden="true">&middot;</span>
+                <span>Published <time [attr.datetime]="guide.publishedDate">{{ guide.publishedDate }}</time></span>
+                <span aria-hidden="true">&middot;</span>
+                <span>Updated <time [attr.datetime]="guide.updatedDate">{{ guide.updatedDate }}</time></span>
               </div>
               <h1 class="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
                 {{ guide.title }}
@@ -76,6 +87,17 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
               <p class="text-base sm:text-lg text-slate-700 leading-relaxed">
                 {{ guide.summary }}
               </p>
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600 pt-1">
+                <span>
+                  By <strong class="text-slate-800">{{ guide.authorName }}</strong>
+                </span>
+                <a routerLink="/editorial-policy" class="text-teal-800 hover:text-teal-950 underline underline-offset-2">
+                  Editorial &amp; Sourcing Standards
+                </a>
+                <a routerLink="/methodology" class="text-teal-800 hover:text-teal-950 underline underline-offset-2">
+                  Evidence Methodology
+                </a>
+              </div>
             </header>
 
             <!-- Key Takeaways -->
@@ -120,6 +142,18 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
               </ol>
             </section>
 
+            <!-- YMYL Evidence & FAERS Caveat Notice -->
+            <aside class="mt-8 rounded-2xl bg-slate-100/90 border border-slate-200 p-5 text-sm text-slate-700 leading-relaxed space-y-1.5">
+              <div class="font-bold text-slate-900 flex items-center gap-1.5">
+                <mat-icon class="text-base text-teal-700">verified_user</mat-icon>
+                <span>Evidence Scope &amp; Safety Reminder</span>
+              </div>
+              <p>
+                This guide summarizes primary public regulatory and pharmacogenetic documentation (FDA, DailyMed, CPIC, PharmGKB/ClinPGx, and peer-reviewed publications) for educational appointment preparation. Post-market adverse event reports (FAERS) reflect spontaneous reporting signals and do not prove causation or personal risk. Never start, stop, or adjust a medication without your physician or pharmacist.
+                <a routerLink="/methodology" class="text-teal-800 hover:text-teal-950 font-semibold underline underline-offset-2 ml-1">Read our Methodology</a>.
+              </p>
+            </aside>
+
             <!-- Free Medication Checker CTA Banner -->
             <section class="mt-10 rounded-2xl bg-slate-900 text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
               <div class="space-y-1.5">
@@ -130,6 +164,7 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
               </div>
               <a
                 routerLink="/"
+                (click)="trackCta('banner_checker')"
                 class="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-base transition-colors whitespace-nowrap shrink-0">
                 <span>Check My Medications &mdash; FREE</span>
                 <mat-icon class="text-lg">arrow_forward</mat-icon>
@@ -164,8 +199,11 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
                     <a
                       [routerLink]="rel.path"
                       class="rounded-xl bg-white border border-slate-200 hover:border-teal-600 p-4 transition-colors flex flex-col justify-between">
-                      <span class="font-bold text-base text-slate-900 leading-snug">{{ rel.title }}</span>
-                      <span class="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-teal-800">
+                      <div>
+                        <span class="text-xs font-semibold text-teal-800">{{ rel.category }}</span>
+                        <div class="mt-1 font-bold text-base text-slate-900 leading-snug">{{ rel.title }}</div>
+                      </div>
+                      <span class="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-teal-800">
                         Read guide <mat-icon class="text-sm">arrow_forward</mat-icon>
                       </span>
                     </a>
@@ -173,40 +211,90 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
                 </div>
               </section>
             }
+
+            <!-- Topic Cluster Sibling Links -->
+            @if (clusterSiblingGuides().length > 0 && currentCluster(); as cluster) {
+              <section class="mt-8 pt-6 border-t border-slate-200">
+                <h2 class="text-base font-bold text-slate-900">More in {{ cluster.name }}</h2>
+                <div class="mt-3 flex flex-wrap gap-2.5">
+                  @for (sib of clusterSiblingGuides(); track sib.slug) {
+                    <a
+                      [routerLink]="sib.path"
+                      class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-slate-200 hover:border-teal-600 text-sm font-medium text-slate-800 hover:text-teal-900 transition-colors">
+                      <span>{{ sib.title }}</span>
+                      <mat-icon class="text-sm text-teal-700">arrow_forward</mat-icon>
+                    </a>
+                  }
+                </div>
+              </section>
+            }
           </article>
         } @else {
-          <!-- /resources EDUCATIONAL LIBRARY HUB -->
-          <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-8">
-            <div class="max-w-3xl space-y-3">
+          <!-- /resources EDUCATIONAL LIBRARY HUB ORGANIZED BY TOPIC CLUSTERS -->
+          <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-12">
+            <header class="max-w-3xl space-y-3">
               <nav class="flex items-center gap-2 text-sm text-slate-600" aria-label="Breadcrumb">
                 <a routerLink="/" class="hover:text-teal-800">Home</a>
-                <span>/</span>
+                <span aria-hidden="true">/</span>
                 <span class="text-slate-900 font-medium">Educational Resources</span>
               </nav>
               <h1 class="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight">
                 Medication Safety &amp; Pharmacogenomics Guides
               </h1>
               <p class="text-base sm:text-lg text-slate-700 leading-relaxed">
-                Plain-English educational guides covering drug interactions, CYP450 genetics, FDA adverse event reporting, and preparing clear questions for your physician or pharmacist.
+                {{ allGuides.length }} plain-English, primary-source educational guides organized into four clinical topic clusters: drug interactions, CYP450 pharmacogenomics, FDA FAERS safety signals, and appointment preparation.
               </p>
-            </div>
+              <div class="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-sm font-medium">
+                <a routerLink="/methodology" class="text-teal-800 hover:text-teal-950 underline underline-offset-2">Evidence Methodology</a>
+                <a routerLink="/editorial-policy" class="text-teal-800 hover:text-teal-950 underline underline-offset-2">Editorial Policy</a>
+                <a routerLink="/privacy-policy" class="text-teal-800 hover:text-teal-950 underline underline-offset-2">Privacy &amp; Data Handling</a>
+              </div>
+            </header>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-              @for (item of allGuides; track item.slug) {
-                <a
-                  [routerLink]="item.path"
-                  class="rounded-2xl bg-white border border-slate-200 hover:border-teal-600 p-6 transition-colors flex flex-col justify-between">
-                  <div>
-                    <div class="text-xs font-semibold text-teal-800">{{ item.category }} &middot; {{ item.readTimeMinutes }} min read</div>
-                    <h2 class="mt-1.5 text-xl font-bold text-slate-900 leading-snug">{{ item.title }}</h2>
-                    <p class="mt-2 text-base text-slate-700 leading-relaxed">{{ item.summary }}</p>
-                  </div>
-                  <span class="mt-4 inline-flex items-center gap-1 text-base font-semibold text-teal-800">
-                    Read full guide <mat-icon class="text-lg">arrow_forward</mat-icon>
-                  </span>
-                </a>
-              }
-            </div>
+            @for (cluster of topicClusters; track cluster.id) {
+              <section class="space-y-4">
+                <div class="max-w-3xl border-b border-slate-200 pb-3">
+                  <h2 class="text-2xl font-bold text-slate-900 tracking-tight">{{ cluster.name }}</h2>
+                  <p class="mt-1 text-base text-slate-600 leading-relaxed">{{ cluster.description }}</p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  @for (item of guidesForCluster(cluster.id); track item.slug) {
+                    <a
+                      [routerLink]="item.path"
+                      class="rounded-2xl bg-white border border-slate-200 hover:border-teal-600 p-6 transition-colors flex flex-col justify-between">
+                      <div>
+                        <div class="text-xs font-semibold text-teal-800">
+                          {{ item.category }} &middot; {{ item.readTimeMinutes }} min read &middot; Updated {{ item.updatedDate }}
+                        </div>
+                        <h3 class="mt-1.5 text-xl font-bold text-slate-900 leading-snug">{{ item.title }}</h3>
+                        <p class="mt-2 text-base text-slate-700 leading-relaxed">{{ item.summary }}</p>
+                      </div>
+                      <span class="mt-4 inline-flex items-center gap-1 text-base font-semibold text-teal-800">
+                        Read full guide <mat-icon class="text-lg">arrow_forward</mat-icon>
+                      </span>
+                    </a>
+                  }
+                </div>
+              </section>
+            }
+
+            <!-- Hub CTA Banner -->
+            <section class="rounded-2xl bg-slate-900 text-white p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+              <div class="space-y-1.5">
+                <h2 class="text-xl sm:text-2xl font-bold text-white">Ready to Check Your Own Medication List?</h2>
+                <p class="text-sm sm:text-base text-slate-200 leading-relaxed">
+                  Start with our free medication interaction and FDA adverse-event checker—no account, credit card, or DNA test required. Optional {{ pricing.displayShort }} Physician Discussion Packet PDF.
+                </p>
+              </div>
+              <a
+                routerLink="/"
+                (click)="trackCta('banner_checker')"
+                class="inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-base transition-colors whitespace-nowrap shrink-0">
+                <span>Check My Medications &mdash; FREE</span>
+                <mat-icon class="text-lg">arrow_forward</mat-icon>
+              </a>
+            </section>
           </div>
         }
       </main>
@@ -216,8 +304,9 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
           <div class="flex flex-wrap gap-x-6 gap-y-2 text-slate-200">
             <a routerLink="/" class="hover:text-white">Free Medication Checker</a>
             <a routerLink="/resources" class="hover:text-white">All Educational Guides</a>
-            <a routerLink="/understanding-fda-adverse-event-reports" class="hover:text-white">Understanding FDA FAERS</a>
-            <a routerLink="/medication-review-checklist" class="hover:text-white">Medication Review Checklist</a>
+            <a routerLink="/methodology" class="hover:text-white">Methodology</a>
+            <a routerLink="/editorial-policy" class="hover:text-white">Editorial Policy</a>
+            <a routerLink="/privacy-policy" class="hover:text-white">Privacy Policy</a>
           </div>
           <p>
             <strong>Medical Disclaimer:</strong> Educational information only—not medical advice, diagnosis, or treatment. Always consult a licensed physician or pharmacist before starting, stopping, or changing any medication.
@@ -227,21 +316,27 @@ const JSONLD_SCRIPT_ID = 'ps-route-jsonld';
     </div>
   `,
 })
-export class EducationalGuide implements OnInit, OnDestroy {
+export class EducationalGuide implements OnInit {
   private readonly route = inject(ActivatedRoute);
-  private readonly titleService = inject(Title);
-  private readonly metaService = inject(Meta);
-  private readonly document = inject(DOCUMENT);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly platformId = inject(PLATFORM_ID);
+  private readonly seo = inject(SeoService);
   private readonly analytics = inject(AnalyticsService);
 
   readonly pricing = PRICING_CONFIG;
   readonly allGuides = SEO_GUIDES;
+  readonly topicClusters = SEO_TOPIC_CLUSTERS;
   readonly currentSlug = signal<string | null>(null);
 
   readonly article = computed<SeoGuideArticle | null>(() => {
     const slug = this.currentSlug();
     return slug ? SEO_GUIDES_BY_SLUG[slug] || null : null;
+  });
+
+  readonly currentCluster = computed<SeoTopicCluster | null>(() => {
+    const art = this.article();
+    if (!art) return null;
+    return SEO_TOPIC_CLUSTERS.find((c) => c.id === art.clusterId) || null;
   });
 
   readonly relatedGuides = computed<SeoGuideArticle[]>(() => {
@@ -252,93 +347,66 @@ export class EducationalGuide implements OnInit, OnDestroy {
       .filter((g): g is SeoGuideArticle => Boolean(g));
   });
 
-  ngOnInit(): void {
-    const slugFromData = this.route.snapshot.data['slug'] as string | undefined;
-    this.currentSlug.set(slugFromData || null);
-    this.applySeoMetadata();
+  readonly clusterSiblingGuides = computed<SeoGuideArticle[]>(() => {
+    const art = this.article();
+    if (!art) return [];
+    const relatedSet = new Set(art.relatedSlugs);
+    return getGuidesByCluster(art.clusterId).filter(
+      (g) => g.slug !== art.slug && !relatedSet.has(g.slug)
+    );
+  });
 
-    if (isPlatformBrowser(this.platformId)) {
-      const art = this.article();
-      const pagePath = art ? art.path : '/resources';
-      const pageTitle = art
-        ? art.metaTitle
-        : 'Medication Safety & Pharmacogenomics Guides | Prescription Screen';
-      this.analytics.trackPublicMarketingPageView(pagePath, pageTitle);
-      window.scrollTo({ top: 0 });
-    }
+  guidesForCluster(clusterId: SeoTopicCluster['id']): SeoGuideArticle[] {
+    return getGuidesByCluster(clusterId);
   }
 
-  ngOnDestroy(): void {
-    const existing = this.document.getElementById(JSONLD_SCRIPT_ID);
-    if (existing) existing.remove();
+  ngOnInit(): void {
+    const sub = this.route.data.subscribe((data) => {
+      const slugFromData = data['slug'] as string | undefined;
+      this.currentSlug.set(slugFromData || null);
+      this.applySeoMetadata();
+
+      if (isPlatformBrowser(this.platformId)) {
+        const art = this.article();
+        const pagePath = art ? art.path : '/resources';
+        const pageTitle = art
+          ? art.metaTitle
+          : 'Medication Safety & Pharmacogenomics Guides | Prescription Screen';
+        this.analytics.capturePublicAttribution(pagePath);
+        this.analytics.trackPublicMarketingPageView(pagePath, pageTitle);
+        window.scrollTo({ top: 0 });
+      }
+    });
+    this.destroyRef.onDestroy(() => sub.unsubscribe());
+  }
+
+  trackCta(ctaType: 'header_checker' | 'banner_checker'): void {
+    const art = this.article();
+    this.analytics.trackGuideCtaClicked(art ? art.slug : 'resources_hub', ctaType);
   }
 
   private applySeoMetadata(): void {
     const art = this.article();
-    const pageTitle = art
-      ? art.metaTitle
-      : 'Medication Safety & Pharmacogenomics Guides | Prescription Screen';
-    const description = art
-      ? art.metaDescription
-      : 'Browse evidence-based patient guides on medication interactions, CYP450 pharmacogenomic testing, FDA FAERS adverse event reports, and appointment preparation.';
-    const canonicalUrl = `${CANONICAL_ORIGIN}${art ? art.path : '/resources'}`;
-
-    this.titleService.setTitle(pageTitle);
-    this.metaService.updateTag({ name: 'description', content: description });
-    this.metaService.updateTag({ name: 'robots', content: 'index, follow' });
-    this.metaService.updateTag({ property: 'og:title', content: pageTitle });
-    this.metaService.updateTag({ property: 'og:description', content: description });
-    this.metaService.updateTag({ property: 'og:url', content: canonicalUrl });
-    this.metaService.updateTag({ name: 'twitter:title', content: pageTitle });
-    this.metaService.updateTag({ name: 'twitter:description', content: description });
-
-    let canonical = this.document.querySelector('link[rel="canonical"]');
-    if (!canonical) {
-      canonical = this.document.createElement('link');
-      canonical.setAttribute('rel', 'canonical');
-      this.document.head.appendChild(canonical);
+    if (art) {
+      this.seo.applyRouteSeo({
+        title: art.metaTitle,
+        description: art.metaDescription,
+        path: art.path,
+        ogType: 'article',
+        publishedTime: art.publishedDate,
+        modifiedTime: art.updatedDate,
+        articleSection: art.category,
+        jsonLd: this.seo.buildGuideArticleJsonLd(art),
+      });
+    } else {
+      this.seo.applyRouteSeo({
+        title: 'Medication Safety & Pharmacogenomics Guides | Prescription Screen',
+        description:
+          'Browse 14 evidence-based patient guides covering medication interactions, CYP450 pharmacogenomic testing, FDA FAERS adverse event reports, and doctor visit preparation.',
+        path: '/resources',
+        ogType: 'website',
+        jsonLd: this.seo.buildResourcesHubJsonLd(this.allGuides),
+      });
     }
-    canonical.setAttribute('href', canonicalUrl);
-
-    const existingScript = this.document.getElementById(JSONLD_SCRIPT_ID);
-    if (existingScript) existingScript.remove();
-
-    const jsonLd = art
-      ? {
-          '@context': 'https://schema.org',
-          '@graph': [
-            {
-              '@type': 'Article',
-              headline: art.title,
-              description: art.metaDescription,
-              dateModified: art.updatedDate,
-              datePublished: art.updatedDate,
-              author: { '@type': 'Organization', name: 'Prescription Screen' },
-              publisher: { '@type': 'Organization', name: 'Prescription Screen', url: CANONICAL_ORIGIN },
-              mainEntityOfPage: canonicalUrl,
-            },
-            {
-              '@type': 'BreadcrumbList',
-              itemListElement: [
-                { '@type': 'ListItem', position: 1, name: 'Home', item: `${CANONICAL_ORIGIN}/` },
-                { '@type': 'ListItem', position: 2, name: 'Educational Guides', item: `${CANONICAL_ORIGIN}/resources` },
-                { '@type': 'ListItem', position: 3, name: art.title, item: canonicalUrl },
-              ],
-            },
-          ],
-        }
-      : {
-          '@context': 'https://schema.org',
-          '@type': 'CollectionPage',
-          name: 'Medication Safety & Pharmacogenomics Guides',
-          description,
-          url: canonicalUrl,
-        };
-
-    const script = this.document.createElement('script');
-    script.id = JSONLD_SCRIPT_ID;
-    script.type = 'application/ld+json';
-    script.textContent = JSON.stringify(jsonLd);
-    this.document.head.appendChild(script);
   }
 }

@@ -25,7 +25,7 @@
   <link rel="canonical" href="https://prescriptionscreen.com/">
   <link rel="manifest" href="/site.webmanifest">
 
-  <!-- Open Graph / Social Share Card -->
+  <!-- Open Graph / Social Share Card (updated dynamically per route via SeoService) -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Prescription Screen">
   <meta property="og:locale" content="en_US">
@@ -47,139 +47,23 @@
   <link rel="icon" type="image/x-icon" href="favicon.ico">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
-  <link rel="dns-prefetch" href="https://www.youtube.com">
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Material+Icons&family=Material+Icons+Outlined&display=swap" rel="stylesheet">
+  <link rel="dns-prefetch" href="https://i.ytimg.com">
 
-  <!-- Schema.org Structured Data (JSON-LD) -->
-  <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "Organization",
-        "@id": "https://prescriptionscreen.com/#organization",
-        "name": "Prescription Screen",
-        "url": "https://prescriptionscreen.com/",
-        "description": "Independent medication screening and research-organization platform helping patients review potential drug interactions, FDA adverse event reports, and optional CYP450 pharmacogenomic guidelines before doctor or pharmacist visits.",
-        "sameAs": [
-          "https://youtu.be/z0wZbw0rrCs"
-        ]
-      },
-      {
-        "@type": "WebSite",
-        "@id": "https://prescriptionscreen.com/#website",
-        "name": "Prescription Screen",
-        "url": "https://prescriptionscreen.com/",
-        "inLanguage": "en-US",
-        "publisher": {
-          "@id": "https://prescriptionscreen.com/#organization"
-        }
-      },
-      {
-        "@type": "WebApplication",
-        "@id": "https://prescriptionscreen.com/#webapp",
-        "name": "Prescription Screen",
-        "url": "https://prescriptionscreen.com/",
-        "description": "Free medication interaction and FDA adverse-event screening tool with optional CYP450 pharmacogenomic review and an optional $20 printable Physician Discussion Packet.",
-        "applicationCategory": "HealthApplication",
-        "operatingSystem": "All",
-        "browserRequirements": "Requires a modern web browser with JavaScript enabled",
-        "screenshot": "https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg",
-        "featureList": [
-          "Free manual medication interaction screening with no account or credit card required",
-          "openFDA FAERS real-world adverse event reporting lookup",
-          "Optional pharmacogenomic screening against published CPIC guidelines (CYP2C19, CYP2D6, CYP2B6, CYP3A4, CYP2C9, SLCO1B1)",
-          "Local in-browser parsing of uploaded medical records and supported genetic reports",
-          "Optional $20 one-time printable Physician Discussion Packet PDF with clinical references and clinician questions"
-        ],
-        "offers": [
-          {
-            "@type": "Offer",
-            "name": "Free Preliminary Medication Screen",
-            "price": "0.00",
-            "priceCurrency": "USD",
-            "availability": "https://schema.org/InStock",
-            "url": "https://prescriptionscreen.com/"
-          },
-          {
-            "@type": "Offer",
-            "name": "Personalized Medication Report & Physician Discussion Packet (PDF)",
-            "price": "20.00",
-            "priceCurrency": "USD",
-            "availability": "https://schema.org/InStock",
-            "url": "https://prescriptionscreen.com/"
-          }
-        ],
-        "provider": {
-          "@id": "https://prescriptionscreen.com/#organization"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "@id": "https://prescriptionscreen.com/#video",
-        "name": "How Prescription Screen Organizes Medication Interactions, Adverse Event Reports, and Genetic Factors",
-        "description": "Walkthrough showing how Prescription Screen checks medications for potential drug interactions, openFDA FAERS adverse event reports, and optional CYP450 pharmacogenomic guidelines to prepare a Physician Discussion Packet.",
-        "thumbnailUrl": [
-          "https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg",
-          "https://i.ytimg.com/vi/z0wZbw0rrCs/hqdefault.jpg"
-        ],
-        "contentUrl": "https://youtu.be/z0wZbw0rrCs",
-        "embedUrl": "https://www.youtube.com/embed/z0wZbw0rrCs",
-        "isFamilyFriendly": true,
-        "publisher": {
-          "@id": "https://prescriptionscreen.com/#organization"
-        }
-      },
-      {
-        "@type": "FAQPage",
-        "@id": "https://prescriptionscreen.com/#faq",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "Do I need a DNA test or medical records to start?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. You can enter your medications manually on the homepage and view free preliminary results immediately—including potential drug interactions, safety precautions, basic FDA adverse event information, and whether published pharmacogenomic guidelines exist for your medications. Uploading a DNA report or medical record is completely optional."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "What is free versus what is included in the $20 report?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "The free screen lets you check multiple medications, view potential drug-drug interactions, essential safety warnings, basic openFDA adverse event summaries, and see which medications have published genetic guidelines. The optional $20 one-time personalized report provides an organized, printable Physician Discussion Packet PDF with detailed pharmacogenomic explanations (when supported test results are provided), statistical disproportionality analysis, organized scientific references, and tailored questions for your doctor or pharmacist."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How is my information handled?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Uploaded PDF records and supported DNA files are parsed locally in your web browser, and Prescription Screen does not require an account or store your personal documents on a server database. When you check medications, generic medication names (without your name or personal identifiers) are queried through our server to public medical databases such as openFDA FAERS, Health Canada, DailyMed, and PharmGKB/ClinPGx. Payments are processed securely by Stripe using anonymous purchase references."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does an FDA adverse event report mean a medication definitely causes that side effect?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. The FDA Adverse Event Reporting System (FAERS) collects voluntary and mandatory reports from patients, clinicians, and manufacturers. Reporting patterns and statistical disproportionality ratios (such as PRR or ROR) highlight signals worth discussing with a clinician, but they do not prove causation, measure true incidence, or estimate your individual probability of experiencing a side effect."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does Prescription Screen replace my physician or pharmacist?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. Prescription Screen is an educational research and appointment-preparation tool. It does not provide medical advice, clinical diagnosis, or treatment recommendations. Never start, stop, or change any medication without consulting a licensed physician or pharmacist."
-            }
-          }
-        ]
-      }
-    ]
-  }
-  </script>
+  <!-- Non-render-blocking Google Fonts (unused Material Icons Outlined removed for faster LCP) -->
+  <link
+    rel="preload"
+    as="style"
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Material+Icons&display=swap">
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Material+Icons&display=swap"
+    media="print"
+    onload="this.media='all'">
+  <noscript>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Material+Icons&display=swap">
+  </noscript>
 </head>
 <body class="h-full min-h-screen bg-slate-50 font-sans text-base selection:bg-teal-500/20 selection:text-teal-900">
   <app-root></app-root>

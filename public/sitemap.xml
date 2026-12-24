@@ -4,69 +4,125 @@
   xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
   <url>
     <loc>https://prescriptionscreen.com/</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <video:video>
       <video:thumbnail_loc>https://i.ytimg.com/vi/z0wZbw0rrCs/maxresdefault.jpg</video:thumbnail_loc>
       <video:title>How Prescription Screen Helps You Review Medications and Pharmacogenomic Factors</video:title>
       <video:description>Walkthrough showing how Prescription Screen checks prescriptions for drug interactions, openFDA adverse event reports, and optional CYP450 pharmacogenomic guidelines to prepare a Physician Discussion Packet.</video:description>
+      <video:content_loc>https://prescriptionscreen.com/assets/video/intro_compressed.mp4</video:content_loc>
       <video:player_loc>https://www.youtube.com/embed/z0wZbw0rrCs</video:player_loc>
+      <video:publication_date>2026-02-01T00:00:00Z</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/resources</loc>
-    <changefreq>monthly</changefreq>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/medication-interaction-checker</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/blood-thinner-drug-interactions</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/antidepressant-drug-interactions-cyp450</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/nsaid-drug-interactions-safety</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/pharmacogenomic-testing</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/how-to-read-a-pharmacogenomic-report</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/cyp450-medication-metabolism</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/cyp2c19-and-lexapro</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/cyp2d6-medication-metabolism</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/statin-muscle-pain-slco1b1-genetics</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/medication-review-checklist</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/how-to-check-prescription-side-effects</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/understanding-fda-adverse-event-reports</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
     <loc>https://prescriptionscreen.com/medication-review-for-caregivers</loc>
+    <lastmod>2026-03-15</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/methodology</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/editorial-policy</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
+    <loc>https://prescriptionscreen.com/privacy-policy</loc>
+    <lastmod>2026-03-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
   </url>
 </urlset>

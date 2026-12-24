@@ -17,10 +17,38 @@ import { RouterLink } from '@angular/router';
 import { MatIconModule } from '@angular/material/icon';
 import { AnalyticsService } from '../services/analytics.service';
 import { PRICING_CONFIG } from '../config/pricing.config';
+import { SEO_GUIDES } from '../data/seo-guides.data';
 import {
   AutocompleteDrugRecord,
   searchLocalMedicationAutocomplete,
 } from '../utils/medication-autocomplete';
+
+export const HOMEPAGE_FAQS = [
+  {
+    q: 'Do I need a DNA test or medical records to start?',
+    a: 'No. You can enter your medications directly on this page and view free preliminary results right away—including potential drug interactions, important safety warnings, basic FDA adverse event information, and whether genetic guidelines exist for your medications. Uploading a DNA report or medical record is completely optional.',
+  },
+  {
+    q: 'What is included for free versus the $20 personalized report?',
+    a: 'The free screen covers manual medication entry, drug-drug interaction screening, essential safety warnings, basic openFDA adverse event summaries, and genetic guideline availability. The optional $20 one-time report provides a professionally formatted, printable Physician Discussion Packet PDF with detailed pharmacogenomic explanations (when supported test results are provided), statistical adverse event tables, organized scientific citations, and tailored questions for your doctor or pharmacist.',
+  },
+  {
+    q: 'Is the $20 report a subscription?',
+    a: 'No. It is a single $20.00 USD one-time payment processed securely via Stripe, with no subscription and no recurring charges.',
+  },
+  {
+    q: 'How is my health information handled?',
+    a: 'Uploaded PDF records and supported DNA files are parsed locally in your browser without requiring an account or storing your documents in a server database. When looking up live public medical data, generic medication names (without your name or personal identifiers) are queried through our server to openFDA, Health Canada, DailyMed, and PharmGKB/ClinPGx. Payments use anonymous purchase references only.',
+  },
+  {
+    q: 'What does an FDA adverse event signal mean?',
+    a: 'The FDA Adverse Event Reporting System (FAERS) collects real-world side-effect reports from patients, clinicians, and manufacturers. Reporting frequencies and statistical ratios such as PRR highlight topics to discuss with your clinician, but they do not prove causation or measure your individual chance of having a side effect.',
+  },
+  {
+    q: 'Does Prescription Screen provide medical advice?',
+    a: 'No. Prescription Screen is an educational research and appointment-preparation tool. Never start, stop, or adjust any medication without consulting a licensed physician or pharmacist.',
+  },
+];
 
 export interface LandingMedicationEntry {
   name: string;
@@ -721,7 +749,7 @@ interface MedicationSuggestion {
               </p>
             </div>
             <a routerLink="/resources" class="inline-flex items-center gap-1.5 min-h-[44px] text-base font-semibold text-teal-800 hover:text-teal-950 whitespace-nowrap">
-              <span>View All 10 Guides</span>
+              <span>View All {{ totalGuideCount }} Guides</span>
               <mat-icon class="text-lg">arrow_forward</mat-icon>
             </a>
           </div>
@@ -761,9 +789,9 @@ interface MedicationSuggestion {
                       {{ openFaqIndex() === idx ? 'expand_less' : 'expand_more' }}
                     </mat-icon>
                   </button>
-                  @if (openFaqIndex() === idx) {
-                    <p class="mt-2.5 pr-8 text-base text-slate-700 leading-relaxed">{{ item.a }}</p>
-                  }
+                  <p
+                    class="mt-2.5 pr-8 text-base text-slate-700 leading-relaxed"
+                    [class.hidden]="openFaqIndex() !== idx">{{ item.a }}</p>
                 </div>
               }
             </div>
@@ -814,7 +842,9 @@ interface MedicationSuggestion {
             <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
               <a href="#checker" (click)="scrollToSection($event, 'checker')" class="hover:text-white transition-colors">Free Checker</a>
               <a routerLink="/resources" class="hover:text-white transition-colors">Educational Guides</a>
-              <a routerLink="/medication-interaction-checker" class="hover:text-white transition-colors">Interaction Guide</a>
+              <a routerLink="/methodology" class="hover:text-white transition-colors">Methodology</a>
+              <a routerLink="/editorial-policy" class="hover:text-white transition-colors">Editorial Policy</a>
+              <a routerLink="/privacy-policy" class="hover:text-white transition-colors">Privacy Policy</a>
               <a routerLink="/pharmacogenomic-testing" class="hover:text-white transition-colors">Pharmacogenomic Testing</a>
               <a routerLink="/understanding-fda-adverse-event-reports" class="hover:text-white transition-colors">FDA FAERS Guide</a>
             </div>
@@ -1052,32 +1082,8 @@ export class LandingPage implements OnInit, OnDestroy {
     },
   ];
 
-  readonly faqs = [
-    {
-      q: 'Do I need a DNA test or medical records to start?',
-      a: 'No. You can enter your medications directly on this page and view free preliminary results right away—including potential drug interactions, important safety warnings, basic FDA adverse event information, and whether genetic guidelines exist for your medications. Uploading a DNA report or medical record is completely optional.',
-    },
-    {
-      q: 'What is included for free versus the $20 personalized report?',
-      a: 'The free screen covers manual medication entry, drug-drug interaction screening, essential safety warnings, basic openFDA adverse event summaries, and genetic guideline availability. The optional $20 one-time report provides a professionally formatted, printable Physician Discussion Packet PDF with detailed pharmacogenomic explanations (when supported test results are provided), statistical adverse event tables, organized scientific citations, and tailored questions for your doctor or pharmacist.',
-    },
-    {
-      q: 'Is the $20 report a subscription?',
-      a: 'No. It is a single $20.00 USD one-time payment processed securely via Stripe, with no subscription and no recurring charges.',
-    },
-    {
-      q: 'How is my health information handled?',
-      a: 'Uploaded PDF records and supported DNA files are parsed locally in your browser without requiring an account or storing your documents in a server database. When looking up live public medical data, generic medication names (without your name or personal identifiers) are queried through our server to openFDA, Health Canada, DailyMed, and PharmGKB/ClinPGx. Payments use anonymous purchase references only.',
-    },
-    {
-      q: 'What does an FDA adverse event signal mean?',
-      a: 'The FDA Adverse Event Reporting System (FAERS) collects real-world side-effect reports from patients, clinicians, and manufacturers. Reporting frequencies and statistical ratios such as PRR highlight topics to discuss with your clinician, but they do not prove causation or measure your individual chance of having a side effect.',
-    },
-    {
-      q: 'Does Prescription Screen provide medical advice?',
-      a: 'No. Prescription Screen is an educational research and appointment-preparation tool. Never start, stop, or adjust any medication without consulting a licensed physician or pharmacist.',
-    },
-  ];
+  readonly totalGuideCount = SEO_GUIDES.length;
+  readonly faqs = HOMEPAGE_FAQS;
 
   private medInputDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private dosageDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1135,8 +1141,9 @@ export class LandingPage implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     if (isPlatformBrowser(this.platformId)) {
+      this.analytics.capturePublicAttribution('/');
       this.analytics.track('landing_viewed', undefined, 'home_load');
-      this.analytics.trackPublicMarketingPageView('/', 'Prescription Screen | Free Medication Interaction Checker');
+      this.analytics.trackPublicMarketingPageView('/', 'Prescription Screen | Free Medication Interaction & Side-Effect Checker');
     }
   }
 
@@ -1218,6 +1225,7 @@ export class LandingPage implements OnInit, OnDestroy {
 
   openSampleModal(): void {
     this.showSampleModal.set(true);
+    this.analytics.trackSampleReportPreviewOpened();
   }
 
   closeSampleModal(): void {
